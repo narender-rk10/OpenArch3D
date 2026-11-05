@@ -1,0 +1,19 @@
+{
+  "id": "eu-sample",
+  "note": "Illustrative rates for development and tests. Not a real price list: replace before quoting.",
+  "currency": "EUR",
+  "contingencyRate": 0.1,
+  "rates": {
+    "floorArea": 950,
+    "wallExterior": 320,
+    "wallInterior": 110,
+    "wallParty": 240,
+    "door": 450,
+    "window": 700
+  },
+  "fixturesByRoomType": {
+    "bathroom": 3500,
+    "kitchen": 9000,
+    "utility": 1500
+  }
+}

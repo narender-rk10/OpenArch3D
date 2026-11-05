@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "@project/compiler-2d": "workspace:*",
+    "@project/compiler-pdf": "workspace:*",
     "@project/spec": "workspace:*",
     "@project/validate": "workspace:*",
     "@types/node": "22.20.5",

@@ -1,0 +1,58 @@
+{
+  "materials": {
+    "oak-floor": { "name": "Oak engineered floor", "color": [0.72, 0.56, 0.38] },
+    "porcelain-tile": { "name": "Porcelain floor tile", "color": [0.78, 0.77, 0.74] },
+    "ceramic-wall-tile": { "name": "Ceramic wall tile", "color": [0.88, 0.9, 0.9] },
+    "carpet-tile": { "name": "Carpet tile", "color": [0.48, 0.5, 0.53] },
+    "concrete-sealed": { "name": "Sealed concrete", "color": [0.66, 0.66, 0.64] },
+    "paint-white": { "name": "White matt paint", "color": [0.96, 0.95, 0.93] },
+    "paint-moisture": { "name": "Moisture-resistant paint", "color": [0.93, 0.94, 0.94] },
+    "skirting-timber": { "name": "Painted timber skirting", "color": [0.94, 0.93, 0.9] },
+    "skirting-tile": { "name": "Tile skirting", "color": [0.74, 0.73, 0.7] },
+    "none": { "name": "None", "color": [1, 1, 1] }
+  },
+  "default": {
+    "floor": "oak-floor",
+    "walls": "paint-white",
+    "ceiling": "paint-white",
+    "base": "skirting-timber",
+    "electrical": { "outlets": 4, "switches": 1, "fixtures": 1 },
+    "plumbing": { "fixtures": 0, "supply": 0, "drain": 0 }
+  },
+  "byRoomType": {
+    "living": { "electrical": { "outlets": 8, "switches": 2, "fixtures": 2 } },
+    "dining": { "electrical": { "outlets": 4, "switches": 1, "fixtures": 1 } },
+    "bedroom": { "electrical": { "outlets": 6, "switches": 2, "fixtures": 1 } },
+    "kitchen": {
+      "floor": "porcelain-tile",
+      "walls": "paint-moisture",
+      "ceiling": "paint-moisture",
+      "base": "skirting-tile",
+      "electrical": { "outlets": 8, "switches": 1, "fixtures": 2 },
+      "plumbing": { "fixtures": 2, "supply": 4, "drain": 2 }
+    },
+    "bathroom": {
+      "floor": "porcelain-tile",
+      "walls": "ceramic-wall-tile",
+      "ceiling": "paint-moisture",
+      "base": "none",
+      "electrical": { "outlets": 1, "switches": 1, "fixtures": 2 },
+      "plumbing": { "fixtures": 3, "supply": 5, "drain": 3 }
+    },
+    "utility": {
+      "floor": "porcelain-tile",
+      "walls": "paint-moisture",
+      "base": "skirting-tile",
+      "electrical": { "outlets": 3, "switches": 1, "fixtures": 1 },
+      "plumbing": { "fixtures": 2, "supply": 3, "drain": 2 }
+    },
+    "corridor": { "electrical": { "outlets": 1, "switches": 2, "fixtures": 2 } },
+    "entry": { "floor": "porcelain-tile", "base": "skirting-tile", "electrical": { "outlets": 1, "switches": 2, "fixtures": 1 } },
+    "stair": { "electrical": { "outlets": 0, "switches": 2, "fixtures": 1 } },
+    "storage": { "floor": "concrete-sealed", "base": "none", "electrical": { "outlets": 1, "switches": 1, "fixtures": 1 } },
+    "office": { "floor": "carpet-tile", "electrical": { "outlets": 8, "switches": 1, "fixtures": 2 } },
+    "meeting": { "floor": "carpet-tile", "electrical": { "outlets": 6, "switches": 1, "fixtures": 2 } },
+    "reception": { "floor": "porcelain-tile", "base": "skirting-tile", "electrical": { "outlets": 4, "switches": 1, "fixtures": 2 } },
+    "study": { "electrical": { "outlets": 6, "switches": 1, "fixtures": 1 } }
+  }
+}
