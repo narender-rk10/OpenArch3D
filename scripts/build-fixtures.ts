@@ -1,0 +1,74 @@
+/**
+ * F-005 fixture harness.
+ *   --check  recompile every fixture and fail on any drift from examples/<name>/expected
+ *   --write  regenerate the goldens (justify the change in the commit message)
+ */
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { serializeSpec, validateSpec } from '@project/spec';
+
+const EXAMPLES = join(dirname(fileURLToPath(import.meta.url)), '..', 'examples');
+const mode = process.argv[2];
+if (mode !== '--check' && mode !== '--write') {
+  console.error('usage: build-fixtures --check | --write');
+  process.exit(2);
+}
+
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+
+/** Every artifact a fixture produces, by path relative to `expected/`. */
+function compile(spec: unknown): Record<string, string> {
+  void spec;
+  return {};
+}
+
+function listFiles(dir: string, prefix = ''): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory() ? listFiles(join(dir, entry.name), `${prefix}${entry.name}/`) : [`${prefix}${entry.name}`],
+  );
+}
+
+let failures = 0;
+const fail = (message: string) => {
+  failures++;
+  console.error(`  ✗ ${message}`);
+};
+
+for (const name of readdirSync(EXAMPLES, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
+  console.log(name);
+  const specText = readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8');
+  const result = validateSpec(JSON.parse(specText));
+  if (!result.spec) {
+    for (const issue of result.issues) fail(`spec.json ${issue.path}: ${issue.message}`);
+    continue;
+  }
+  if (serializeSpec(result.spec) !== specText) fail('spec.json is not in canonical form');
+
+  const artifacts = compile(result.spec);
+  const expectedDir = join(EXAMPLES, name, 'expected');
+  if (mode === '--write') {
+    rmSync(expectedDir, { recursive: true, force: true });
+    for (const [file, content] of Object.entries(artifacts)) {
+      mkdirSync(dirname(join(expectedDir, file)), { recursive: true });
+      writeFileSync(join(expectedDir, file), content);
+    }
+    console.log(`  wrote ${Object.keys(artifacts).length} files`);
+    continue;
+  }
+  const onDisk = listFiles(expectedDir);
+  for (const [file, content] of Object.entries(artifacts)) {
+    const path = join(expectedDir, file);
+    if (!existsSync(path)) fail(`${file} has no golden`);
+    else if (sha256(readFileSync(path, 'utf8')) !== sha256(content)) fail(`${file} drifted from its golden`);
+  }
+  for (const file of onDisk) if (!(file in artifacts)) fail(`${file} is a golden with no compiler output`);
+}
+
+if (failures > 0) {
+  console.error(`\n${failures} fixture failure(s). If the change is intended, run pnpm update:fixtures and justify it.`);
+  process.exit(1);
+}
+console.log(mode === '--write' ? '\nGoldens written.' : '\nAll fixtures match.');

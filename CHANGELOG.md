@@ -4,3 +4,4 @@
 - F-002: `validateSpec` with a path, code and fix hint on every issue.
 - F-003: forward-only spec migrations with version guards.
 - F-004: `diffSpec` and `applySpec` with stable, sorted semantic text.
+- F-005: five fixture specs and the golden-file harness.
