@@ -5,3 +5,4 @@
 - F-003: forward-only spec migrations with version guards.
 - F-004: `diffSpec` and `applySpec` with stable, sorted semantic text.
 - F-005: five fixture specs and the golden-file harness.
+- F-130: `pnpm rename` codemod for the scope, bin, env prefix and doc links.
