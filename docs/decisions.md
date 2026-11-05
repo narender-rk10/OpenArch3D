@@ -13,12 +13,19 @@ default for v1. `docker compose up` remains the way to run the whole stack, loca
 | Generated files | S3-compatible storage, with a local-disk adapter for development and self-hosters | Extends F-050's backend-agnostic approach to artifacts |
 | Job queue | `pg-boss` on Postgres, so no Redis | Implements F-060's queue contract |
 | MCP transport | HTTP for remote clients, stdio kept for local use | Already required by the PRD |
-| Login | Per-user login on the studio and on remote MCP | **New work: no feature covers it yet** |
-| Tenancy | `tenantId` on every database row from day one | Partly overrides the PRD non-goal; billing stays out of scope |
-| Render spend | A per-tenant GPU budget on top of per-request `maxGpuSeconds` | Extends F-061 |
+| Login | Per-user login on the studio and on remote MCP | New feature F-140 |
+| Tenancy | Isolation per organization, enforced by Postgres row-level security | New feature F-141; partly overrides the PRD non-goal, and billing stays out of scope |
+| Render spend | A per-organization GPU budget on top of per-request `maxGpuSeconds` | Extends F-061 |
 
 Not yet chosen: the hosting provider and the auth provider. Compilers stay pure and never touch
 the database, so none of this changes them.
+
+## Brief to walls: deterministic layout solver
+
+The build sheet says `parse_brief` never emits coordinates, but no feature created them. The owner
+chose a deterministic solver (F-017) over letting the LLM place walls: the LLM outputs only the room
+program, and the solver places the walls. It must land before the MCP router (F-091). Contracts for
+F-017, F-140 and F-141 are in `features-proposed.md`.
 
 ## Spec package
 
@@ -47,6 +54,22 @@ the database, so none of this changes them.
 | Dimension overlap | F-015 covers dimensions only | Room labels count as obstacles too, so dimension text never prints over them. |
 | Golden file names | One `plan.svg` per fixture, but fixture 04 has two levels | The first level is `plan.svg`; others are `plan-<levelId>.svg`. |
 | Fixture wall count | F-011 says "adding a 6th wall"; a 4-room plan needs 7 walls | The test adds one more wall to fixture 02. |
+
+## Compiler PDF
+
+| Topic | Gap in the build sheet | Decision |
+| --- | --- | --- |
+| Deck length | F-031 lists 6 sections but requires 8 pages for fixture 03 | Cover, concept, a clean and a dimensioned plan per level, two material pages, area schedule, cost. That is 8 pages for one level and 10 for two, within the PRD's 6 to 10. |
+| Spec book length | 5 sections but 3 pages for fixture 01 | Doors and windows, finishes, then electrical and plumbing each start a new page. Long tables flow onto more pages. |
+| Dates | A title block needs a date, but `@deterministic` bans the clock | The caller passes the date. PDFs contain no creation or modification timestamp. |
+| Deck images at 300 dpi | The deck has no raster images yet | Everything is vector, so the requirement holds. Recheck when F-063 adds a cover render. |
+| Material board | F-050's catalog is not built | Swatches come from `packages/compiler-pdf/src/data/finishes.json`, with flat colours. Switch to the catalog once F-050 lands. |
+| Finish overrides | "Overridable in spec extension", but the strict schema has no such field | Not implemented. Finishes come from room-type defaults only. |
+| Electrical and plumbing points | The schema has no such data | Counts are defaults per room type in `finishes.json`, not an engineered design. |
+| `costSummary` signature | Takes one layout, but a duplex has two | Accepts one layout or an array. |
+| North arrow | `site.orientation` has no sign convention | Degrees that the plan's +y axis sits clockwise of true north. |
+| Non-Latin text | The built-in PDF fonts cover Western characters only | Other scripts print as `?`. **Hindi labels need an embedded Unicode font before launch in India.** |
+| Pricing | No real rates supplied | `pricing-eu-sample.json` holds **made-up rates for tests. Replace them before quoting anyone.** |
 
 ## Validate
 

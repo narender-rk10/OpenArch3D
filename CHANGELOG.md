@@ -19,4 +19,9 @@
 - F-024: required and preferred room adjacency.
 - F-025: code profiles as JSON data.
 - F-026: ADA door, turning circle and corridor checks, with thresholds reported as info.
+- F-030: drawing set PDF at true scale, with cover, title block, legend, north arrow and notes.
+- F-031: client deck PDF with plans, material board, area schedule and cost summary.
+- F-032: spec book PDF with door, window, finish, electrical and plumbing schedules.
+- F-033: door, window and room finish schedules derived from the layout.
+- F-034: cost summary from a swappable JSON pricing table.
 - F-130: `pnpm rename` codemod for the scope, bin, env prefix and doc links.
