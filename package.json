@@ -16,7 +16,9 @@
     "rename": "tsx scripts/rename.ts"
   },
   "devDependencies": {
+    "@project/assets": "workspace:*",
     "@project/compiler-2d": "workspace:*",
+    "@project/compiler-3d": "workspace:*",
     "@project/compiler-pdf": "workspace:*",
     "@project/solver": "workspace:*",
     "@project/spec": "workspace:*",
