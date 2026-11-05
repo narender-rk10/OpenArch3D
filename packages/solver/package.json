@@ -1,0 +1,22 @@
+{
+  "name": "@project/solver",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@project/compiler-2d": "workspace:*",
+    "@project/spec": "workspace:*",
+    "@project/validate": "workspace:*"
+  }
+}

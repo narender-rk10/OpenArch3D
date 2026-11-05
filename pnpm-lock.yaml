@@ -172,6 +172,9 @@ importers:
       '@project/compiler-pdf':
         specifier: workspace:*
         version: link:packages/compiler-pdf
+      '@project/solver':
+        specifier: workspace:*
+        version: link:packages/solver
       '@project/spec':
         specifier: workspace:*
         version: link:packages/spec
@@ -221,6 +224,18 @@ importers:
       pdf-lib:
         specifier: 1.17.1
         version: 1.17.1
+
+  packages/solver:
+    dependencies:
+      '@project/compiler-2d':
+        specifier: workspace:*
+        version: link:../compiler-2d
+      '@project/spec':
+        specifier: workspace:*
+        version: link:../spec
+      '@project/validate':
+        specifier: workspace:*
+        version: link:../validate
 
   packages/spec:
     dependencies:
