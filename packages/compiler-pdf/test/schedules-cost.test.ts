@@ -44,6 +44,14 @@ describe('F-033 schedules', () => {
     expect(after.walls).toBe('ceramic-wall-tile');
   });
 
+  it('a finish chosen in the spec overrides the room type default', () => {
+    const spec = load('03-2br-90m2');
+    spec.program.rooms.find((r) => r.roomId === 'living')!.finishes = { floor: 'carpet-tile' };
+    const row = roomFinishSchedule(spec, compilePlan(spec)[0]!).find((r) => r.roomId === 'living')!;
+    expect(row.floor).toBe('carpet-tile');
+    expect(row.ceiling).toBe('paint-white');
+  });
+
   it('plumbing lists only rooms with plumbing', () => {
     const rows = plumbingSchedule(compilePlan(load('03-2br-90m2'))[0]!);
     expect(rows.map((r) => r.roomId)).toEqual(['bathroom', 'kitchen']);

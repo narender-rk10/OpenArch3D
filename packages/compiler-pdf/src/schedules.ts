@@ -1,4 +1,4 @@
-import { materialFor, roomDefaults, type Material } from '@project/assets';
+import { finishesFor, materialFor, roomDefaults, type Material } from '@project/assets';
 import { openingSides, pointInPolygon, type Layout2D } from '@project/compiler-2d';
 import type { BuildingSpec, Point, RoomType } from '@project/spec';
 
@@ -86,10 +86,10 @@ export function windowSchedule(layout: Layout2D): WindowRow[] {
 
 const sortedRooms = (layout: Layout2D) => [...layout.rooms].sort((a, b) => byId(a.roomId, b.roomId));
 
-/** Finishes default by room type. `_spec` is reserved for per-room overrides. @deterministic */
-export function roomFinishSchedule(_spec: BuildingSpec, layout: Layout2D): FinishRow[] {
+/** Finishes default by room type, and a room's own choices in the spec win. @deterministic */
+export function roomFinishSchedule(spec: BuildingSpec, layout: Layout2D): FinishRow[] {
   return sortedRooms(layout).map((room) => {
-    const finish = roomDefaults(room.type);
+    const finish = finishesFor(room.type, spec.program.rooms.find((p) => p.roomId === room.roomId)?.finishes);
     return {
       roomId: room.roomId,
       label: room.label,

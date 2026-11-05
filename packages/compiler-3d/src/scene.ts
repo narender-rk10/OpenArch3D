@@ -1,4 +1,4 @@
-import { materialFor, roomDefaults, type Material } from '@project/assets';
+import { finishesFor, materialFor, type Material } from '@project/assets';
 import type { Layout2D } from '@project/compiler-2d';
 import { SpecError, segmentLength, type BuildingSpec, type Opening, type Point, type Wall } from '@project/spec';
 import Module from 'manifold-3d';
@@ -205,7 +205,7 @@ export function buildScene(spec: BuildingSpec, layout: Layout2D): SceneGraph {
   }
 
   for (const room of layout.rooms) {
-    const finish = roomDefaults(room.type);
+    const finish = finishesFor(room.type, spec.program.rooms.find((p) => p.roomId === room.roomId)?.finishes);
     const polygons = [room.polygon as [number, number][]];
     const floor = Manifold.extrude(polygons, SLAB).translate([0, 0, -SLAB]);
     add({

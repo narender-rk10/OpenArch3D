@@ -40,6 +40,13 @@ export const RoomProgramSchema = z.strictObject({
   adjacency: z.array(AdjacencySchema).optional(),
   /** A point inside the room. It pins identity, so an edit cannot swap two similar rooms. */
   anchor: PointSchema.optional(),
+  /** Material ids that override the room type's default finishes. */
+  finishes: z
+    .strictObject({
+      floor: z.string().min(1).optional(),
+      ceiling: z.string().min(1).optional(),
+    })
+    .optional(),
 });
 
 export const WallSchema = z.strictObject({

@@ -94,6 +94,18 @@ export function roomDefaults(type: RoomType): RoomDefaults {
   return { ...FINISHES.default, ...specific };
 }
 
+/** The materials a user can pick between for each surface. */
+export const SWATCHES = {
+  floor: ['oak-floor', 'porcelain-tile', 'carpet-tile', 'concrete-sealed'],
+  ceiling: ['paint-white', 'paint-moisture'],
+} as const;
+
+/** A room's finishes: the room type's defaults, then any choices stored in the spec. */
+export function finishesFor(type: RoomType, overrides?: { floor?: string | undefined; ceiling?: string | undefined }): RoomDefaults {
+  const defaults = roomDefaults(type);
+  return { ...defaults, floor: overrides?.floor ?? defaults.floor, ceiling: overrides?.ceiling ?? defaults.ceiling };
+}
+
 const FURNISHING: Partial<Record<RoomType, string[]>> = {
   living: ['sofa.modern-3seat', 'rug.medium', 'light.pendant'],
   bedroom: ['bed.double', 'wardrobe.two-door', 'light.pendant'],
