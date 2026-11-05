@@ -1,0 +1,32 @@
+# @project
+
+Agent-native architecture and interior design pipeline. One `BuildingSpec` intermediate
+representation compiles to a floor plan, PDFs, a 3D scene and a walkthrough.
+
+`project`, `@project` and `PROJECT_` are placeholders until the name is chosen. To replace them:
+
+```
+pnpm rename <new-name>
+pnpm install
+```
+
+## Develop
+
+This repo pins pnpm through corepack. Run `corepack enable` once; Turborepo needs `pnpm` on your PATH.
+
+```
+pnpm install
+pnpm test             # all unit and acceptance tests
+pnpm lint             # typecheck and eslint
+pnpm build            # compile every package
+pnpm build:fixtures   # recompile examples/ and fail on drift from the goldens
+pnpm update:fixtures  # regenerate goldens after an intended output change
+```
+
+## Layout
+
+- `packages/spec`: the IR, validation, migration and diffing (F-001 to F-004), and the shared job and error contracts
+- `examples/`: the five fixtures every compiler is tested against (F-005)
+- `scripts/`: the fixture harness and the rename codemod (F-130)
+- `docs/decisions.md`: calls made where the build sheet was silent or contradictory
+- `CHANGELOG.md`: one line per feature id

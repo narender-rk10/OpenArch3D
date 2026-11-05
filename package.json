@@ -1,0 +1,28 @@
+{
+  "name": "@project/root",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.16.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "test": "vitest run",
+    "lint": "tsc --noEmit -p tsconfig.json && eslint .",
+    "build:fixtures": "tsx --conditions=source scripts/build-fixtures.ts --check",
+    "update:fixtures": "tsx --conditions=source scripts/build-fixtures.ts --write",
+    "rename": "tsx scripts/rename.ts"
+  },
+  "devDependencies": {
+    "@project/spec": "workspace:*",
+    "@types/node": "22.20.5",
+    "eslint": "10.14.0",
+    "tsx": "4.23.15",
+    "turbo": "2.11.10",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.1",
+    "vitest": "5.1.0"
+  }
+}
