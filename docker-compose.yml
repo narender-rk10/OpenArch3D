@@ -1,0 +1,14 @@
+# The LiteLLM gateway the router calls. Postgres and the router join this file as they land.
+services:
+  litellm:
+    # LiteLLM's docs publish no fixed tag to recommend. Pin a release before deploying this anywhere.
+    image: docker.litellm.ai/berriai/litellm:latest
+    command: ["--config", "/app/config.yaml"]
+    ports:
+      # Loopback only: this holds the provider key, and nothing outside this machine needs it.
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - ./deploy/litellm.config.yaml:/app/config.yaml:ro
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY in .env}

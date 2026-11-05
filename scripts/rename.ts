@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 const CONSTANTS_FILE = 'packages/spec/src/constants.ts';
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', '.turbo']);
-const TEXT_EXTENSIONS = new Set(['.ts', '.js', '.json', '.md', '.yaml', '.yml']);
+const TEXT_EXTENSIONS = new Set(['.ts', '.js', '.json', '.md', '.yaml', '.yml', '.example']);
 // The codemod and its test name the placeholder tokens literally and must not rewrite themselves.
 const SKIP_FILES = new Set(['scripts/rename.ts', 'scripts/rename.test.ts']);
 
