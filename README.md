@@ -26,6 +26,8 @@ pnpm update:fixtures  # regenerate goldens after an intended output change
 ## Layout
 
 - `packages/spec`: the IR, validation, migration and diffing (F-001 to F-004), and the shared job and error contracts
+- `packages/compiler-2d`: walls, rooms, openings, dimensions, area schedule, SVG and DXF (F-010 to F-016)
+- `packages/validate`: the lint engine, rules and code profiles (F-020 to F-026)
 - `examples/`: the five fixtures every compiler is tested against (F-005)
 - `scripts/`: the fixture harness and the rename codemod (F-130)
 - `docs/decisions.md`: calls made where the build sheet was silent or contradictory

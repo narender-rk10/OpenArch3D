@@ -12,3 +12,33 @@ Each entry records a call made during implementation so it can be reviewed and o
 | ID uniqueness | Scope not stated | `wallId` and `openingId` are unique across the whole spec, not per level. |
 | Round-trip bytes | Key order not defined | Canonical JSON: sorted keys, 2-space indent, trailing newline. |
 | `units` | Site and wall comments say metres | All stored values are metres. `units` only selects display. |
+
+## Compiler 2D
+
+| Topic | Gap in the build sheet | Decision |
+| --- | --- | --- |
+| X joints vs crossing walls | F-010 trims X joints but also fails on crossing walls | An X joint is four wall ends meeting at a shared node. Two walls passing through each other mid-span are an error; the hint says to split them. |
+| T joint trimming | "Trim both walls" | Only the stem is trimmed, to the near face of the wall it meets. That already removes the overlap, and the through wall keeps a clean rectangle. |
+| Collapsed walls | Which geometry survives is not stated | The longer wall survives unchanged, because a compiler must not move a wall the spec pinned. An opening on the dropped wall becomes an error. |
+| `deriveRooms` signature | Matching needs the program, which the signature lacks | Added a third `program` parameter and an `issues` result. |
+| Room matching | "Area + adjacency" swapped identities after a 0.4 m wall move | Added a shape cost: corridors must be elongated, and only corridors may be under 1.5 m wide. Two similar rooms can still swap under a large enough edit. An explicit seed point per program room would end that for good; not added yet because it changes the schema. |
+| `Layout2D` | Used but never defined | One level: see `packages/compiler-2d/src/types.ts`. |
+| Door swing | `in`/`out`/`left`/`right` not defined | `in` swings to the left of the wall's start→end direction and `out` to the right. `-left` hinges at the jamb nearer the wall start. Exterior walls run counter-clockwise in the fixtures, so `in` means inside. |
+| French doors | F-012 mentions `kind: 'french-door'`, which the F-001 schema does not allow | Not implemented. Exterior windows always need the 0.3 m sill. |
+| Joint clearance | "10 cm" from what | From the face of the meeting wall, not its centerline. |
+| Dimension overlap | F-015 covers dimensions only | Room labels count as obstacles too, so dimension text never prints over them. |
+| Golden file names | One `plan.svg` per fixture, but fixture 04 has two levels | The first level is `plan.svg`; others are `plan-<levelId>.svg`. |
+| Fixture wall count | F-011 says "adding a 6th wall"; a 4-room plan needs 7 walls | The test adds one more wall to fixture 02. |
+
+## Validate
+
+| Topic | Gap in the build sheet | Decision |
+| --- | --- | --- |
+| Profiles | F-025 types `rules: Rule[]` but says profiles are data in JSON | `rules` is a list of rule ids and `overrides` holds thresholds. Rule code stays out of the JSON. |
+| `room.minWidth` | "Any dimension ≥ 2.1 m" would fail every corridor | Corridors, entries, stairs, storage and utility rooms are exempt. |
+| Door vs egress width | A 0.8 m door is legal, yet egress paths need 0.9 m | Egress width applies to the rooms along the path, not to door leaves. |
+| Accessible door width | F-021 says 0.85 m, F-026 says 0.815 m | Both rules run, so 0.85 m is the effective minimum under ADA. |
+| `ada.turnRadius` | "1.525 m clear circle" | 1.525 m is the circle's diameter, the usual 60 in turning space. |
+| `ada.threshold` | The schema has no threshold field | Reports as `info`, because it cannot be measured. |
+| Egress terminals | No stair element in the schema | A room of type `stair` counts as an exit. |
+| Profile thresholds | Only the bedroom numbers are specified | `IRC2021` and `NBC2016` contain only the build sheet's bedroom values and `IBC2021` has no overrides. **None has been checked against the published code, so passing a profile is not code compliance.** |

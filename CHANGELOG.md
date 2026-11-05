@@ -4,5 +4,19 @@
 - F-002: `validateSpec` with a path, code and fix hint on every issue.
 - F-003: forward-only spec migrations with version guards.
 - F-004: `diffSpec` and `applySpec` with stable, sorted semantic text.
-- F-005: five fixture specs and the golden-file harness.
+- F-005: five fixture specs and the golden-file harness; goldens cover plan, lint, SVG and DXF so far.
+- F-010: wall solver with mitred, T and X joints and named self-intersection errors.
+- F-011: room derivation from the wall graph, matched to the program by area, shape and adjacency.
+- F-012: opening placement with bounds, overlap, joint clearance and sill checks.
+- F-013: dimension chains traceable to spec refs and rounded to 1 cm.
+- F-014: area schedule with net-to-gross efficiency.
+- F-015: layered SVG renderer at true scale, with blueprint and presentation themes.
+- F-016: DXF R12 writer with named layers and door and window blocks.
+- F-020: lint engine with deterministic, sorted output.
+- F-021: dimensional rules for area, width, corridor, ceiling and door.
+- F-022: door swing collisions against walls, doors and furniture, plus circulation warnings.
+- F-023: egress reach, width and travel distance.
+- F-024: required and preferred room adjacency.
+- F-025: code profiles as JSON data.
+- F-026: ADA door, turning circle and corridor checks, with thresholds reported as info.
 - F-130: `pnpm rename` codemod for the scope, bin, env prefix and doc links.
