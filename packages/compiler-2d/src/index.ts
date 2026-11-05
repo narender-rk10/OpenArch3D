@@ -3,6 +3,7 @@ export * from './dimensions.js';
 export * from './dxf.js';
 export * from './geometry.js';
 export * from './openings.js';
+export * from './plan-layout.js';
 export * from './rooms.js';
 export * from './schedule.js';
 export * from './svg.js';

@@ -1,7 +1,8 @@
 import { SpecError, segmentLength, type Point } from '@project/spec';
-import { dimension, resolveRef } from './dimensions.js';
+import { dimension } from './dimensions.js';
 import { area, centroid, doorGeometry, snap } from './geometry.js';
-import type { Dim, Layout2D, Ref } from './types.js';
+import { CHAIN_BASE_MM, DIM_TEXT_MM, placeDimensions, planFrame, refString } from './plan-layout.js';
+import type { Dim, Layout2D } from './types.js';
 
 export const PAPER_MM = {
   A4: [297, 210],
@@ -21,25 +22,9 @@ const THEMES = {
   presentation: { bg: '#ffffff', ink: '#1f2933', ext: '#1f2933', int: '#52606d', party: '#7b8794', room: '#f5f1ea', dim: '#52606d' },
 } as const;
 
-const TEXT_MM = 2.5;
-const CHAIN_BASE_MM = 8;
-const CHAIN_STEP_MM = 6;
-const ROOM_DIM_INSET_MM = 5;
-
 const n = (value: number) => String(Math.round(value * 1000) / 1000);
 const escapeXml = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-const refString = (ref: Ref) => ('wall' in ref ? `wall:${ref.wall}@${ref.offset}` : `room:${ref.room}#${ref.vertex}`);
-
-interface Box {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-}
-
-const overlaps = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 
 /**
  * Render one level as layered SVG, in paper millimetres. 1 m on the plan is 1000 / scale mm.
@@ -48,18 +33,9 @@ const overlaps = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 &
 export function renderSVG(layout: Layout2D, dims: Dim[], opts: SvgOptions): string {
   const [paperW, paperH] = PAPER_MM[opts.paperSize];
   const theme = THEMES[opts.theme];
-  const mm = 1000 / opts.scale;
-
-  const outline = layout.footprint.flat();
-  const points = outline.length > 0 ? outline : layout.wallPolys.flatMap((w) => w.polygon);
-  const xs = points.map((p) => p[0]);
-  const ys = points.map((p) => p[1]);
-  const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const drawW = (maxX - minX) * mm;
-  const drawH = (maxY - minY) * mm;
-  const offsetX = (paperW - drawW) / 2;
-  const offsetY = (paperH - drawH) / 2;
-  if (offsetX < CHAIN_BASE_MM || offsetY < CHAIN_BASE_MM) {
+  const frame = planFrame(layout, opts.scale, { x: 0, y: 0, w: paperW, h: paperH });
+  const { X, Y, mm } = frame;
+  if (frame.margin < CHAIN_BASE_MM) {
     throw new SpecError(
       'EXPORT_FAILED',
       `Level "${layout.level.levelId}" does not fit on ${opts.paperSize} at 1:${opts.scale}.`,
@@ -67,10 +43,7 @@ export function renderSVG(layout: Layout2D, dims: Dim[], opts: SvgOptions): stri
     );
   }
 
-  const X = (x: number) => offsetX + (x - minX) * mm;
-  const Y = (y: number) => paperH - offsetY - (y - minY) * mm;
   const P = (p: Point) => `${n(X(p[0]))},${n(Y(p[1]))}`;
-  const center: Point = [(minX + maxX) / 2, (minY + maxY) / 2];
   const walls = new Map(layout.level.walls.map((w) => [w.wallId, w]));
 
   const rooms = layout.rooms.map(
@@ -116,86 +89,21 @@ export function renderSVG(layout: Layout2D, dims: Dim[], opts: SvgOptions): stri
     ];
   });
 
-  // Dimensions: each one is placed on its chain, then moved until its text is clear of every other
-  // dimension and of the room labels. Room dimensions try sliding along their line first.
-  const placed: Box[] = layout.rooms.map((room) => {
-    const c = centroid(room.polygon);
-    const halfWidth = (room.label.length * 3 * 0.6) / 2;
-    return { x0: X(c[0]) - halfWidth, x1: X(c[0]) + halfWidth, y0: Y(c[1]) - 3, y1: Y(c[1]) + 5 };
+  const dimEls = placeDimensions(layout, dims, frame).map((placed) => {
+    const { dim, from, to, a, b, u, n: normal, textAt, angle, label } = placed;
+    const tick = 1;
+    const tickLine = (p: Point) =>
+      `<line x1="${n(p[0] - (u[0] + normal[0]) * tick)}" y1="${n(p[1] - (u[1] + normal[1]) * tick)}" x2="${n(p[0] + (u[0] + normal[0]) * tick)}" y2="${n(p[1] + (u[1] + normal[1]) * tick)}"/>`;
+    return (
+      `<g class="dim" data-ref="${refString(dim.from)} ${refString(dim.to)}" data-chain="${dim.chain}">` +
+      `<line x1="${n(from[0])}" y1="${n(from[1])}" x2="${n(a[0])}" y2="${n(a[1])}" class="ext"/>` +
+      `<line x1="${n(to[0])}" y1="${n(to[1])}" x2="${n(b[0])}" y2="${n(b[1])}" class="ext"/>` +
+      `<line x1="${n(a[0])}" y1="${n(a[1])}" x2="${n(b[0])}" y2="${n(b[1])}"/>` +
+      tickLine(a) +
+      tickLine(b) +
+      `<text x="${n(textAt[0])}" y="${n(textAt[1])}" transform="rotate(${n(angle)} ${n(textAt[0])} ${n(textAt[1])})">${label}</text></g>`
+    );
   });
-  const dimEls = [...dims]
-    .sort((a, b) => a.chain - b.chain || refString(a.from).localeCompare(refString(b.from)) || refString(a.to).localeCompare(refString(b.to)))
-    .map((dim) => {
-      const from = resolveRef(dim.from, layout);
-      const to = resolveRef(dim.to, layout);
-      const [fx, fy, tx, ty] = [X(from[0]), Y(from[1]), X(to[0]), Y(to[1])];
-      const length = Math.hypot(tx - fx, ty - fy) || 1;
-      const [ux, uy] = [(tx - fx) / length, (ty - fy) / length];
-      let [nx, ny] = [-uy, ux];
-
-      let base: number;
-      let step: number;
-      if ('wall' in dim.from) {
-        // Point away from the plan's centre.
-        const mid = [(fx + tx) / 2 - X(center[0]), (fy + ty) / 2 - Y(center[1])] as const;
-        if (mid[0] * nx + mid[1] * ny < 0) [nx, ny] = [-nx, -ny];
-        const wall = walls.get(dim.from.wall)!;
-        base = CHAIN_BASE_MM + (wall.thickness / 2) * mm + dim.chain * CHAIN_STEP_MM;
-        step = CHAIN_STEP_MM;
-      } else {
-        // Point into the room.
-        const room = layout.rooms.find((r) => r.roomId === (dim.from as { room: string }).room)!;
-        const c = centroid(room.polygon);
-        const mid = [(fx + tx) / 2 - X(c[0]), (fy + ty) / 2 - Y(c[1])] as const;
-        if (mid[0] * nx + mid[1] * ny > 0) [nx, ny] = [-nx, -ny];
-        base = ROOM_DIM_INSET_MM;
-        step = CHAIN_STEP_MM;
-      }
-
-      const label = dim.value.toFixed(2);
-      const textW = label.length * TEXT_MM * 0.6;
-      const slides = 'room' in dim.from ? [0, -0.3, 0.3] : [0];
-      const boxFor = (distance: number, slide: number): Box => {
-        const cx = (fx + tx) / 2 + nx * distance + ux * slide * length;
-        const cy = (fy + ty) / 2 + ny * distance + uy * slide * length;
-        const horizontal = Math.abs(ux) >= Math.abs(uy);
-        const [hw, hh] = horizontal ? [textW / 2, TEXT_MM] : [TEXT_MM, textW / 2];
-        return { x0: cx - hw, y0: cy - hh, x1: cx + hw, y1: cy + hh };
-      };
-      let distance = base;
-      let slide = 0;
-      let box = boxFor(distance, slide);
-      while (placed.some((other) => overlaps(box, other))) {
-        const clear = slides.find((s) => !placed.some((other) => overlaps(boxFor(distance, s), other)));
-        if (clear !== undefined) {
-          slide = clear;
-          box = boxFor(distance, slide);
-          break;
-        }
-        distance += step;
-        box = boxFor(distance, slide);
-      }
-      placed.push(box);
-
-      const [x1, y1, x2, y2] = [fx + nx * distance, fy + ny * distance, tx + nx * distance, ty + ny * distance];
-      const cx = (x1 + x2) / 2 + ux * slide * length;
-      const cy = (y1 + y2) / 2 + uy * slide * length;
-      const raw = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI;
-      // Plan text reads from the bottom or the right, so it is never upside down.
-      const angle = raw >= 89.999 ? raw - 180 : raw < -90.001 ? raw + 180 : raw;
-      const tick = 1;
-      const tickLine = (x: number, y: number) =>
-        `<line x1="${n(x - (ux + nx) * tick)}" y1="${n(y - (uy + ny) * tick)}" x2="${n(x + (ux + nx) * tick)}" y2="${n(y + (uy + ny) * tick)}"/>`;
-      return (
-        `<g class="dim" data-ref="${refString(dim.from)} ${refString(dim.to)}" data-chain="${dim.chain}">` +
-        `<line x1="${n(fx)}" y1="${n(fy)}" x2="${n(x1)}" y2="${n(y1)}" class="ext"/>` +
-        `<line x1="${n(tx)}" y1="${n(ty)}" x2="${n(x2)}" y2="${n(y2)}" class="ext"/>` +
-        `<line x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}"/>` +
-        tickLine(x1, y1) +
-        tickLine(x2, y2) +
-        `<text x="${n(cx + nx * 0.8)}" y="${n(cy + ny * 0.8)}" transform="rotate(${n(angle)} ${n(cx + nx * 0.8)} ${n(cy + ny * 0.8)})">${label}</text></g>`
-      );
-    });
 
   const labels = layout.rooms.map((room) => {
     const c = centroid(room.polygon);
@@ -216,7 +124,7 @@ export function renderSVG(layout: Layout2D, dims: Dim[], opts: SvgOptions): stri
     `.dim line{stroke:${theme.dim};stroke-width:.13}`,
     `.dim line.ext{stroke-width:.08}`,
     // Longhand only: not every renderer honours the `font` shorthand.
-    `.dim text{fill:${theme.dim};font-family:sans-serif;font-size:${TEXT_MM}px;text-anchor:middle}`,
+    `.dim text{fill:${theme.dim};font-family:sans-serif;font-size:${DIM_TEXT_MM}px;text-anchor:middle}`,
     `.room-label{fill:${theme.ink};font-family:sans-serif;font-size:3px;text-anchor:middle}`,
   ].join('');
 
