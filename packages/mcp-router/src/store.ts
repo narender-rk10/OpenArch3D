@@ -13,11 +13,11 @@ export interface SpecRecord {
 
 /**
  * Where specs are kept. Every call names an organization, so isolation cannot be forgotten. This
- * file-backed version suits local use; Postgres with row-level security (F-141) replaces it.
+ * file-backed version suits local MCP use. `@project/db` has the Postgres one (F-141).
  */
 export interface SpecStore {
-  get(orgId: string, specId: string): SpecRecord | undefined;
-  put(orgId: string, record: SpecRecord): void;
+  get(orgId: string, specId: string): Promise<SpecRecord | undefined>;
+  put(orgId: string, record: SpecRecord): Promise<void>;
 }
 
 const SAFE_SEGMENT = /^[A-Za-z0-9_-]+$/;
@@ -41,12 +41,12 @@ export class FileSpecStore implements SpecStore {
     return join(this.dir, 'org', safeSegment(orgId), 'specs', `${safeSegment(specId)}.json`);
   }
 
-  get(orgId: string, specId: string): SpecRecord | undefined {
+  async get(orgId: string, specId: string): Promise<SpecRecord | undefined> {
     const path = this.path(orgId, specId);
     return existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as SpecRecord) : undefined;
   }
 
-  put(orgId: string, record: SpecRecord): void {
+  async put(orgId: string, record: SpecRecord): Promise<void> {
     writeAtomic(this.path(orgId, record.spec.specId), JSON.stringify(record));
   }
 }

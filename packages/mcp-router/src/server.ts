@@ -15,6 +15,8 @@ import { callTool, TOOLS, type ToolContext } from './tools.js';
 export const LOCAL_ORG = 'local';
 
 export interface RouterOptions {
+  /** The organization this server acts for. Defaults to the one local organization. */
+  orgId?: string;
   specs: SpecStore;
   artifacts: ArtifactStore;
   jobs: JobQueue;
@@ -45,7 +47,7 @@ export function createMcpServer(options: RouterOptions): Server {
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: listed }));
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const ctx: ToolContext = {
-      orgId: LOCAL_ORG,
+      orgId: options.orgId ?? LOCAL_ORG,
       traceId: newId(),
       llm: options.llmFor(server),
       specs: options.specs,

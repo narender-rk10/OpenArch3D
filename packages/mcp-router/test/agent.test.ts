@@ -1,0 +1,269 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { BuildingSpec } from '@project/spec';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  ArtifactStore,
+  createMcpServer,
+  FileSpecStore,
+  JobQueue,
+  MAX_AGENT_STEPS,
+  runAgent,
+  summarizeForModel,
+  toChatTools,
+  type AgentContext,
+  type AgentEvent,
+  type ChatLlm,
+  type ChatMessage,
+  type ChatReply,
+  type Llm,
+} from '../src/index.js';
+
+const EXAMPLES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples');
+const load = (name: string): BuildingSpec => JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'));
+
+const PROGRAM = {
+  rooms: [
+    { roomId: 'living', label: 'Living', type: 'living', targetArea: 25 },
+    { roomId: 'kitchen', label: 'Kitchen', type: 'kitchen', targetArea: 9 },
+    { roomId: 'bedroom', label: 'Bedroom', type: 'bedroom', targetArea: 12 },
+    { roomId: 'bathroom', label: 'Bathroom', type: 'bathroom', targetArea: 6 },
+  ],
+  assumptions: ['assumed a 2.7 m ceiling'],
+  unresolved: [],
+};
+
+/** A model following a script. Each reply can look at what it has been told so far. */
+class ScriptedChat implements ChatLlm {
+  readonly seen: { messages: ChatMessage[]; toolNames: string[] }[] = [];
+  constructor(private readonly replies: ((messages: ChatMessage[]) => ChatReply)[]) {}
+  async chat({ messages, tools }: { messages: ChatMessage[]; tools: { function: { name: string } }[] }): Promise<ChatReply> {
+    this.seen.push({ messages: structuredClone(messages), toolNames: tools.map((t) => t.function.name) });
+    const next = this.replies.shift();
+    if (!next) throw new Error('The script ran out of replies.');
+    return next(messages);
+  }
+}
+
+const call = (name: string, args: Record<string, unknown> = {}, id = name): ChatReply => ({ content: '', toolCalls: [{ id, name, arguments: JSON.stringify(args) }] });
+const say = (text: string): ChatReply => ({ content: text, toolCalls: [] });
+
+let dir: string;
+let mcp: Client;
+let events: AgentEvent[];
+let nestedLlm: Llm;
+let specs: FileSpecStore;
+
+const context = (over: Partial<AgentContext> = {}): AgentContext => ({
+  regionNote: 'Region: India. Currency INR.',
+  specId: null,
+  pricingTableId: 'in-sample',
+  parseBriefDefaults: { units: 'metric', constraints: { code: 'NBC2016' } },
+  ...over,
+});
+
+const run = (llm: ChatLlm, message: string, ctx = context()) => {
+  let specId: string | null = ctx.specId;
+  return runAgent({
+    llm,
+    mcp,
+    context: ctx,
+    history: [],
+    message,
+    onEvent: (event) => {
+      events.push(event);
+    },
+    onSpec: (id) => {
+      specId = id;
+    },
+  }).then((result) => ({ ...result, specId }));
+};
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'agent-'));
+  events = [];
+  nestedLlm = { complete: async () => JSON.stringify(PROGRAM) };
+  specs = new FileSpecStore(dir);
+  const server = createMcpServer({
+    specs,
+    artifacts: new ArtifactStore(join(dir, 'artifacts'), 'http://localhost:9', 'key'),
+    jobs: new JobQueue(),
+    signingKey: 'key',
+    editorUrl: 'http://localhost:9/editor',
+    tourBundle: async () => 'void 0;',
+    llmFor: () => nestedLlm,
+    log: () => undefined,
+  });
+  mcp = new Client({ name: 'agent', version: '1' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), mcp.connect(b)]);
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+describe('the model picks tools from MCP', () => {
+  it('runs a requirement through the tools it chooses, then replies', async () => {
+    const llm = new ScriptedChat([
+      () => call('parse_brief', { brief: 'a 1 bed flat, 55 m2' }),
+      () => call('compile_plan'),
+      () => say('Your plan is ready in the Plan tab.'),
+    ]);
+    const result = await run(llm, 'a 1 bed flat, 55 m2');
+    expect(result.text).toBe('Your plan is ready in the Plan tab.');
+    expect(result.tools).toEqual([{ name: 'parse_brief', ok: true }, { name: 'compile_plan', ok: true }]);
+    expect(result.specId).toBeTruthy();
+    expect(events.map((e) => e.type)).toEqual(['tool_start', 'tool_end', 'tool_start', 'tool_end', 'reply']);
+    const plan = events.find((e) => e.type === 'tool_end' && e.name === 'compile_plan') as Extract<AgentEvent, { type: 'tool_end' }>;
+    expect(plan.result.svgUrl).toContain('.svg');
+  });
+
+  it('is offered the real MCP tool list, with no fixed sequence', async () => {
+    const llm = new ScriptedChat([() => say('Hello.')]);
+    await run(llm, 'hi');
+    expect(llm.seen[0]!.toolNames).toContain('parse_brief');
+    expect(llm.seen[0]!.toolNames).toContain('create_tour');
+    expect(llm.seen[0]!.toolNames).not.toContain('open_in_editor');
+  });
+
+  it('can answer with no tools at all', async () => {
+    const result = await run(new ScriptedChat([() => say('What size home do you have in mind?')]), 'hello');
+    expect(result.tools).toEqual([]);
+  });
+
+  it('carries the conversation to the next step', async () => {
+    const llm = new ScriptedChat([() => call('parse_brief', { brief: 'x 55 m2' }), () => say('ok')]);
+    await run(llm, 'x 55 m2');
+    const second = llm.seen[1]!.messages;
+    expect(second.at(-2)).toMatchObject({ role: 'assistant' });
+    expect(second.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'parse_brief' });
+    expect((second.at(-1) as { content: string }).content).toContain('living');
+  });
+});
+
+describe('the server keeps control of scope', () => {
+  it('a model cannot aim a tool at another spec', async () => {
+    const own = load('01-studio-40m2');
+    await specs.put('local', { spec: own, furniture: {} });
+    const other = load('03-2br-90m2');
+    await specs.put('local', { spec: other, furniture: {} });
+    const llm = new ScriptedChat([() => call('get_spec', { specId: other.specId }), () => say('ok')]);
+    await run(llm, 'show it', context({ specId: own.specId }));
+    const ended = events.find((e) => e.type === 'tool_end') as Extract<AgentEvent, { type: 'tool_end' }>;
+    expect((ended.result.spec as BuildingSpec).specId).toBe(own.specId);
+  });
+
+  it('a model cannot pass in a whole spec, or choose the pricing table', async () => {
+    const own = load('03-2br-90m2');
+    await specs.put('local', { spec: own, furniture: {} });
+    const forged = { ...load('01-studio-40m2') };
+    const llm = new ScriptedChat([() => call('check_feasibility', { spec: forged, pricingTableId: 'eu-sample' }), () => say('ok')]);
+    await run(llm, 'cost?', context({ specId: own.specId }));
+    const ended = events.find((e) => e.type === 'tool_end') as Extract<AgentEvent, { type: 'tool_end' }>;
+    expect(ended.result.specId).toBe(own.specId);
+    expect((ended.result.cost as { currency: string }).currency).toBe('INR');
+  });
+
+  it('applies the region to a new brief', async () => {
+    const llm = new ScriptedChat([() => call('parse_brief', { brief: 'flat of 55 m2', units: 'imperial', constraints: { code: 'IBC2021' } }), () => say('ok')]);
+    await run(llm, 'flat of 55 m2');
+    const ended = events.find((e) => e.type === 'tool_end') as Extract<AgentEvent, { type: 'tool_end' }>;
+    expect(ended.result.spec).toMatchObject({ units: 'metric', constraints: { code: 'NBC2016' } });
+  });
+
+  it('asks for a brief before tools that need a plan', async () => {
+    const llm = new ScriptedChat([() => call('compile_plan'), () => say('Tell me what to design.')]);
+    const result = await run(llm, 'compile');
+    expect(result.tools).toEqual([{ name: 'compile_plan', ok: false }]);
+    expect((llm.seen[1]!.messages.at(-1) as { content: string }).content).toContain('parse_brief');
+  });
+
+  it('never shows a model a signed link', async () => {
+    const llm = new ScriptedChat([() => call('parse_brief', { brief: 'flat 55 m2' }), () => call('compile_plan'), () => call('build_3d'), () => call('create_tour'), () => call('export_pdf', { type: 'drawing' }), () => say('done')]);
+    await run(llm, 'flat 55 m2');
+    const told = JSON.stringify(llm.seen.at(-1)!.messages.filter((m) => m.role === 'tool'));
+    expect(told).not.toContain('sig=');
+    expect(told).not.toContain('/artifacts/');
+    expect(told).toContain('Plan tab');
+  });
+
+  it('keeps every tool result short', async () => {
+    const llm = new ScriptedChat([() => call('parse_brief', { brief: 'flat 55 m2' }), () => call('compile_plan'), () => say('done')]);
+    await run(llm, 'flat 55 m2');
+    for (const message of llm.seen.at(-1)!.messages.filter((m) => m.role === 'tool')) {
+      expect((message as { content: string }).content.length).toBeLessThan(3000);
+    }
+  });
+});
+
+describe('recovering from mistakes', () => {
+  it('a failed tool goes back to the model with its hint, and the model can fix it', async () => {
+    const own = load('03-2br-90m2');
+    const index = own.levels[0]!.openings.findIndex((o) => o.openingId === 'door-entry');
+    own.levels[0]!.openings[index]!.width = 0.5;
+    await specs.put('local', { spec: own, furniture: {} });
+    nestedLlm = { complete: async () => JSON.stringify({ patch: [{ op: 'replace', path: `/levels/0/openings/${index}/width`, value: 0.95 }] }) };
+    const llm = new ScriptedChat([() => call('compile_plan', {}, 'first'), () => call('fix_plan'), () => call('compile_plan', {}, 'again'), () => say('Fixed.')]);
+    const result = await run(llm, 'make the plan', context({ specId: own.specId }));
+    expect(result.tools).toEqual([{ name: 'compile_plan', ok: false }, { name: 'fix_plan', ok: true }, { name: 'compile_plan', ok: true }]);
+    const told = (llm.seen[1]!.messages.at(-1) as { content: string }).content;
+    expect(told).toContain('LINT_FAIL');
+    expect(told).toContain('door.width');
+  });
+
+  it('a made-up tool gets a list of real ones', async () => {
+    const llm = new ScriptedChat([() => call('design_house'), () => say('Sorry.')]);
+    const result = await run(llm, 'go');
+    expect(result.tools).toEqual([{ name: 'design_house', ok: false }]);
+    expect((llm.seen[1]!.messages.at(-1) as { content: string }).content).toContain('parse_brief');
+  });
+
+  it('broken arguments are reported rather than crashing', async () => {
+    const llm = new ScriptedChat([() => ({ content: '', toolCalls: [{ id: 'x', name: 'parse_brief', arguments: '{not json' }] }), () => say('Sorry.')]);
+    expect((await run(llm, 'go')).tools).toEqual([{ name: 'parse_brief', ok: false }]);
+  });
+
+  it('a model looping forever is stopped, and the user is told', async () => {
+    const llm = new ScriptedChat(Array.from({ length: MAX_AGENT_STEPS + 5 }, () => () => call('compile_plan')));
+    const result = await run(llm, 'go');
+    expect(result.text).toContain('more steps than allowed');
+    expect(llm.seen).toHaveLength(MAX_AGENT_STEPS);
+  });
+
+  it('failure to reach the model reaches the caller', async () => {
+    const failing: ChatLlm = {
+      chat: async () => {
+        throw new Error('gateway down');
+      },
+    };
+    await expect(run(failing, 'go')).rejects.toThrow('gateway down');
+  });
+
+  it('an empty reply still gives the user something', async () => {
+    expect((await run(new ScriptedChat([() => say('')]), 'go')).text).toContain('Done');
+  });
+});
+
+describe('what providers receive', () => {
+  it('tool schemas use only the widely supported subset, and hide server-filled inputs', async () => {
+    const { tools } = await mcp.listTools();
+    const chat = toChatTools(tools);
+    const text = JSON.stringify(chat);
+    for (const banned of ['$schema', 'additionalProperties', '"const"', '"oneOf"', '"default"', 'pricingTableId', '"specId"', '"draco"']) {
+      expect(text, banned).not.toContain(banned);
+    }
+    const brief = chat.find((t) => t.function.name === 'parse_brief')!.function.parameters as { required: string[] };
+    expect(brief.required).toEqual(['brief']);
+  });
+
+  it('the tool list stays small enough to send every turn', async () => {
+    const { tools } = await mcp.listTools();
+    expect(JSON.stringify(toChatTools(tools)).length).toBeLessThan(6000);
+  });
+
+  it('a failed tool summary keeps the hint', () => {
+    expect(summarizeForModel('compile_plan', { error: { code: 'LINT_FAIL', message: 'm', hint: 'h', traceId: 't' } })).toBe('{"error":{"code":"LINT_FAIL","message":"m","hint":"h"}}');
+  });
+});

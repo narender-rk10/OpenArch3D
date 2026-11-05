@@ -13,6 +13,27 @@ export interface Llm {
   complete(request: { system: string; user: string; maxTokens?: number }): Promise<string>;
 }
 
+/** A message in the OpenAI-compatible format that LiteLLM accepts for every provider. */
+export type ChatMessage =
+  | { role: 'system' | 'user'; content: string }
+  | { role: 'assistant'; content: string | null; tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
+
+export interface ChatTool {
+  type: 'function';
+  function: { name: string; description: string; parameters: Record<string, unknown> };
+}
+
+export interface ChatReply {
+  content: string;
+  toolCalls: { id: string; name: string; arguments: string }[];
+}
+
+/** A model that can choose tools. Client sampling cannot, so the web agent needs a gateway. */
+export interface ChatLlm {
+  chat(request: { messages: ChatMessage[]; tools: ChatTool[]; maxTokens?: number }): Promise<ChatReply>;
+}
+
 export interface GatewayConfig {
   baseUrl: string;
   apiKey?: string;
@@ -25,7 +46,7 @@ export interface GatewayConfig {
 const RETRIES = 3;
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-export class GatewayLlm implements Llm {
+export class GatewayLlm implements Llm, ChatLlm {
   constructor(
     private readonly config: GatewayConfig,
     private readonly fetchImpl: typeof fetch = fetch,
@@ -33,9 +54,7 @@ export class GatewayLlm implements Llm {
   ) {}
 
   async complete(request: { system: string; user: string; maxTokens?: number }): Promise<string> {
-    const url = `${this.config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
-    const body = JSON.stringify({
-      model: this.config.model,
+    const message = await this.post({
       temperature: 0,
       max_tokens: request.maxTokens ?? 4000,
       ...(this.config.jsonMode === false ? {} : { response_format: { type: 'json_object' } }),
@@ -44,6 +63,28 @@ export class GatewayLlm implements Llm {
         { role: 'user', content: request.user },
       ],
     });
+    if (!message.content) throw new SpecError('INTERNAL', 'The LLM returned an empty response.', { hint: 'Try again.' });
+    return message.content;
+  }
+
+  /** One turn with tools available. The model answers with text, tool calls, or both. */
+  async chat(request: { messages: ChatMessage[]; tools: ChatTool[]; maxTokens?: number }): Promise<ChatReply> {
+    const message = await this.post({
+      temperature: 0,
+      max_tokens: request.maxTokens ?? 4000,
+      messages: request.messages,
+      tools: request.tools,
+      tool_choice: 'auto',
+    });
+    return {
+      content: message.content ?? '',
+      toolCalls: (message.tool_calls ?? []).map((call) => ({ id: call.id, name: call.function.name, arguments: call.function.arguments })),
+    };
+  }
+
+  private async post(fields: Record<string, unknown>): Promise<{ content?: string | null; tool_calls?: { id: string; function: { name: string; arguments: string } }[] }> {
+    const url = `${this.config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+    const body = JSON.stringify({ model: this.config.model, ...fields });
 
     for (let attempt = 0; ; attempt++) {
       let response: Response;
@@ -85,20 +126,28 @@ export class GatewayLlm implements Llm {
           retryable: !rejected,
         });
       }
-      const payload = (await response.json()) as { choices?: { message?: { content?: string | null } }[] };
-      const content = payload.choices?.[0]?.message?.content;
-      if (!content) throw new SpecError('INTERNAL', 'The LLM returned an empty response.', { hint: 'Try again.' });
-      return content;
+      const payload = (await response.json()) as { choices?: { message?: { content?: string | null; tool_calls?: { id: string; function: { name: string; arguments: string } }[] } }[] };
+      const message = payload.choices?.[0]?.message;
+      if (!message) throw new SpecError('INTERNAL', 'The LLM returned an empty response.', { hint: 'Try again.' });
+      return message;
     }
   }
 }
 
 /** Fails clearly when no model is set up, so tools that need none still work. */
-export class NoLlm implements Llm {
-  async complete(): Promise<string> {
-    throw new SpecError('INTERNAL', 'No LLM is configured.', {
+export class NoLlm implements Llm, ChatLlm {
+  private fail(): SpecError {
+    return new SpecError('INTERNAL', 'No LLM is configured.', {
       hint: `Set ${ENV_PREFIX}LLM_BASE_URL and ${ENV_PREFIX}LLM_MODEL, or set ${ENV_PREFIX}LLM_MODE=sampling.`,
     });
+  }
+
+  async complete(): Promise<string> {
+    throw this.fail();
+  }
+
+  async chat(): Promise<ChatReply> {
+    throw this.fail();
   }
 }
 
@@ -134,7 +183,7 @@ export class SamplingLlm implements Llm {
 }
 
 /** Read the model route from the environment. Later, F-140's organization settings go first. */
-export function llmFromEnv(env: NodeJS.ProcessEnv = process.env): Llm {
+export function llmFromEnv(env: NodeJS.ProcessEnv = process.env): GatewayLlm | NoLlm {
   const baseUrl = env[`${ENV_PREFIX}LLM_BASE_URL`];
   if (!baseUrl) return new NoLlm();
   const apiKey = env[`${ENV_PREFIX}LLM_API_KEY`];
