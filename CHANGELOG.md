@@ -32,4 +32,12 @@
 - F-044: wall, door and bounds colliders from the exact 2D geometry.
 - F-045: furniture placement that keeps doors and circulation clear.
 - F-050: catalog interface with a local sample backend and shared finish data.
+- F-070: tour bootstrap with parallel loading, progress, and a one-file standalone build.
+- F-071: first-person controls by mouse and keyboard, plus keyboard-only looking.
+- F-072: circle-against-box collision with wall sliding, closed doors and a hard building boundary.
+- F-073: doors that open with E, with colliders that swing in step and delayed reachable labels.
+- F-074: room labels and a dimension toggle, on T because D already strafes.
+- F-075: deterministic guided camera path with play, pause and seek.
+- F-076: touch joystick, touch buttons and a 30 fps mobile preset.
+- F-077: live material swatches that emit a spec patch, stored in the new `finishes` field.
 - F-130: `pnpm rename` codemod for the scope, bin, env prefix and doc links.

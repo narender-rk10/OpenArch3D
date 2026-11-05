@@ -21,6 +21,8 @@ pnpm lint             # typecheck and eslint
 pnpm build            # compile every package
 pnpm build:fixtures   # recompile examples/ and fail on drift from the goldens
 pnpm update:fixtures  # regenerate goldens after an intended output change
+pnpm tour <fixture>   # write dist/tours/<fixture>.html, a walkthrough you can open directly
+pnpm e2e:tour         # drive tours in headless Chrome (set CHROME_PATH if it is not found)
 ```
 
 ## Layout
@@ -32,6 +34,7 @@ pnpm update:fixtures  # regenerate goldens after an intended output change
 - `packages/solver`: turns a room program into walls and openings (F-017)
 - `packages/assets`: the catalog and finish data (F-050)
 - `packages/compiler-3d`: scene, CSG cutouts, GLB, materials, colliders and furniture (F-040 to F-045)
+- `packages/tour`: the first-person walkthrough (F-070 to F-077)
 - `examples/`: the five fixtures every compiler is tested against (F-005)
 - `scripts/`: the fixture harness and the rename codemod (F-130)
 - `docs/decisions.md`: calls made where the build sheet was silent or contradictory
@@ -39,6 +42,6 @@ pnpm update:fixtures  # regenerate goldens after an intended output change
 
 ## Status
 
-Done: the spec, the 2D compiler, lint, the PDFs, the layout solver, the catalog and the 3D compiler.
-The editor, tour, render, MCP and studio packages are not built yet. The product is planned for remote hosting on Postgres and
+Done: the spec, the 2D compiler, lint, the PDFs, the layout solver, the catalog, the 3D compiler and
+the tour. The editor, render, MCP and studio packages are not built yet. No LLM is connected yet. The product is planned for remote hosting on Postgres and
 S3-compatible storage; see `docs/decisions.md`.

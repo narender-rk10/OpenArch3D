@@ -86,6 +86,21 @@ F-017, F-140 and F-141 are in `features-proposed.md`.
 | `placeFurniture` signature | Door checks need the layout | Added a third `{ layout }` parameter. |
 | 0.6 m between furniture | F-045's rule also applies to a bed and its nightstand | Applied as written to solid items. Rugs and pendants are exempt. |
 
+## Tour
+
+| Topic | Gap in the build sheet | Decision |
+| --- | --- | --- |
+| Dimension key | F-071 uses D to strafe, and F-074 uses D to toggle dimensions | T toggles dimensions. |
+| Stairs | The schema has no stair element | In a stair room, G jumps to the stair on the other level. There is no climbing animation. |
+| `collidersUrl` | Only carries colliders, but the tour also needs rooms, doors and dimensions | The file holds `TourData`, which includes the colliders. |
+| `guidedPath` signature | Takes `Layout2D`, but the browser has no compilers | Takes a `TourLevel`, which `buildTourData` derives from the layout on the server. |
+| Exterior doors | They open, yet F-072 says a player can never leave | They open, and the building's bounds still stop the player at the threshold. |
+| Guided doors | A route must pass through doors | Doors open as the camera approaches. Guided mode has no collision. |
+| Swatch storage | F-077 writes to the spec, which had no field for it | Added optional `RoomProgram.finishes`. This also gives F-033 its overrides. |
+| Furniture collision | F-044's colliders cover walls and doors only | **A player can walk through furniture.** |
+| Lighting | Not specified | Flat ambient and sun light, with no shadows on any preset. |
+| Mobile textures | F-076 asks for 512 px textures | Nothing has textures yet, so this has no effect. |
+
 ## Validate
 
 | Topic | Gap in the build sheet | Decision |
