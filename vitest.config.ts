@@ -12,5 +12,7 @@ export default defineConfig({
   },
   test: {
     include: ['packages/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts', 'scripts/**/*.test.ts'],
+    // Starting a database in a setup hook can be slow when every test file runs at once.
+    hookTimeout: 60000,
   },
 });

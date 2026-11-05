@@ -55,6 +55,16 @@ describe('F-130 renameProject', () => {
     expect(get('docs/a.md')).toBe('# @oriel\n\nSee @project-tools and @projects.\n');
   });
 
+  it('reaches React files, the env example and compose files', () => {
+    put('apps/web/page.tsx', 'Set <code>PROJECT_LLM_BASE_URL</code>\n');
+    put('.env.example', 'PROJECT_PORT=1\n');
+    put('docker-compose.yml', 'x: PROJECT_PORT\n');
+    renameProject('oriel', root);
+    expect(get('apps/web/page.tsx')).toContain('ORIEL_LLM_BASE_URL');
+    expect(get('.env.example')).toBe('ORIEL_PORT=1\n');
+    expect(get('docker-compose.yml')).toBe('x: ORIEL_PORT\n');
+  });
+
   it('leaves ordinary uses of the word alone', () => {
     renameProject('oriel', root);
     expect(get('README.md')).toContain('The project is great. A project needs a plan.');

@@ -100,7 +100,8 @@ describe('saved state', () => {
     expect((await new Projects(first).get(created!.orgId, project.id))?.title).toBe('Saved');
     await first.close();
     rmSync(dir, { recursive: true, force: true });
-  });
+    // Opening a stored database twice takes a while when every test file runs at once.
+  }, 60000);
 });
 
 // F-141: every query here deliberately has no org filter, so only the database can be protecting the data.
