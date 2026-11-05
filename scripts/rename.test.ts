@@ -49,6 +49,12 @@ describe('F-130 renameProject', () => {
     expect(readme).toContain('github.com/acme/oriel');
   });
 
+  it('renames a bare scope at the end of a line, but not a longer name that starts with it', () => {
+    put('docs/a.md', '# @project\n\nSee @project-tools and @projects.\n');
+    renameProject('oriel', root);
+    expect(get('docs/a.md')).toBe('# @oriel\n\nSee @project-tools and @projects.\n');
+  });
+
   it('leaves ordinary uses of the word alone', () => {
     renameProject('oriel', root);
     expect(get('README.md')).toContain('The project is great. A project needs a plan.');

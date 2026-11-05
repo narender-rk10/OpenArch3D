@@ -39,7 +39,7 @@ function currentName(root: string): string {
 function rewrite(file: string, text: string, from: string, to: string): string {
   const name = escapeRegex(from);
   let out = text
-    .replace(new RegExp(`@${name}(?=[/'"\`])`, 'g'), `@${to}`)
+    .replace(new RegExp(`@${name}(?![\\w-])`, 'g'), `@${to}`)
     .replace(new RegExp(`\\b${escapeRegex(envPrefix(from))}`, 'g'), envPrefix(to));
 
   if (file === CONSTANTS_FILE) {
