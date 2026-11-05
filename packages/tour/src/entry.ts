@@ -27,7 +27,11 @@ const tour = initTour(document.getElementById('tour') as HTMLCanvasElement, {
   mode: mode === 'guided' || mode === 'free' ? mode : payload.mode,
   seed: Number(query.get('seed') ?? 1),
   quality: quality === 'mobile' || quality === 'desktop' ? quality : 'auto',
-  onSpecPatch: (op) => events.patches.push(op),
+  onSpecPatch: (op) => {
+    events.patches.push(op);
+    // Inside the web app, the page around this frame saves the choice.
+    if (window.parent !== window) window.parent.postMessage({ type: 'tour-patch', op }, '*');
+  },
 });
 tour.on('ready', () => {
   events.ready++;

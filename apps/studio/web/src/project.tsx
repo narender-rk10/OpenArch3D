@@ -1,0 +1,532 @@
+import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { api, sendMessage, TOOL_LABELS, type Message, type Project, type Status } from './api.js';
+import { Brand } from './main.js';
+
+const Viewer3D = lazy(() => import('./viewer.js'));
+
+const SQFT_PER_M2 = 10.7639;
+const TABS = [
+  ['plan', 'Plan'],
+  ['3d', '3D'],
+  ['tour', 'Tour'],
+  ['exports', 'Exports'],
+] as const;
+/** After these succeed, what the tabs show is out of date. */
+const CHANGES_PLAN = new Set(['parse_brief', 'compile_plan', 'fix_plan', 'update_spec', 'furnish_room']);
+
+interface Step {
+  name: string;
+  state: 'running' | 'ok' | 'failed';
+  error?: string;
+}
+
+function Steps({ steps }: { steps: Step[] }) {
+  return (
+    <ul className="steps" aria-live="polite">
+      {steps.map((step, i) => (
+        <li key={i} className={step.state}>
+          <span className="mark" aria-hidden="true">
+            {step.state === 'running' ? <span className="spinner" /> : step.state === 'ok' ? '✓' : '!'}
+          </span>
+          <span>
+            {TOOL_LABELS[step.name] ?? step.name}
+            {step.error ? `: ${step.error}` : ''}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Chat({ project, onPlanChanged, onProject }: { project: Project; onPlanChanged: () => void; onProject: () => void }) {
+  const [messages, setMessages] = useState<Message[] | null>(null);
+  const [steps, setSteps] = useState<Step[]>([]);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<{ message: string; hint?: string } | null>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const started = useRef(false);
+
+  const send = useCallback(
+    async (message: string) => {
+      setBusy(true);
+      setFailure(null);
+      setSteps([]);
+      setMessages((list) => [...(list ?? []), { id: `local-${Date.now()}`, role: 'user', content: { text: message } }]);
+      try {
+        await sendMessage(project.id, message, ({ event, data }) => {
+          if (event === 'tool_start') setSteps((list) => [...list, { name: data.name, state: 'running' }]);
+          else if (event === 'tool_end') {
+            setSteps((list) => {
+              const next = [...list];
+              const index = next.findLastIndex((step) => step.name === data.name && step.state === 'running');
+              if (index >= 0) next[index] = { name: data.name, state: data.ok ? 'ok' : 'failed', ...(data.error ? { error: data.error } : {}) };
+              return next;
+            });
+            if (data.ok && CHANGES_PLAN.has(data.name)) onPlanChanged();
+            if (data.name === 'parse_brief') onProject();
+          } else if (event === 'reply') {
+            setSteps([]);
+            setMessages((list) => [...(list ?? []), data]);
+          }
+          else if (event === 'fail') setFailure(data);
+        });
+      } catch (error) {
+        setFailure({ message: (error as Error).message });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [project.id, onPlanChanged, onProject],
+  );
+
+  useEffect(() => {
+    api<{ messages: Message[] }>(`/projects/${project.id}`).then((result) => {
+      setMessages((list) => list ?? result.messages);
+    });
+    // A requirement typed on the home page starts here, once only.
+    const key = `pending:${project.id}`;
+    const pending = sessionStorage.getItem(key);
+    if (pending && !started.current) {
+      started.current = true;
+      sessionStorage.removeItem(key);
+      void send(pending);
+    }
+  }, [project.id, send]);
+
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: 'end' });
+  }, [messages, steps, failure]);
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const message = text.trim();
+    if (!message || busy) return;
+    setText('');
+    void send(message);
+  };
+
+  return (
+    <section className="chat" aria-label="Conversation">
+      <div className="messages">
+        {messages?.length === 0 && !busy && <p className="muted">Describe the building you want, or ask for a change to this plan.</p>}
+        {messages?.map((message) => (
+          <Fragment key={message.id}>
+            {message.content.tools && message.content.tools.length > 0 && <Steps steps={message.content.tools.map((tool) => ({ name: tool.name, state: tool.ok ? 'ok' : 'failed' }))} />}
+            <div className={`message ${message.role}`}>{message.content.text}</div>
+          </Fragment>
+        ))}
+        {steps.length > 0 && <Steps steps={steps} />}
+        {busy && steps.length === 0 && (
+          <p className="muted small" role="status">
+            <span className="spinner" /> Thinking…
+          </p>
+        )}
+        {failure && (
+          <div className="notice bad" role="alert">
+            {failure.message}
+            {failure.hint ? ` ${failure.hint}` : ''}
+          </div>
+        )}
+        <div ref={end} />
+      </div>
+      <form className="chat-form" onSubmit={submit}>
+        <textarea
+          aria-label="Your message"
+          rows={1}
+          value={text}
+          placeholder="Ask for a change, a tour, a PDF…"
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) submit(e);
+          }}
+        />
+        <button className="button primary" disabled={busy || !text.trim()}>
+          Send
+        </button>
+      </form>
+    </section>
+  );
+}
+
+const levelName = (id: string) => `${id.charAt(0).toUpperCase()}${id.slice(1).replace(/-/g, ' ')}`;
+
+const area = (m2: number) => `${m2.toFixed(1)} m² · ${Math.round(m2 * SQFT_PER_M2).toLocaleString()} sq ft`;
+
+function PlanTab({ project, version }: { project: Project; version: number }) {
+  const [data, setData] = useState<any>(null);
+  const [level, setLevel] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    setData(null);
+    api(`/projects/${project.id}/plan`)
+      .then((result) => live && setData(result))
+      .catch((error: Error) => live && setData({ plan: null, error: { message: error.message } }));
+    return () => {
+      live = false;
+    };
+  }, [project.id, version]);
+
+  if (!project.specId) return <div className="placeholder">Your floor plan appears here once the assistant has read your requirement.</div>;
+  if (!data) return <div className="placeholder">Loading the plan…</div>;
+  if (!data.plan) {
+    return (
+      <div className="stack">
+        <div className="notice bad" role="alert">
+          This plan has problems to fix: {data.error?.message}
+          {data.error?.hint ? ` ${data.error.hint}` : ''}
+        </div>
+        <p className="muted">Ask the assistant to fix it, or change the requirement.</p>
+      </div>
+    );
+  }
+  const { levels, schedule, lint } = data.plan;
+  const current = levels[level] ?? levels[0];
+  const rows = schedule[level] ?? schedule[0];
+  const visibleIssues = lint.issues.filter((issue: any) => issue.severity !== 'info');
+  return (
+    <div className="stack">
+      {levels.length > 1 && (
+        <div className="toolbar" role="group" aria-label="Level">
+          {levels.map((item: any, i: number) => (
+            <button key={item.levelId} className={`button ${i === level ? 'primary' : ''}`} onClick={() => setLevel(i)}>
+              {levelName(item.levelId)}
+            </button>
+          ))}
+        </div>
+      )}
+      <img className="drawing" src={`${current.svgUrl}#svgView(viewBox(${current.viewBox.join(',')}))`} alt={`Floor plan of level ${current.levelId}`} />
+      <div className="card">
+        <h2>Checks</h2>
+        {visibleIssues.length === 0 ? (
+          <p className="pass">The plan passes the built-in dimension, door and exit checks.</p>
+        ) : (
+          <ul className="issues">
+            {visibleIssues.map((issue: any, i: number) => (
+              <li key={i} className={issue.severity}>
+                {issue.message}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="muted small" style={{ marginTop: 8 }}>
+          These are design checks, not a building-code approval. A licensed professional must review any plan before construction.
+        </p>
+      </div>
+      <div className="card">
+        <h2>Areas</h2>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Room</th>
+                <th className="num">m²</th>
+                <th className="num">sq ft</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.rows.map((row: any) => (
+                <tr key={row.roomId}>
+                  <td>{row.label}</td>
+                  <td className="num">{row.area.toFixed(1)}</td>
+                  <td className="num">{Math.round(row.area * SQFT_PER_M2).toLocaleString()}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td>Total</td>
+                <td className="num">{rows.total.toFixed(1)}</td>
+                <td className="num">{Math.round(rows.total * SQFT_PER_M2).toLocaleString()}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+      {data.assumptions?.length > 0 && (
+        <div className="card">
+          <h2>What was assumed</h2>
+          <ul className="plain-list">
+            {data.assumptions.map((assumption: string) => (
+              <li key={assumption}>{assumption}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {data.unresolved?.length > 0 && (
+        <div className="card">
+          <h2>Still to decide</h2>
+          <ul className="plain-list">
+            {data.unresolved.map((question: string) => (
+              <li key={question}>{question}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ThreeTab({ project, version }: { project: Project; version: number }) {
+  const [scene, setScene] = useState<{ glbUrl?: string; error?: string } | null>(null);
+  useEffect(() => {
+    if (!project.specId) return;
+    let live = true;
+    setScene(null);
+    api<{ glbUrl: string }>(`/projects/${project.id}/scene`, {})
+      .then((result) => live && setScene({ glbUrl: result.glbUrl }))
+      .catch((error: Error) => live && setScene({ error: error.message }));
+    return () => {
+      live = false;
+    };
+  }, [project.id, project.specId, version]);
+
+  if (!project.specId) return <div className="placeholder">The 3D model appears here once there is a plan.</div>;
+  if (!scene) return <div className="placeholder">Building the 3D model…</div>;
+  if (scene.error) return <div className="placeholder">{scene.error}</div>;
+  return (
+    <Suspense fallback={<div className="placeholder">Loading the viewer…</div>}>
+      <Viewer3D url={scene.glbUrl!} />
+    </Suspense>
+  );
+}
+
+function TourTab({ project, version }: { project: Project; version: number }) {
+  const [mode, setMode] = useState<'free' | 'guided'>('free');
+  const [tour, setTour] = useState<{ url?: string; error?: string } | null>(null);
+  const [saved, setSaved] = useState('');
+  const frame = useRef<HTMLIFrameElement>(null);
+
+  useEffect(() => {
+    if (!project.specId) return;
+    let live = true;
+    setTour(null);
+    api<{ tourUrl: string }>(`/projects/${project.id}/tour`, { mode })
+      .then((result) => live && setTour({ url: result.tourUrl }))
+      .catch((error: Error) => live && setTour({ error: error.message }));
+    return () => {
+      live = false;
+    };
+  }, [project.id, project.specId, mode, version]);
+
+  // The tour runs sandboxed and cannot reach the server, so this page saves its material choices.
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== frame.current?.contentWindow || event.data?.type !== 'tour-patch') return;
+      api(`/projects/${project.id}/finish`, { op: event.data.op })
+        .then(() => setSaved('Material saved to your project.'))
+        .catch((error: Error) => setSaved(error.message));
+    };
+    addEventListener('message', onMessage);
+    return () => removeEventListener('message', onMessage);
+  }, [project.id]);
+
+  if (!project.specId) return <div className="placeholder">The walkthrough appears here once there is a plan.</div>;
+  if (!tour) return <div className="placeholder">Preparing the walkthrough…</div>;
+  if (tour.error) return <div className="placeholder">{tour.error}</div>;
+  return (
+    <>
+      <iframe ref={frame} className="frame" title="Walkthrough" src={tour.url} sandbox="allow-scripts allow-pointer-lock" />
+      <div className="frame-bar">
+        <button className={`button ${mode === 'free' ? 'primary' : ''}`} onClick={() => setMode('free')}>
+          Walk
+        </button>
+        <button className={`button ${mode === 'guided' ? 'primary' : ''}`} onClick={() => setMode('guided')}>
+          Guided
+        </button>
+      </div>
+      {saved && (
+        <span className="viewer-note" role="status">
+          {saved}
+        </span>
+      )}
+    </>
+  );
+}
+
+const money = (value: number, currency: string) => `${currency} ${value.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+
+const EXPORTS = [
+  ['drawing', 'Drawing set', 'A3 sheets at 1:100, with dimensions, for a contractor.'],
+  ['deck', 'Client deck', 'Plans, materials, areas and cost, for a client.'],
+  ['spec', 'Spec book', 'Door, window, finish and service schedules.'],
+] as const;
+
+function ExportCard({ project, type, title, text }: { project: Project; type: string; title: string; text: string }) {
+  const [state, setState] = useState<{ busy?: boolean; url?: string; error?: string }>({});
+  const run = async () => {
+    setState({ busy: true });
+    try {
+      const started = await api<any>(`/projects/${project.id}/export`, { type });
+      const { jobId } = started;
+      let { job } = started;
+      for (let i = 0; i < 120 && job.status !== 'succeeded' && job.status !== 'failed'; i++) {
+        await new Promise((done) => setTimeout(done, 500));
+        ({ job } = await api<any>(`/jobs/${jobId}`));
+      }
+      setState(job.status === 'succeeded' ? { url: job.result.url } : { error: job.error?.message ?? 'The export did not finish.' });
+    } catch (error) {
+      setState({ error: (error as Error).message });
+    }
+  };
+  return (
+    <div className="card">
+      <h2>{title}</h2>
+      <p className="muted small">{text}</p>
+      {state.url ? (
+        <a className="button primary" href={state.url} target="_blank" rel="noreferrer">
+          Open PDF
+        </a>
+      ) : (
+        <button className="button" disabled={state.busy} onClick={run}>
+          {state.busy ? 'Preparing…' : 'Create PDF'}
+        </button>
+      )}
+      {state.error && (
+        <p className="notice bad" role="alert">
+          {state.error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ExportsTab({ project, version }: { project: Project; version: number }) {
+  const [plan, setPlan] = useState<any>(null);
+  const [cost, setCost] = useState<any>(null);
+  useEffect(() => {
+    if (!project.specId) return;
+    api(`/projects/${project.id}/plan`).then(setPlan).catch(() => setPlan(null));
+    api(`/projects/${project.id}/cost`).then(setCost).catch(() => setCost(null));
+  }, [project.id, project.specId, version]);
+
+  if (!project.specId) return <div className="placeholder">Documents can be created once there is a plan.</div>;
+  return (
+    <div className="stack">
+      <div className="export-grid">
+        {EXPORTS.map(([type, title, text]) => (
+          <ExportCard key={type} project={project} type={type} title={title} text={text} />
+        ))}
+        <div className="card">
+          <h2>CAD drawing</h2>
+          <p className="muted small">DXF files that open in AutoCAD and similar tools.</p>
+          {plan?.plan?.levels.map((level: any) => (
+            <a key={level.levelId} className="button" href={level.dxfUrl}>
+              Download {levelName(level.levelId)}
+            </a>
+          ))}
+        </div>
+      </div>
+      {cost?.cost && (
+        <div className="card">
+          <h2>Rough cost estimate</h2>
+          <div className="notice" style={{ marginBottom: 10 }}>
+            These are sample rates for trying the product, not real prices. Do not use them for a quote.
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th className="num">Quantity</th>
+                  <th className="num">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cost.cost.lines.map((line: any) => (
+                  <tr key={line.item}>
+                    <td>{line.item}</td>
+                    <td className="num">
+                      {line.unit === 'm²' ? area(line.qty) : `${line.qty} ${line.unit}`}
+                    </td>
+                    <td className="num">{money(line.total, cost.cost.currency)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colSpan={2}>Total, with contingency</td>
+                  <td className="num">{money(cost.cost.total, cost.cost.currency)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ProjectPage({ id, tab, go, status }: { id: string; tab: string; go: (to: string) => void; status: Status }) {
+  const [project, setProject] = useState<Project | null>(null);
+  const [missing, setMissing] = useState(false);
+  const [version, setVersion] = useState(0);
+
+  const load = useCallback(() => {
+    api<{ project: Project }>(`/projects/${id}`)
+      .then((result) => setProject(result.project))
+      .catch(() => setMissing(true));
+  }, [id]);
+  useEffect(load, [load]);
+  const onPlanChanged = useCallback(() => setVersion((v) => v + 1), []);
+
+  if (missing) {
+    return (
+      <div className="placeholder">
+        <div>
+          <p>This project does not exist, or is not yours.</p>
+          <button className="button" style={{ marginTop: 12 }} onClick={() => go('/')}>
+            Back to your projects
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (!project) return <div className="placeholder">Loading…</div>;
+
+  const remove = async () => {
+    if (!confirm(`Delete "${project.title}"? This cannot be undone.`)) return;
+    await api(`/projects/${project.id}`, undefined, 'DELETE');
+    go('/');
+  };
+  const full = tab === '3d' || tab === 'tour';
+
+  return (
+    <div className="project">
+      <header className="topbar">
+        <Brand go={go} />
+        <span className="muted small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {project.title}
+        </span>
+        <span className="spacer" />
+        <button className="button quiet" onClick={remove}>
+          Delete
+        </button>
+      </header>
+      <div className="workspace">
+        <Chat project={project} onPlanChanged={onPlanChanged} onProject={load} />
+        <section className="panel" aria-label="Results">
+          <div className="tabs" role="tablist">
+            {TABS.map(([key, label]) => (
+              <button key={key} role="tab" aria-selected={tab === key} className="tab" onClick={() => go(`/s/${project.id}/${key}`)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className={`tab-body ${full ? 'full' : ''}`} role="tabpanel">
+            {!status.llmConfigured && !project.specId && (
+              <p className="notice" style={{ margin: full ? 16 : '0 0 16px' }}>
+                The AI assistant is not connected, so this project cannot start yet.
+              </p>
+            )}
+            {tab === 'plan' && <PlanTab project={project} version={version} />}
+            {tab === '3d' && <ThreeTab project={project} version={version} />}
+            {tab === 'tour' && <TourTab project={project} version={version} />}
+            {tab === 'exports' && <ExportsTab project={project} version={version} />}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

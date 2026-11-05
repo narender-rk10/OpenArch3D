@@ -192,7 +192,7 @@ try {
     const before = s.position;
     await page.hold('KeyW', 500);
     s = await state(page);
-    check('W walks forward (north)', s.position[1] > before[1] + 0.3, s.position);
+    check('W walks forward', Math.hypot(s.position[0] - before[0], s.position[1] - before[1]) > 0.3, s.position);
     const yawBefore = s.yaw;
     await page.hold('ArrowLeft', 200);
     s = await state(page);
@@ -346,7 +346,7 @@ try {
     await sleep(700);
     await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     s = await state(page);
-    check('the left stick walks', s.position[1] > before[1] + 0.2, s.position);
+    check('the left stick walks', Math.hypot(s.position[0] - before[0], s.position[1] - before[1]) > 0.2, s.position);
     const yawBefore = s.yaw;
     await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 300, y: 300, id: 2 }] });
     await page.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 240, y: 300, id: 2 }] });

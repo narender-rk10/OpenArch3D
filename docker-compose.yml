@@ -1,5 +1,16 @@
-# The LiteLLM gateway the router calls. Postgres and the router join this file as they land.
+# What the app needs around it: the LiteLLM gateway, and Postgres.
 services:
+  postgres:
+    image: postgres:17
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_DB: studio
+      POSTGRES_USER: studio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
   litellm:
     # LiteLLM's docs publish no fixed tag to recommend. Pin a release before deploying this anywhere.
     image: docker.litellm.ai/berriai/litellm:latest
@@ -12,3 +23,6 @@ services:
     environment:
       GEMINI_API_KEY: ${GEMINI_API_KEY:?Set GEMINI_API_KEY in .env}
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY in .env}
+
+volumes:
+  postgres-data:

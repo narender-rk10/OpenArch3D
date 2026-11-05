@@ -69,9 +69,18 @@ export function buildTourData(spec: BuildingSpec, scene: SceneGraph): TourData {
   const entry = ground.links.find((link) => link.a === 'outside' || link.b === 'outside');
   const entryRoom = entry ? (entry.a === 'outside' ? entry.b : entry.a) : ground.rooms[0]?.roomId;
   const room = ground.rooms.find((candidate) => candidate.roomId === entryRoom) ?? ground.rooms[0]!;
+  let far: Point = room.center;
+  let farthest = -1;
+  for (const corner of room.polygon) {
+    const distance = Math.hypot(corner[0] - room.center[0], corner[1] - room.center[1]);
+    if (distance > farthest + 1e-9) {
+      farthest = distance;
+      far = corner;
+    }
+  }
   return {
     specId: spec.specId,
-    start: { levelId: ground.levelId, x: room.center[0], y: room.center[1], yaw: 0 },
+    start: { levelId: ground.levelId, x: room.center[0], y: room.center[1], yaw: Math.atan2(-(far[0] - room.center[0]), far[1] - room.center[1]) },
     levels,
     colliders: extractColliders(scene),
     materials,

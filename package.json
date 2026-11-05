@@ -1,42 +1,47 @@
 {
-    "name":  "@project/root",
-    "version":  "0.0.0",
-    "private":  true,
-    "type":  "module",
-    "packageManager":  "pnpm@12.16.1",
-    "engines":  {
-                    "node":  "\u003e=22"
-                },
-    "scripts":  {
-                    "build":  "turbo run build",
-                    "test":  "vitest run",
-                    "lint":  "tsc --noEmit -p tsconfig.json \u0026\u0026 eslint .",
-                    "build:fixtures":  "tsx --conditions=workspace-source scripts/build-fixtures.ts --check",
-                    "update:fixtures":  "tsx --conditions=workspace-source scripts/build-fixtures.ts --write",
-                    "rename":  "tsx scripts/rename.ts",
-                    "tour":  "tsx --conditions=workspace-source scripts/build-tour.ts",
-                    "e2e:tour":  "tsx --conditions=workspace-source scripts/e2e-tour.ts",
-                    "mcp":  "tsx --conditions=workspace-source scripts/mcp.ts",
-                    "mcp:smoke":  "tsx --conditions=workspace-source scripts/mcp-smoke.ts"
-                },
-    "devDependencies":  {
-                            "@modelcontextprotocol/sdk":  "1.32.2",
-                            "@project/assets":  "workspace:*",
-                            "@project/compiler-2d":  "workspace:*",
-                            "@project/compiler-3d":  "workspace:*",
-                            "@project/compiler-pdf":  "workspace:*",
-                            "@project/mcp-router":  "workspace:*",
-                            "@project/solver":  "workspace:*",
-                            "@project/spec":  "workspace:*",
-                            "@project/tour":  "workspace:*",
-                            "@project/validate":  "workspace:*",
-                            "@types/node":  "22.20.5",
-                            "esbuild":  "0.28.2",
-                            "eslint":  "10.14.0",
-                            "tsx":  "4.23.15",
-                            "turbo":  "2.11.10",
-                            "typescript":  "6.0.3",
-                            "typescript-eslint":  "8.72.1",
-                            "vitest":  "5.1.0"
-                        }
+  "name": "@project/root",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.16.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "test": "vitest run",
+    "lint": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/studio/web/tsconfig.json && eslint .",
+    "build:fixtures": "tsx --conditions=workspace-source scripts/build-fixtures.ts --check",
+    "update:fixtures": "tsx --conditions=workspace-source scripts/build-fixtures.ts --write",
+    "rename": "tsx scripts/rename.ts",
+    "tour": "tsx --conditions=workspace-source scripts/build-tour.ts",
+    "e2e:tour": "tsx --conditions=workspace-source scripts/e2e-tour.ts",
+    "mcp": "tsx --conditions=workspace-source scripts/mcp.ts",
+    "mcp:smoke": "tsx --conditions=workspace-source scripts/mcp-smoke.ts",
+    "studio": "tsx --conditions=workspace-source scripts/studio.ts",
+    "e2e:studio": "tsx --conditions=workspace-source scripts/e2e-studio.ts"
+  },
+  "devDependencies": {
+    "@hono/node-server": "2.1.6",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@project/assets": "workspace:*",
+    "@project/compiler-2d": "workspace:*",
+    "@project/compiler-3d": "workspace:*",
+    "@project/compiler-pdf": "workspace:*",
+    "@project/db": "workspace:*",
+    "@project/mcp-router": "workspace:*",
+    "@project/solver": "workspace:*",
+    "@project/spec": "workspace:*",
+    "@project/studio": "workspace:*",
+    "@project/tour": "workspace:*",
+    "@project/validate": "workspace:*",
+    "@types/node": "22.20.5",
+    "esbuild": "0.28.2",
+    "eslint": "10.14.0",
+    "tsx": "4.23.15",
+    "turbo": "2.11.10",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.1",
+    "vitest": "5.1.0"
+  }
 }

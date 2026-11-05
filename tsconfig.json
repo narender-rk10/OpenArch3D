@@ -5,5 +5,5 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "customConditions": ["workspace-source"]
   },
-  "include": ["packages/*/src", "packages/*/test", "scripts", "vitest.config.ts"]
+  "include": ["packages/*/src", "packages/*/test", "apps/*/server", "apps/*/test", "scripts", "vitest.config.ts"]
 }
