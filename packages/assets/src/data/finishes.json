@@ -1,15 +1,18 @@
 {
   "materials": {
-    "oak-floor": { "name": "Oak engineered floor", "color": [0.72, 0.56, 0.38] },
-    "porcelain-tile": { "name": "Porcelain floor tile", "color": [0.78, 0.77, 0.74] },
-    "ceramic-wall-tile": { "name": "Ceramic wall tile", "color": [0.88, 0.9, 0.9] },
-    "carpet-tile": { "name": "Carpet tile", "color": [0.48, 0.5, 0.53] },
-    "concrete-sealed": { "name": "Sealed concrete", "color": [0.66, 0.66, 0.64] },
-    "paint-white": { "name": "White matt paint", "color": [0.96, 0.95, 0.93] },
-    "paint-moisture": { "name": "Moisture-resistant paint", "color": [0.93, 0.94, 0.94] },
-    "skirting-timber": { "name": "Painted timber skirting", "color": [0.94, 0.93, 0.9] },
-    "skirting-tile": { "name": "Tile skirting", "color": [0.74, 0.73, 0.7] },
-    "none": { "name": "None", "color": [1, 1, 1] }
+    "oak-floor": { "name": "Oak engineered floor", "color": [0.72, 0.56, 0.38], "roughness": 0.55, "metalness": 0 },
+    "porcelain-tile": { "name": "Porcelain floor tile", "color": [0.78, 0.77, 0.74], "roughness": 0.3, "metalness": 0 },
+    "ceramic-wall-tile": { "name": "Ceramic wall tile", "color": [0.88, 0.9, 0.9], "roughness": 0.2, "metalness": 0 },
+    "carpet-tile": { "name": "Carpet tile", "color": [0.48, 0.5, 0.53], "roughness": 0.95, "metalness": 0 },
+    "concrete-sealed": { "name": "Sealed concrete", "color": [0.66, 0.66, 0.64], "roughness": 0.7, "metalness": 0 },
+    "paint-white": { "name": "White matt paint", "color": [0.96, 0.95, 0.93], "roughness": 0.9, "metalness": 0 },
+    "paint-moisture": { "name": "Moisture-resistant paint", "color": [0.93, 0.94, 0.94], "roughness": 0.6, "metalness": 0 },
+    "skirting-timber": { "name": "Painted timber skirting", "color": [0.94, 0.93, 0.9], "roughness": 0.5, "metalness": 0 },
+    "skirting-tile": { "name": "Tile skirting", "color": [0.74, 0.73, 0.7], "roughness": 0.3, "metalness": 0 },
+    "door-timber": { "name": "Painted timber door", "color": [0.9, 0.88, 0.84], "roughness": 0.45, "metalness": 0 },
+    "glass": { "name": "Clear glazing", "color": [0.75, 0.85, 0.9], "roughness": 0.05, "metalness": 0, "alpha": 0.3 },
+    "furniture-fabric": { "name": "Upholstery fabric", "color": [0.55, 0.57, 0.6], "roughness": 0.9, "metalness": 0 },
+    "none": { "name": "None", "color": [1, 1, 1], "roughness": 1, "metalness": 0 }
   },
   "default": {
     "floor": "oak-floor",
