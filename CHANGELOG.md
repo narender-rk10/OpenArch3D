@@ -25,4 +25,11 @@
 - F-032: spec book PDF with door, window, finish, electrical and plumbing schedules.
 - F-033: door, window and room finish schedules derived from the layout.
 - F-034: cost summary from a swappable JSON pricing table.
+- F-040: scene graph with walls, openings, floors and ceilings, each linked back to the spec.
+- F-041: door and window holes cut by CSG, with every mesh checked as manifold.
+- F-042: GLB export with Draco, loaded with no warnings in three.js in Chrome.
+- F-043: PBR materials by room type, with per-surface picks.
+- F-044: wall, door and bounds colliders from the exact 2D geometry.
+- F-045: furniture placement that keeps doors and circulation clear.
+- F-050: catalog interface with a local sample backend and shared finish data.
 - F-130: `pnpm rename` codemod for the scope, bin, env prefix and doc links.

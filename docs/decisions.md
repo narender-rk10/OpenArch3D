@@ -63,13 +63,28 @@ F-017, F-140 and F-141 are in `features-proposed.md`.
 | Spec book length | 5 sections but 3 pages for fixture 01 | Doors and windows, finishes, then electrical and plumbing each start a new page. Long tables flow onto more pages. |
 | Dates | A title block needs a date, but `@deterministic` bans the clock | The caller passes the date. PDFs contain no creation or modification timestamp. |
 | Deck images at 300 dpi | The deck has no raster images yet | Everything is vector, so the requirement holds. Recheck when F-063 adds a cover render. |
-| Material board | F-050's catalog is not built | Swatches come from `packages/compiler-pdf/src/data/finishes.json`, with flat colours. Switch to the catalog once F-050 lands. |
+| Material board | F-031 wants catalog swatches | Swatches come from the catalog's `finishes.json`, shared with the 3D scene. They are flat colours until materials have real textures. |
 | Finish overrides | "Overridable in spec extension", but the strict schema has no such field | Not implemented. Finishes come from room-type defaults only. |
 | Electrical and plumbing points | The schema has no such data | Counts are defaults per room type in `finishes.json`, not an engineered design. |
 | `costSummary` signature | Takes one layout, but a duplex has two | Accepts one layout or an array. |
 | North arrow | `site.orientation` has no sign convention | Degrees that the plan's +y axis sits clockwise of true north. |
 | Non-Latin text | The built-in PDF fonts cover Western characters only | Other scripts print as `?`. **Hindi labels need an embedded Unicode font before launch in India.** |
 | Pricing | No real rates supplied | `pricing-eu-sample.json` holds **made-up rates for tests. Replace them before quoting anyone.** |
+
+## Assets and compiler 3D
+
+| Topic | Gap in the build sheet | Decision |
+| --- | --- | --- |
+| Catalog scope | F-050 needs a catalog, and none was supplied | `packages/assets` holds a small sample catalog of 24 items, with no models, thumbnails or prices. `thumbUrl` is a placeholder. F-051 (the download cache) is not built, because nothing downloads yet. |
+| Furniture models | No models exist | Items render as plain boxes at their true size, using one fabric material. |
+| `buildScene` signature | Takes one layout, but buildings have several levels | `buildScene` builds one level as specified, and `buildBuilding` combines them. |
+| Node names | F-040 names nothing | `id` such as `wall:wall-south` in the scene graph. In the GLB, `:` and `.` become `_`, because three.js strips them on load. `extras.specRef` keeps the exact reference. |
+| Doors | F-041 covers holes only | Each door is also a leaf mesh with its origin at the hinge, and `extras.openAngle` says which way it opens. |
+| Wall finishes | F-043 keys finishes by room, but a wall borders two rooms | Walls are one mesh with one material, picked by `<wallId>.wall`. **So 3D bathrooms show painted walls, while the spec book says tile.** Fixing this needs a finish layer on each wall face. |
+| Stairs | The schema has no stair element | A `stair` room is only a floor and walls, so the tour cannot climb between levels. Each level can be walked on its own. |
+| `extractColliders` | Takes a scene but must read `Layout2D` | The scene graph keeps its source layouts. A wall is one collider made of several boxes, so "one collider per wall" holds while doorways stay open. |
+| `placeFurniture` signature | Door checks need the layout | Added a third `{ layout }` parameter. |
+| 0.6 m between furniture | F-045's rule also applies to a bed and its nightstand | Applied as written to solid items. Rugs and pendants are exempt. |
 
 ## Validate
 

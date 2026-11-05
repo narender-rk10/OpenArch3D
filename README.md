@@ -30,6 +30,8 @@ pnpm update:fixtures  # regenerate goldens after an intended output change
 - `packages/validate`: the lint engine, rules and code profiles (F-020 to F-026)
 - `packages/compiler-pdf`: schedules, costs, and the drawing set, deck and spec book (F-030 to F-034)
 - `packages/solver`: turns a room program into walls and openings (F-017)
+- `packages/assets`: the catalog and finish data (F-050)
+- `packages/compiler-3d`: scene, CSG cutouts, GLB, materials, colliders and furniture (F-040 to F-045)
 - `examples/`: the five fixtures every compiler is tested against (F-005)
 - `scripts/`: the fixture harness and the rename codemod (F-130)
 - `docs/decisions.md`: calls made where the build sheet was silent or contradictory
@@ -37,6 +39,6 @@ pnpm update:fixtures  # regenerate goldens after an intended output change
 
 ## Status
 
-Phases 0 to 2 are done: the spec, the 2D compiler, lint and the PDFs, plus the layout solver. The
-3D, tour, render, MCP and studio packages are not built yet. The product is planned for remote hosting on Postgres and
+Done: the spec, the 2D compiler, lint, the PDFs, the layout solver, the catalog and the 3D compiler.
+The editor, tour, render, MCP and studio packages are not built yet. The product is planned for remote hosting on Postgres and
 S3-compatible storage; see `docs/decisions.md`.
