@@ -3,13 +3,14 @@
  *   --check  recompile every fixture and fail on any drift from examples/<name>/expected
  *   --write  regenerate the goldens (justify the change in the commit message)
  *
- * set.pdf and scene.glb join the artifact list when F-030 and F-042 land.
+ * scene.glb joins the artifact list when F-042 lands.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { areaSchedule, compilePlan, dimension, renderLevelSVG, toDXF } from '@project/compiler-2d';
+import { buildDrawingSet } from '@project/compiler-pdf';
 import { canonicalJson, serializeSpec, validateSpec, type BuildingSpec } from '@project/spec';
 import { lintPlan } from '@project/validate';
 
@@ -20,12 +21,12 @@ if (mode !== '--check' && mode !== '--write') {
   process.exit(2);
 }
 
-const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+const sha256 = (content: string | Uint8Array) => createHash('sha256').update(content).digest('hex');
 
 /** Every artifact a fixture produces, by path relative to `expected/`. */
-function compile(spec: BuildingSpec): Record<string, string> {
+async function compile(spec: BuildingSpec): Promise<Record<string, string | Uint8Array>> {
   const layouts = compilePlan(spec);
-  const artifacts: Record<string, string> = {
+  const artifacts: Record<string, string | Uint8Array> = {
     'plan.json': canonicalJson(
       layouts.map((layout) => ({
         layout,
@@ -40,6 +41,18 @@ function compile(spec: BuildingSpec): Record<string, string> {
     const suffix = i === 0 ? '' : `-${layout.level.levelId}`;
     artifacts[`plan${suffix}.svg`] = renderLevelSVG(layout, { paperSize: 'A3', scale: 100, theme: 'presentation' });
     artifacts[`plan${suffix}.dxf`] = toDXF(layout);
+  });
+  artifacts['set.pdf'] = await buildDrawingSet(layouts, {
+    paperSize: 'A3',
+    scale: 100,
+    // A fixed date: goldens must not change with the day they are built.
+    titleBlock: {
+      projectId: spec.specId,
+      title: spec.metadata.brief,
+      date: '2026-01-01',
+      revision: 'A',
+      orientation: spec.site.orientation,
+    },
   });
   return artifacts;
 }
@@ -67,7 +80,7 @@ for (const name of readdirSync(EXAMPLES, { withFileTypes: true }).filter((e) => 
   }
   if (serializeSpec(result.spec) !== specText) fail('spec.json is not in canonical form');
 
-  const artifacts = compile(result.spec);
+  const artifacts = await compile(result.spec);
   const expectedDir = join(EXAMPLES, name, 'expected');
   if (mode === '--write') {
     rmSync(expectedDir, { recursive: true, force: true });
@@ -82,7 +95,7 @@ for (const name of readdirSync(EXAMPLES, { withFileTypes: true }).filter((e) => 
   for (const [file, content] of Object.entries(artifacts)) {
     const path = join(expectedDir, file);
     if (!existsSync(path)) fail(`${file} has no golden`);
-    else if (sha256(readFileSync(path, 'utf8')) !== sha256(content)) fail(`${file} drifted from its golden`);
+    else if (sha256(readFileSync(path)) !== sha256(content)) fail(`${file} drifted from its golden`);
   }
   for (const file of onDisk) if (!(file in artifacts)) fail(`${file} is a golden with no compiler output`);
 }

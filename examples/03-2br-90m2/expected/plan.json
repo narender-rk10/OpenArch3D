@@ -607,7 +607,7 @@
           {
             "height": 2.1,
             "kind": "door",
-            "offset": 1.6,
+            "offset": 2.2,
             "openingId": "door-ensuite",
             "swing": "out-left",
             "wallId": "wall-bath-west",
@@ -950,7 +950,7 @@
         {
           "height": 2.1,
           "kind": "door",
-          "offset": 1.6,
+          "offset": 2.2,
           "openingId": "door-ensuite",
           "swing": "out-left",
           "wallId": "wall-bath-west",

@@ -17,7 +17,8 @@ recompile every fixture and fail on any byte of drift.
 - `lint.json`: lint issues under the default rules
 - `plan.svg`, `plan.dxf`: the first level at 1:100 on A3
 - `plan-<levelId>.svg`, `plan-<levelId>.dxf`: each further level
+- `set.pdf`: the drawing set at 1:100 on A3
 
-`set.pdf` and the `scene.glb` hash are added when the PDF (F-030) and 3D (F-042) compilers land.
+The `scene.glb` hash is added when the 3D compiler (F-042) lands.
 
 After an intended output change, run `pnpm update:fixtures` and say why in the commit message.
