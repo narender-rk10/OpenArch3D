@@ -2,6 +2,24 @@
 
 Each entry records a call made during implementation so it can be reviewed and overturned.
 
+## Deployment: hosted remotely
+
+The owner chose remote hosting on 2026-11-05. This overrides the PRD's "self-host + single tenant"
+default for v1. `docker compose up` remains the way to run the whole stack, locally or on a server.
+
+| Area | Decision | Effect on the build sheet |
+| --- | --- | --- |
+| Database | Postgres for specs, jobs, export records and editor state | Replaces SQLite in F-082 |
+| Generated files | S3-compatible storage, with a local-disk adapter for development and self-hosters | Extends F-050's backend-agnostic approach to artifacts |
+| Job queue | `pg-boss` on Postgres, so no Redis | Implements F-060's queue contract |
+| MCP transport | HTTP for remote clients, stdio kept for local use | Already required by the PRD |
+| Login | Per-user login on the studio and on remote MCP | **New work: no feature covers it yet** |
+| Tenancy | `tenantId` on every database row from day one | Partly overrides the PRD non-goal; billing stays out of scope |
+| Render spend | A per-tenant GPU budget on top of per-request `maxGpuSeconds` | Extends F-061 |
+
+Not yet chosen: the hosting provider and the auth provider. Compilers stay pure and never touch
+the database, so none of this changes them.
+
 ## Spec package
 
 | Topic | Gap in the build sheet | Decision |

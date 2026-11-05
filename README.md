@@ -32,3 +32,9 @@ pnpm update:fixtures  # regenerate goldens after an intended output change
 - `scripts/`: the fixture harness and the rename codemod (F-130)
 - `docs/decisions.md`: calls made where the build sheet was silent or contradictory
 - `CHANGELOG.md`: one line per feature id
+
+## Status
+
+Phases 0 and 1 are done: the spec, the 2D compiler and lint. The PDF, 3D, tour, render, MCP and
+studio packages are not built yet. The product is planned for remote hosting on Postgres and
+S3-compatible storage; see `docs/decisions.md`.
