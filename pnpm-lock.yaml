@@ -184,12 +184,18 @@ importers:
       '@project/spec':
         specifier: workspace:*
         version: link:packages/spec
+      '@project/tour':
+        specifier: workspace:*
+        version: link:packages/tour
       '@project/validate':
         specifier: workspace:*
         version: link:packages/validate
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       eslint:
         specifier: 10.14.0
         version: 10.14.0
@@ -294,6 +300,28 @@ importers:
       zod:
         specifier: 4.6.7
         version: 4.6.7
+
+  packages/tour:
+    dependencies:
+      '@project/assets':
+        specifier: workspace:*
+        version: link:../assets
+      '@project/compiler-2d':
+        specifier: workspace:*
+        version: link:../compiler-2d
+      '@project/compiler-3d':
+        specifier: workspace:*
+        version: link:../compiler-3d
+      '@project/spec':
+        specifier: workspace:*
+        version: link:../spec
+      three:
+        specifier: 0.187.0
+        version: 0.187.0
+    devDependencies:
+      '@types/three':
+        specifier: 0.187.0
+        version: 0.187.0
 
   packages/validate:
     dependencies:

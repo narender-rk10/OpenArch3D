@@ -1,0 +1,389 @@
+/**
+ * Drives real tours in headless Chrome: real key presses, real touch events, a throttled network.
+ *   pnpm e2e:tour [screenshotDir]
+ * Set CHROME_PATH if Chrome is not in a standard place. Software rendering runs slower than a real
+ * GPU, so frame rates printed here are a lower bound rather than a device measurement.
+ */
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseSpec } from '@project/spec';
+import { buildBundle, tourHtml } from './build-tour.js';
+
+const CANDIDATES = [
+  process.env.CHROME_PATH,
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium-browser',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+];
+const chrome = CANDIDATES.find((path) => path && existsSync(path));
+if (!chrome) {
+  console.error('No Chrome found. Set CHROME_PATH.');
+  process.exit(2);
+}
+
+const screenshotDir = process.argv[2];
+if (screenshotDir) mkdirSync(screenshotDir, { recursive: true });
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+let failures = 0;
+function check(name: string, ok: boolean, detail: unknown = ''): void {
+  console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${name}${detail === '' ? '' : `: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`}`);
+  if (!ok) failures++;
+}
+
+const pages = new Map<string, string>();
+const bundle = await buildBundle();
+for (const fixture of ['03-2br-90m2', '04-duplex-180m2']) {
+  const spec = parseSpec(JSON.parse(readFileSync(join('examples', fixture, 'spec.json'), 'utf8')));
+  pages.set(`/${fixture}`, await tourHtml(spec, fixture, bundle));
+}
+const server = createServer((req, res) => {
+  const page = pages.get((req.url ?? '').split('?')[0]!);
+  if (!page) {
+    res.writeHead(404).end();
+    return;
+  }
+  res.writeHead(200, { 'content-type': 'text/html' });
+  res.end(page);
+});
+await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+const httpPort = (server.address() as { port: number }).port;
+
+const debugPort = 9300 + Math.floor(Math.random() * 400);
+const profile = mkdtempSync(join(tmpdir(), 'tour-e2e-'));
+const proc = spawn(
+  chrome,
+  ['--headless=new', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--no-first-run', `--user-data-dir=${profile}`, `--remote-debugging-port=${debugPort}`, '--window-size=1280,800', 'about:blank'],
+  { stdio: 'ignore' },
+);
+
+class Page {
+  private id = 0;
+  private readonly pending = new Map<number, (message: any) => void>();
+  readonly problems: string[] = [];
+  private constructor(private readonly ws: WebSocket) {
+    ws.onmessage = (event) => {
+      const message = JSON.parse(event.data as string);
+      if (message.id) this.pending.get(message.id)?.(message);
+      else if (message.method === 'Runtime.consoleAPICalled' && ['warning', 'error'].includes(message.params.type)) {
+        this.problems.push(`${message.params.type}: ${message.params.args.map((a: any) => a.value ?? a.description).join(' ')}`);
+      } else if (message.method === 'Runtime.exceptionThrown') {
+        this.problems.push(`exception: ${message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text}`);
+      }
+    };
+  }
+
+  static async open(): Promise<Page> {
+    let target: any;
+    for (let i = 0; i < 60 && !target; i++) {
+      await sleep(250);
+      try {
+        const created = await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: 'PUT' });
+        target = await created.json();
+      } catch {
+        /* Chrome is still starting. */
+      }
+    }
+    if (!target) throw new Error('Chrome did not start');
+    const ws = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((done) => (ws.onopen = done));
+    const page = new Page(ws);
+    await page.send('Runtime.enable');
+    await page.send('Page.enable');
+    await page.send('Network.enable');
+    await page.send('Page.bringToFront');
+    return page;
+  }
+
+  send(method: string, params: Record<string, unknown> = {}): Promise<any> {
+    return new Promise((done) => {
+      const n = ++this.id;
+      this.pending.set(n, (message) => done(message.result));
+      this.ws.send(JSON.stringify({ id: n, method, params }));
+    });
+  }
+
+  async eval<T = any>(expression: string): Promise<T> {
+    const result = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? expression);
+    return result.result.value;
+  }
+
+  async key(code: string, type: 'keyDown' | 'keyUp'): Promise<void> {
+    await this.send('Input.dispatchKeyEvent', { type, code, key: code.replace('Key', '').toLowerCase(), windowsVirtualKeyCode: code.startsWith('Key') ? code.charCodeAt(3) : 0 });
+  }
+
+  async hold(code: string, ms: number): Promise<void> {
+    await this.key(code, 'keyDown');
+    await sleep(ms);
+    await this.key(code, 'keyUp');
+  }
+
+  async tap(code: string): Promise<void> {
+    await this.hold(code, 60);
+  }
+
+  async waitFor(expression: string, ms = 30000): Promise<boolean> {
+    for (let waited = 0; waited < ms; waited += 100) {
+      if (await this.eval<boolean>(expression)) return true;
+      await sleep(100);
+    }
+    return false;
+  }
+
+  async shot(name: string): Promise<void> {
+    if (!screenshotDir) return;
+    const { data } = await this.send('Page.captureScreenshot', { format: 'png' });
+    writeFileSync(join(screenshotDir, `${name}.png`), Buffer.from(data, 'base64'));
+  }
+
+  close(): void {
+    this.ws.close();
+  }
+}
+
+const state = (page: Page) => page.eval<any>('window.tour.state()');
+const url = (fixture: string, query = '') => `http://127.0.0.1:${httpPort}/${fixture}${query}`;
+
+try {
+  console.log('F-070 load on simulated 4G');
+  {
+    const page = await Page.open();
+    // Chrome DevTools' "Fast 4G" profile.
+    await page.send('Network.emulateNetworkConditions', { offline: false, latency: 165, downloadThroughput: (9 * 1024 * 1024) / 8, uploadThroughput: (1.5 * 1024 * 1024) / 8 });
+    await page.send('Network.setCacheDisabled', { cacheDisabled: true });
+    const started = Date.now();
+    await page.send('Page.navigate', { url: url('03-2br-90m2') });
+    const ready = await page.waitFor('window.tourEvents && window.tourEvents.ready >= 1');
+    const seconds = (Date.now() - started) / 1000;
+    check('ready fires', ready, ready ? '' : { href: await page.eval('location.href'), problems: page.problems });
+    if (!ready) throw new Error('The tour did not start, so the remaining checks cannot run.');
+    check('loads in under 5 s on 4G', seconds < 5, `${seconds.toFixed(2)} s`);
+    await sleep(800);
+    const events = await page.eval<any>('window.tourEvents');
+    check('ready fired exactly once', events.ready === 1, events.ready);
+    check('progress reported', events.progress >= 1, events.progress);
+    check('no load errors', events.errors.length === 0, events.errors);
+    check('no console warnings or errors', page.problems.length === 0, page.problems);
+    page.close();
+  }
+
+  console.log('F-071 to F-074 desktop');
+  {
+    const page = await Page.open();
+    await page.send('Page.navigate', { url: url('03-2br-90m2') });
+    await page.waitFor('window.tourEvents?.ready === 1');
+    await page.shot('desktop-start');
+    let s = await state(page);
+    check('starts in the entry room', s.roomId === 'living', s.roomId);
+    check('desktop quality on a non-touch device', s.quality === 'desktop', s.quality);
+    const framesAt = s.frames;
+    const timedAt = Date.now();
+    await sleep(2000);
+    const fps = ((await state(page)).frames - framesAt) / ((Date.now() - timedAt) / 1000);
+    console.log(`       ${fps.toFixed(0)} fps under software rendering`);
+
+    const before = s.position;
+    await page.hold('KeyW', 500);
+    s = await state(page);
+    check('W walks forward (north)', s.position[1] > before[1] + 0.3, s.position);
+    const yawBefore = s.yaw;
+    await page.hold('ArrowLeft', 200);
+    s = await state(page);
+    check('arrow keys look, for keyboard-only use', s.yaw > yawBefore, s.yaw);
+
+    // Stand 1.5 m south of the corridor door (its centre is at x = 3.05, y = 4.5), facing north.
+    await page.eval('window.tour.moveTo(3.05, 3, 0)');
+    await sleep(200);
+    s = await state(page);
+    check('a door comes into focus when faced within 2 m', s.focusDoor !== null, s.focusDoor);
+    const prompt = await page.eval<string>("document.querySelector('.tour-prompt').textContent");
+    check('shows the E prompt', prompt.startsWith('E:'), prompt);
+    const door = s.focusDoor as string;
+    const reachableBefore = s.reachable;
+    await page.tap('KeyE');
+    const opened = await page.waitFor(`window.tour.state().doors[${JSON.stringify(door)}] === 1`, 3000);
+    check('E swings the door fully open', opened);
+    await page.shot('desktop-door-open');
+    await sleep(700);
+    s = await state(page);
+    check('rooms become reachable after the delay', s.reachable.length > reachableBefore.length, s.reachable);
+
+    const hud = () => page.eval<string>("[...document.querySelectorAll('.tour-hud > *')].filter(e => e.tagName !== 'STYLE').map(e => e.className + ':' + e.style.display).join()");
+    const hudBefore = await hud();
+    await page.tap('KeyT');
+    s = await state(page);
+    check('T toggles dimensions on', s.dimsVisible === true);
+    await sleep(200);
+    await page.shot('desktop-dimensions');
+    check('toggling changes no other UI', (await hud()) === hudBefore);
+    await page.tap('KeyT');
+    check('T toggles dimensions off', (await state(page)).dimsVisible === false);
+
+    // A label shows from its own room, and walls hide labels of rooms behind them.
+    await page.eval('window.tour.moveTo(3.05, 1.2, -0.5)');
+    await sleep(300);
+    await page.shot('desktop-room');
+
+    console.log('F-077 swatches');
+    // Look straight down at bare floor, clear of the rug, and read the real pixels at screen centre.
+    await page.eval('window.tour.moveTo(5.6, 0.8, 0)');
+    await page.hold('ArrowDown', 1100);
+    await sleep(200);
+    const floorPixel = () =>
+      page.eval<number[]>(`new Promise((done) => requestAnimationFrame(() => {
+        const source = document.getElementById('tour');
+        const c = document.createElement('canvas');
+        c.width = c.height = 1;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(source, source.width / 2, source.height / 2, 1, 1, 0, 0, 1, 1);
+        done([...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3));
+      }))`);
+    const floorBefore = await floorPixel();
+    await page.tap('KeyM');
+    const swatches = await page.eval<number>("document.querySelectorAll('.tour-swatch').length");
+    check('M opens the bottom sheet of materials', swatches > 0, swatches);
+    const elapsed = await page.eval<number>(`(() => {
+      const button = document.querySelector('.tour-swatch[data-material="carpet-tile"]');
+      const t0 = performance.now();
+      button.click();
+      return performance.now() - t0;
+    })()`);
+    check('a swatch applies in under 100 ms', elapsed < 100, `${elapsed.toFixed(1)} ms`);
+    const patches = await page.eval<any[]>('window.tourEvents.patches');
+    check('fires the exact spec patch', patches.length === 1 && patches[0].op === 'add' && patches[0].value.floor === 'carpet-tile', patches);
+    await sleep(150);
+    await page.shot('desktop-swatch');
+    await page.tap('KeyM');
+    await sleep(150);
+    const floorAfter = await floorPixel();
+    const change = Math.max(...floorAfter.map((v, i) => Math.abs(v - floorBefore[i]!)));
+    check('the floor really changes colour on screen', change > 20, { floorBefore, floorAfter });
+    await page.shot('desktop-floor');
+    check('no console warnings or errors', page.problems.length === 0, page.problems);
+    page.close();
+  }
+
+  console.log('Stairs between levels');
+  {
+    const page = await Page.open();
+    await page.send('Page.navigate', { url: url('04-duplex-180m2') });
+    await page.waitFor('window.tourEvents?.ready === 1');
+    let s = await state(page);
+    check('starts on the ground floor', s.levelId === 'ground', s.levelId);
+    await page.tap('KeyG');
+    s = await state(page);
+    check('G does nothing outside a stair room', s.levelId === 'ground', s.levelId);
+    const stairs = await page.eval<Record<string, [number, number]>>(`(() => {
+      const { data } = JSON.parse(document.getElementById('tour-payload').textContent);
+      return Object.fromEntries(data.levels.map((l) => [l.levelId, l.rooms.find((r) => r.type === 'stair').center]));
+    })()`);
+    await page.eval(`window.tour.moveTo(${stairs.ground![0]}, ${stairs.ground![1]}, 0)`);
+    check('prompts in a stair room', await page.waitFor("document.querySelector('.tour-prompt').textContent.startsWith('G:')", 5000));
+    await page.tap('KeyG');
+    await sleep(200);
+    s = await state(page);
+    check('G goes up to the same stair', s.levelId === 'upper' && s.position[0] === stairs.upper![0], s.levelId);
+    await page.shot('duplex-upper');
+    await page.hold('KeyW', 300);
+    check('walks on the upper level', (await state(page)).levelId === 'upper');
+    await page.eval(`window.tour.moveTo(${stairs.upper![0]}, ${stairs.upper![1]}, 0)`);
+    await sleep(200);
+    await page.tap('KeyG');
+    await sleep(200);
+    check('G comes back down', (await state(page)).levelId === 'ground');
+    check('no console warnings or errors', page.problems.length === 0, page.problems);
+    page.close();
+  }
+
+  console.log('F-075 guided mode');
+  {
+    const page = await Page.open();
+    await page.send('Page.navigate', { url: url('03-2br-90m2', '?mode=guided&seed=3') });
+    await page.waitFor('window.tourEvents?.ready === 1');
+    let s = await state(page);
+    check('plays on load', s.guided?.playing === true, s.guided);
+    check('lasts 4 s per room', s.guided?.duration === 24, s.guided?.duration);
+    await sleep(1500);
+    s = await state(page);
+    check('time advances', s.guided.time > 0.5, s.guided.time);
+    await page.eval('window.tour.pause()');
+    await sleep(100);
+    const paused = (await state(page)).guided.time;
+    await sleep(500);
+    check('pause holds time', (await state(page)).guided.time === paused);
+    await page.eval('window.tour.seek(10)');
+    await sleep(600);
+    s = await state(page);
+    check('seek jumps', s.guided.time === 10, s.guided.time);
+    await page.shot('guided');
+    await page.eval('window.tour.play()');
+    await sleep(800);
+    check('play resumes', (await state(page)).guided.time > 10);
+    check('no console warnings or errors', page.problems.length === 0, page.problems);
+    page.close();
+  }
+
+  console.log('F-076 mobile');
+  {
+    const page = await Page.open();
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 3, mobile: true });
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
+    await page.send('Page.navigate', { url: url('03-2br-90m2') });
+    await page.waitFor('window.tourEvents?.ready === 1');
+    let s = await state(page);
+    check('a touch device gets the mobile preset', s.quality === 'mobile', s.quality);
+    const stick = await page.eval<{ x: number; y: number }>("(() => { const b = document.querySelector('.tour-stick').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()");
+    const before = s.position;
+    await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: stick.x, y: stick.y, id: 1 }] });
+    await page.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: stick.x, y: stick.y - 40, id: 1 }] });
+    await sleep(700);
+    await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    s = await state(page);
+    check('the left stick walks', s.position[1] > before[1] + 0.2, s.position);
+    const yawBefore = s.yaw;
+    await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 300, y: 300, id: 2 }] });
+    await page.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 240, y: 300, id: 2 }] });
+    await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(100);
+    s = await state(page);
+    check('dragging the right side looks', s.yaw !== yawBefore, s.yaw);
+    const buttons = await page.eval<string[]>("[...document.querySelectorAll('.tour-button')].filter(b => b.style.display === 'block').map(b => b.textContent)");
+    check('door, materials, dimensions and stairs are all reachable by touch', buttons.length === 4, buttons);
+    const overlapping = await page.eval<string[]>(`(() => {
+      const items = [...document.querySelectorAll('.tour-room, .tour-help, .tour-prompt, .tour-stick, .tour-button')].filter((e) => getComputedStyle(e).display !== 'none');
+      const hits = [];
+      items.forEach((a, i) => items.slice(i + 1).forEach((b) => {
+        const [p, q] = [a.getBoundingClientRect(), b.getBoundingClientRect()];
+        if (p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom) hits.push(a.className + ' / ' + b.className);
+      }));
+      return hits;
+    })()`);
+    check('no on-screen controls overlap at phone width', overlapping.length === 0, overlapping);
+    await page.eval('window.tour.moveTo(3.05, 3, 0)');
+    await sleep(300);
+    const touchPrompt = await page.eval<string>("document.querySelector('.tour-prompt').textContent");
+    check('prompts name the touch button, not a key', touchPrompt === 'Tap Door to open', touchPrompt);
+    await page.shot('mobile');
+    check('no console warnings or errors', page.problems.length === 0, page.problems);
+    page.close();
+  }
+} finally {
+  proc.kill();
+  server.close();
+  await sleep(300);
+  try {
+    rmSync(profile, { recursive: true, force: true });
+  } catch {
+    /* Chrome may still hold the profile briefly. It lives in the temp folder. */
+  }
+}
+
+console.log(failures === 0 ? '\nAll browser checks passed.' : `\n${failures} browser check(s) failed.`);
+process.exit(failures === 0 ? 0 : 1);

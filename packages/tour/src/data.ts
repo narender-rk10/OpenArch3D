@@ -1,0 +1,80 @@
+import { materialFor, SWATCHES, type Material } from '@project/assets';
+import { centroid, dimension, openingSides, pointInPolygon, resolveRef, type Layout2D } from '@project/compiler-2d';
+import { extractColliders } from '@project/compiler-3d/colliders';
+import type { SceneGraph } from '@project/compiler-3d';
+import type { BuildingSpec, Point } from '@project/spec';
+import type { TourData, TourLevel, TourLink } from './core.js';
+
+const LABEL_FALLBACK_MATERIAL = 'oak-floor';
+
+function linksOf(layout: Layout2D): TourLink[] {
+  const walls = new Map(layout.level.walls.map((w) => [w.wallId, w]));
+  const sideOf = (p: Point) => layout.rooms.find((room) => pointInPolygon(p, room.polygon))?.roomId ?? 'outside';
+  return layout.openings.flatMap((opening) => {
+    const wall = walls.get(opening.wallId);
+    if (opening.kind !== 'door' || !wall) return [];
+    const { left, right, center } = openingSides(opening, wall);
+    const reach = Math.hypot(left[0] - center[0], left[1] - center[1]);
+    const normal: Point = [(left[0] - center[0]) / reach, (left[1] - center[1]) / reach];
+    return [{ doorId: opening.openingId, a: sideOf(left), b: sideOf(right), at: center, normal }];
+  });
+}
+
+/**
+ * Everything the tour needs besides the GLB, as plain JSON. Built on the server, because the
+ * browser never runs the compilers.
+ * @deterministic
+ */
+export function buildTourData(spec: BuildingSpec, scene: SceneGraph): TourData {
+  const materials: Record<string, Material> = { ...scene.materials };
+  for (const id of [...SWATCHES.floor, ...SWATCHES.ceiling]) materials[id] ??= materialFor(id);
+
+  const levels: TourLevel[] = scene.layouts.map((layout) => ({
+    levelId: layout.level.levelId,
+    name: layout.level.name,
+    elevation: layout.level.elevation,
+    height: layout.level.height,
+    links: linksOf(layout),
+    dims: dimension(layout.level, layout).dims.map((dim) => ({
+      a: resolveRef(dim.from, layout),
+      b: resolveRef(dim.to, layout),
+      label: dim.value.toFixed(2),
+    })),
+    rooms: layout.rooms.map((room) => {
+      const programIndex = spec.program.rooms.findIndex((entry) => entry.roomId === room.roomId);
+      const finishes = spec.program.rooms[programIndex]?.finishes;
+      const material = (surface: 'floors' | 'ceilings') =>
+        scene.nodes.find((node) => node.group === surface && node.specRef === `room:${room.roomId}`)?.material ?? LABEL_FALLBACK_MATERIAL;
+      return {
+        roomId: room.roomId,
+        label: room.label,
+        type: room.type,
+        polygon: room.polygon,
+        center: centroid(room.polygon),
+        programIndex,
+        floor: material('floors'),
+        ceiling: material('ceilings'),
+        finishes: finishes
+          ? {
+              ...(finishes.floor !== undefined ? { floor: finishes.floor } : {}),
+              ...(finishes.ceiling !== undefined ? { ceiling: finishes.ceiling } : {}),
+            }
+          : null,
+      };
+    }),
+  }));
+
+  // Start inside the room with the way out, or failing that the first room there is.
+  const ground = levels[0]!;
+  const entry = ground.links.find((link) => link.a === 'outside' || link.b === 'outside');
+  const entryRoom = entry ? (entry.a === 'outside' ? entry.b : entry.a) : ground.rooms[0]?.roomId;
+  const room = ground.rooms.find((candidate) => candidate.roomId === entryRoom) ?? ground.rooms[0]!;
+  return {
+    specId: spec.specId,
+    start: { levelId: ground.levelId, x: room.center[0], y: room.center[1], yaw: 0 },
+    levels,
+    colliders: extractColliders(scene),
+    materials,
+    swatches: { floor: SWATCHES.floor, ceiling: SWATCHES.ceiling },
+  };
+}

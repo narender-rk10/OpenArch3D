@@ -1,0 +1,34 @@
+import type { TourData } from './core.js';
+
+const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/** Inline JSON and scripts must not be able to close their own script tag. */
+const safeInline = (text: string) => text.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--');
+
+/**
+ * Package a tour as one HTML file with no outside requests. The GLB is stored uncompressed here,
+ * so the file needs no Draco decoder.
+ * @deterministic
+ */
+export function standaloneHtml(opts: { title: string; bundleJs: string; glb: Uint8Array; data: TourData; mode?: 'free' | 'guided' }): string {
+  // Labels are user text. With every "<" escaped, nothing in the JSON can read as markup.
+  const payload = JSON.stringify({ data: opts.data, mode: opts.mode ?? 'free' }).replace(/</g, '\\u003c');
+  const glb = Buffer.from(opts.glb).toString('base64');
+  return [
+    '<!doctype html>',
+    '<html lang="en">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">',
+    `<title>${escapeHtml(opts.title)}</title>`,
+    '<style>html,body{margin:0;height:100%;overflow:hidden;background:#101418}canvas{display:block;width:100%;height:100%;touch-action:none}</style>',
+    '</head>',
+    '<body>',
+    '<canvas id="tour" tabindex="0" aria-label="3D walkthrough. Use W, A, S and D to walk and the arrow keys to look."></canvas>',
+    `<script id="tour-payload" type="application/json">${payload}</script>`,
+    `<script id="tour-glb" type="text/plain">${glb}</script>`,
+    `<script>${safeInline(opts.bundleJs)}</script>`,
+    '</body>',
+    '</html>',
+    '',
+  ].join('\n');
+}

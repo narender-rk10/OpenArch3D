@@ -2,6 +2,7 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "customConditions": ["source"]
   },
   "include": ["packages/*/src", "packages/*/test", "scripts", "vitest.config.ts"]
