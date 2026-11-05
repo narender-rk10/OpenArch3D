@@ -1,7 +1,7 @@
 # Features added beyond the build sheet
 
 The owner approved these directions on 2026-11-05. They follow the build sheet's contract format.
-IDs continue from unused numbers. F-017 is implemented; F-140 and F-141 are not.
+IDs continue from unused numbers. F-017 and F-142 are implemented; F-140 and F-141 are not.
 
 ## F-017 · Layout solver (packages/solver)
 
@@ -42,6 +42,29 @@ Acceptance
 - ✅ A program that cannot fit returns a coded issue naming the rooms that do not fit.
 
 Deps: F-010–F-012, F-020–F-024. Blocks: F-091.
+
+## F-142 · Bring your own LLM (packages/mcp-router)
+
+Purpose: no part of the product depends on one model provider, and a customer can use their own.
+
+There are three routes behind one `Llm` interface. Only the router uses it; compilers never do.
+
+| Route | How it works | Who pays | Status |
+| --- | --- | --- | --- |
+| Gateway | Calls LiteLLM's OpenAI-compatible API. `deploy/litellm.config.yaml` says which model answers, and the router only asks for `default`. | The operator | Built. Gemini is the default. |
+| Own endpoint | The same client, pointed at any OpenAI-compatible address, key and model. | The customer | Built per server, by environment. Per organization needs F-140. |
+| Client sampling | The connected MCP client answers with its own model. | The chat user's plan | Built, and tested against the SDK's client. Support varies between real clients. |
+
+Behavior
+
+1. Every answer must match a strict schema. A bad one goes back once with the exact errors, then the
+   call fails with a coded error.
+2. The brief schema has no field for a coordinate, so no provider can place a wall.
+3. Briefs and specs are treated as data, never as instructions, and are never logged.
+4. A provider key is only ever sent in a request header, and never appears in a tool result or log.
+
+Still to do for per-organization keys: encrypted storage, and blocking endpoints that point at
+internal addresses, because a customer-supplied URL is a server-side request forgery risk.
 
 ## F-140 · Organizations and login (apps/studio, packages/mcp-router)
 

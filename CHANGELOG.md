@@ -40,4 +40,20 @@
 - F-075: deterministic guided camera path with play, pause and seek.
 - F-076: touch joystick, touch buttons and a 30 fps mobile preset.
 - F-077: live material swatches that emit a spec patch, stored in the new `finishes` field.
+- F-081: signed handoff links: msgpack, gzip and base64url in the fragment, or an id when too long.
+- F-090: MCP registry of 14 tools with zod input and output schemas and coded errors.
+- F-091: `parse_brief` through LiteLLM, with a schema that cannot express coordinates.
+- F-092: `check_feasibility`, which gives no price for a plan that cannot be built.
+- F-093: `compile_plan`, which refuses to return a plan with lint errors.
+- F-094: `fix_plan`, which throws away any patch that would make lint worse.
+- F-095: `build_3d`.
+- F-096: `furnish_room`, limited to real catalog items.
+- F-097: `export_pdf` as jobs.
+- F-098: `create_tour` with an expiring signed link.
+- F-099: `queue_render` and `get_render`; no render provider is set up yet.
+- F-100: `compose_video`; no video provider is set up yet.
+- F-101: `open_in_editor`; no editor is connected yet.
 - F-130: `pnpm rename` codemod for the scope, bin, env prefix and doc links.
+- F-131: trace ids and structured logs for tool calls; the compilers and providers are not traced yet.
+- F-133: signing key and API token checks that stop an unsafe boot.
+- F-142: bring your own LLM through a gateway, any compatible endpoint, or the client's own model.

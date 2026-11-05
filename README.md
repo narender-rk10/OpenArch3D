@@ -25,6 +25,24 @@ pnpm tour <fixture>   # write dist/tours/<fixture>.html, a walkthrough you can o
 pnpm e2e:tour         # drive tours in headless Chrome (set CHROME_PATH if it is not found)
 ```
 
+## Run the MCP server
+
+The router reaches a model through a [LiteLLM](https://docs.litellm.ai) proxy. Gemini is the default,
+and `deploy/litellm.config.yaml` is the only place that names it.
+
+```
+cp .env.example .env     # add GEMINI_API_KEY, and a master key used for both key settings
+docker compose up -d     # start LiteLLM on localhost:4000
+pnpm mcp:smoke           # run a whole conversation against the real router
+pnpm mcp                 # serve MCP over stdio, for a local client
+pnpm mcp --http          # serve MCP at /mcp, which requires PROJECT_API_TOKEN
+```
+
+`pnpm mcp` does not load `.env` itself, so export those settings in your shell or client config.
+
+To connect a local MCP client, run `pnpm mcp` from this folder as its command. Tools that need no model
+(`compile_plan`, `build_3d`, `export_pdf`, `create_tour` and others) work with no LLM set up.
+
 ## Layout
 
 - `packages/spec`: the IR, validation, migration and diffing (F-001 to F-004), and the shared job and error contracts
@@ -35,6 +53,8 @@ pnpm e2e:tour         # drive tours in headless Chrome (set CHROME_PATH if it is
 - `packages/assets`: the catalog and finish data (F-050)
 - `packages/compiler-3d`: scene, CSG cutouts, GLB, materials, colliders and furniture (F-040 to F-045)
 - `packages/tour`: the first-person walkthrough (F-070 to F-077)
+- `packages/mcp-router`: the 14 MCP tools, the LLM layer, signed links, and local storage (F-081, F-090 to F-101, F-133, F-142)
+- `deploy/`: the LiteLLM gateway config
 - `examples/`: the five fixtures every compiler is tested against (F-005)
 - `scripts/`: the fixture harness and the rename codemod (F-130)
 - `docs/decisions.md`: calls made where the build sheet was silent or contradictory
@@ -42,6 +62,8 @@ pnpm e2e:tour         # drive tours in headless Chrome (set CHROME_PATH if it is
 
 ## Status
 
-Done: the spec, the 2D compiler, lint, the PDFs, the layout solver, the catalog, the 3D compiler and
-the tour. The editor, render, MCP and studio packages are not built yet. No LLM is connected yet. The product is planned for remote hosting on Postgres and
+Done: the spec, the 2D compiler, lint, the PDFs, the layout solver, the catalog, the 3D compiler, the
+tour and the MCP router. Not built: the editor, cloud renders, video, the studio, Postgres, S3 storage
+and customer login. The router has been run through real LiteLLM against a stand-in model, but not yet
+against real Gemini. The product is planned for remote hosting on Postgres and
 S3-compatible storage; see `docs/decisions.md`.

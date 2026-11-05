@@ -101,6 +101,32 @@ F-017, F-140 and F-141 are in `features-proposed.md`.
 | Lighting | Not specified | Flat ambient and sun light, with no shadows on any preset. |
 | Mobile textures | F-076 asks for 512 px textures | Nothing has textures yet, so this has no effect. |
 
+## MCP router
+
+| Topic | Gap in the build sheet | Decision |
+| --- | --- | --- |
+| LLM provider | Not named | The owner chose LiteLLM, with Gemini for now, and a bring-your-own option. See F-142 in `features-proposed.md`. |
+| Default model | Not named | `gemini/gemini-3.6-flash`, which Google labels stable, in `deploy/litellm.config.yaml`. Editing that file changes it. |
+| Structured output | Providers differ | The router sends plain `json_object` with the schema in the prompt, then validates locally. LiteLLM's `response_schema` extension would tie it to LiteLLM. |
+| Tool count | The PRD says 12, and the table lists 14 | 14: the 12 plus `get_spec` and `update_spec`, as the PRD's text says. |
+| Spec input | Contracts pass the whole spec each time | Tools also accept `specId`, so a chat does not resend the spec on every turn. |
+| Solving | Who calls F-017 is not stated | Tools that need geometry run it once when a spec has no walls, and save the result. |
+| `compile_plan` output | `layout` is singular | An array, one per level. `svgUrl` and `dxfUrl` are the first level, and `levels` lists them all. |
+| Furniture | The schema has no field for it | Stored beside the spec. It is not in the handoff link or the spec's diff. |
+| Tour link | F-098 encodes state in the URL | The studio that would read it is not built, so the tour page is generated and served from a signed link. |
+| Render and video | No provider exists yet | `queue_render` and `compose_video` return a failed job saying so, rather than pretending. |
+| Storage | Postgres and S3 are decided, but not built | Local files behind `SpecStore` and `ArtifactStore`, and an in-process `JobQueue`. **Jobs do not survive a restart.** |
+| Login | F-140 is not built | MCP over HTTP requires one shared `PROJECT_API_TOKEN`, and all requests are one organization. The router refuses a public address without it. **This is not yet safe for outside customers.** |
+| JSON Schema draft | Not specified | Draft-07. The default draft writes coordinate pairs in a form MCP validators reject. |
+| Condition name | Our `source` export condition collided with one in `eventsource-parser` | Renamed `workspace-source`. |
+
+## Editor
+
+Pascal Editor (github.com/pascalorg/editor) is MIT licensed. It uses React Three Fiber and WebGPU, is
+built with Bun and Turborepo, publishes `@pascal-app/*` packages, and has its own MCP service and local
+database. The owner supplied the link on 2026-11-05. F-080 calls for a fork; its published packages may
+make that unnecessary, which should be decided when the editor work starts.
+
 ## Validate
 
 | Topic | Gap in the build sheet | Decision |
