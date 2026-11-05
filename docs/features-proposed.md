@@ -1,7 +1,23 @@
 # Features added beyond the build sheet
 
 The owner approved these directions on 2026-11-05. They follow the build sheet's contract format.
-IDs continue from unused numbers. F-017 and F-142 are implemented; F-140 and F-141 are not.
+IDs continue from unused numbers. F-017, F-142 and F-143 are implemented. F-140 and F-141 are
+implemented for the web app; remote MCP still uses one shared token.
+
+## F-143 · Agent loop (packages/mcp-router, apps/studio)
+
+Purpose: in our own app, the user writes a requirement and the model picks tools from the MCP server.
+
+Behavior
+
+1. The backend connects to the MCP server through a real MCP client, and offers its tool list to the
+   model. External MCP clients see the same tools.
+2. The model chooses. Each call runs through MCP, and a short summary goes back, until the model replies.
+3. The server fills in scope: spec id, pricing table and region defaults. Whatever the model sends for
+   those is replaced, so it cannot reach another project.
+4. Models never see signed links or raw geometry. The UI gets those directly.
+5. A failed tool goes back to the model with its hint. There is a limit of 12 steps per turn and, by
+   default, 60 messages per organization per hour.
 
 ## F-017 · Layout solver (packages/solver)
 

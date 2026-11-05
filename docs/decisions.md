@@ -120,6 +120,24 @@ F-017, F-140 and F-141 are in `features-proposed.md`.
 | JSON Schema draft | Not specified | Draft-07. The default draft writes coordinate pairs in a form MCP validators reject. |
 | Condition name | Our `source` export condition collided with one in `eventsource-parser` | Renamed `workspace-source`. |
 
+## Web app
+
+| Topic | Gap in the build sheet | Decision |
+| --- | --- | --- |
+| UI and backend | Not named | React and Vite for the UI, Hono for the backend. |
+| Who picks tools | The PRD assumes a chat client's LLM | The owner wants users to write a requirement in our app, with the LLM picking from the MCP tools. See F-143. |
+| Database driver | Not named | Plain SQL on `pg`, and PGlite when no server is set. One schema and migration list serve both. All database tests pass on both. |
+| Isolation | F-141 | Queries run in a transaction as a non-superuser role with `app.org_id` set, so row-level security filters them even if a query forgets to. |
+| Login | F-140 left the provider open | Built in: email and password hashed with scrypt, and random session tokens stored hashed, in HttpOnly SameSite=Lax cookies. **There is no password reset or email verification yet.** A provider can replace it later. |
+| Organizations | F-140 allows several per user | Each user gets one of their own. There are no invitations yet. |
+| Regions | Open question 5 asked which cost data to ship | The owner wants all markets. `REGIONS` sets currency, units, default rule set and pricing table per project. India, the US, Europe and International exist. **Their rates are made-up samples, and the UI says so.** |
+| Area units | `units` only selects display | The UI shows m² and sq ft together. **PDFs and DXF stay metric, even for a US project.** |
+| Plan on screen | The sheet is A3 with wide margins | The UI crops the view with an SVG view fragment. The file stays true A3 at 1:100. |
+| Generated files | User text ends up inside them | They are served with a sandboxing CSP, and the tour frame is sandboxed, so neither can reach the app or its session. |
+| Tour materials | F-077 writes to the spec from inside the tour | The sandboxed tour posts the change to the page around it. That page sends it to a route that accepts finish paths only. |
+| Jobs | `pg-boss` was chosen | Not added yet: export jobs run in-process and are lost on restart. Exports are quick to recreate. |
+| MCP for customers | F-140 | The web app has per-user login, but remote MCP still has one shared token and one organization. **Do not offer remote MCP to outside customers yet.** |
+
 ## Editor
 
 Pascal Editor (github.com/pascalorg/editor) is MIT licensed. It uses React Three Fiber and WebGPU, is

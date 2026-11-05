@@ -25,6 +25,28 @@ pnpm tour <fixture>   # write dist/tours/<fixture>.html, a walkthrough you can o
 pnpm e2e:tour         # drive tours in headless Chrome (set CHROME_PATH if it is not found)
 ```
 
+## Run the web app
+
+```
+pnpm install
+pnpm build
+pnpm studio              # http://127.0.0.1:3200
+```
+
+This keeps data in `.data/` and needs no database server. Viewing and exporting work right away.
+
+Reading a new requirement needs a model. With Docker running, copy `.env.example` to `.env`, add a
+`GEMINI_API_KEY`, and run `docker compose up -d litellm`. Then set these in your shell before `pnpm studio`,
+because it does not read `.env` itself:
+
+```
+PROJECT_LLM_BASE_URL=http://localhost:4000/v1
+PROJECT_LLM_API_KEY=<your LITELLM_MASTER_KEY>
+PROJECT_SIGNING_KEY=<any long random string, so file links survive a restart>
+```
+
+To use a Postgres server, run `docker compose up -d postgres` and set `PROJECT_DATABASE_URL`.
+
 ## Run the MCP server
 
 The router reaches a model through a [LiteLLM](https://docs.litellm.ai) proxy. Gemini is the default,
@@ -53,7 +75,9 @@ To connect a local MCP client, run `pnpm mcp` from this folder as its command. T
 - `packages/assets`: the catalog and finish data (F-050)
 - `packages/compiler-3d`: scene, CSG cutouts, GLB, materials, colliders and furniture (F-040 to F-045)
 - `packages/tour`: the first-person walkthrough (F-070 to F-077)
-- `packages/mcp-router`: the 14 MCP tools, the LLM layer, signed links, and local storage (F-081, F-090 to F-101, F-133, F-142)
+- `apps/studio`: the web app: React UI in `web/`, Hono backend in `server/` (F-120, F-140)
+- `packages/db`: Postgres schema, row-level security, accounts, projects and chat (F-141)
+- `packages/mcp-router`: the 14 MCP tools, the agent loop, the LLM layer, signed links (F-081, F-090 to F-101, F-133, F-142, F-143)
 - `deploy/`: the LiteLLM gateway config
 - `examples/`: the five fixtures every compiler is tested against (F-005)
 - `scripts/`: the fixture harness and the rename codemod (F-130)
@@ -63,7 +87,7 @@ To connect a local MCP client, run `pnpm mcp` from this folder as its command. T
 ## Status
 
 Done: the spec, the 2D compiler, lint, the PDFs, the layout solver, the catalog, the 3D compiler, the
-tour and the MCP router. Not built: the editor, cloud renders, video, the studio, Postgres, S3 storage
-and customer login. The router has been run through real LiteLLM against a stand-in model, but not yet
-against real Gemini. The product is planned for remote hosting on Postgres and
+tour, the MCP router, the agent loop, the database and the web app. Not built: the visual editor, cloud
+renders, video and S3 storage. Everything has run through real LiteLLM against a stand-in model, but
+not yet against real Gemini. The product is planned for remote hosting on Postgres and
 S3-compatible storage; see `docs/decisions.md`.

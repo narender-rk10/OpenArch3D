@@ -53,7 +53,11 @@
 - F-099: `queue_render` and `get_render`; no render provider is set up yet.
 - F-100: `compose_video`; no video provider is set up yet.
 - F-101: `open_in_editor`; no editor is connected yet.
+- F-120: web app with a home page, projects, chat, and Plan, 3D, Tour and Exports tabs.
 - F-130: `pnpm rename` codemod for the scope, bin, env prefix and doc links.
 - F-131: trace ids and structured logs for tool calls; the compilers and providers are not traced yet.
 - F-133: signing key and API token checks that stop an unsafe boot.
+- F-140: accounts and login for the web app.
+- F-141: organization isolation by Postgres row-level security.
 - F-142: bring your own LLM through a gateway, any compatible endpoint, or the client's own model.
+- F-143: agent loop in which the model picks tools from the MCP server.
