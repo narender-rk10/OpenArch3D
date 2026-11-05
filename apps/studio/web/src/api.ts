@@ -91,7 +91,8 @@ export const TOOL_LABELS: Record<string, string> = {
   create_tour: 'Creating the walkthrough',
   queue_render: 'Requesting a render',
   get_render: 'Checking on a job',
-  compose_video: 'Requesting a video',
+  compose_video: 'Starting the video',
+  create_marketing: 'Making the marketing file',
   get_spec: 'Reading the current plan',
   update_spec: 'Updating the plan',
 };

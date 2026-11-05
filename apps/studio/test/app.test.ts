@@ -373,3 +373,163 @@ describe('files', () => {
     rmSync(web, { recursive: true, force: true });
   });
 });
+
+describe('range requests on files', () => {
+  it('serves part of a file, as video players ask for', async () => {
+    const stored = artifacts.put('org', 'spec', 'clip.mp4', new Uint8Array(Array.from({ length: 100 }, (_, i) => i)));
+    const path = stored.url.slice(stored.url.indexOf('/artifacts/'));
+    const whole = await app.request(path);
+    expect(whole.status).toBe(200);
+    expect(whole.headers.get('accept-ranges')).toBe('bytes');
+    expect(whole.headers.get('content-type')).toBe('video/mp4');
+
+    const part = await app.request(path, { headers: { range: 'bytes=10-19' } });
+    expect(part.status).toBe(206);
+    expect(part.headers.get('content-range')).toBe('bytes 10-19/100');
+    expect([...new Uint8Array(await part.arrayBuffer())]).toEqual([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
+
+    const tail = await app.request(path, { headers: { range: 'bytes=-5' } });
+    expect(tail.headers.get('content-range')).toBe('bytes 95-99/100');
+    expect((await app.request(path, { headers: { range: 'bytes=500-' } })).status).toBe(416);
+  });
+});
+
+describe('F-144 F-148 F-149 marketing, hand edits and sharing', () => {
+  const FAKE_MEDIA: any = {
+    video: async () => new Uint8Array([0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70]),
+    photos: async (_html: string, requests: { label: string }[]) => requests.map((request) => ({ label: request.label, jpeg: new Uint8Array([1]) })),
+    pdf: async () => new TextEncoder().encode('%PDF-fake'),
+    png: async () => new Uint8Array([1]),
+  };
+  let mediaApp: ReturnType<typeof createApp>;
+  let cookie: string;
+  let other: string;
+  let projectId: string;
+  const json = (body: unknown, method = 'POST', who = cookie) => ({ method, headers: { 'content-type': 'application/json', cookie: who }, body: JSON.stringify(body) });
+  const get = (who = cookie) => ({ headers: { cookie: who } });
+  const signUp = async (email: string) => {
+    const response = await mediaApp.request('/api/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'a-long-password' }) });
+    return response.headers.get('set-cookie')!.split(';')[0]!;
+  };
+
+  beforeAll(async () => {
+    mediaApp = createApp({ db, llm: new StubModel(), llmConfigured: true, artifacts, signingKey: 'k'.repeat(32), tourBundle: async () => '/* tour */', media: FAKE_MEDIA, log: () => undefined });
+    cookie = await signUp(`owner-${Date.now()}@example.com`);
+    other = await signUp(`other-${Date.now()}@example.com`);
+    const created = await (await mediaApp.request('/api/projects', json({ title: 'House', region: 'in' }))).json();
+    projectId = created.project.id;
+    await (await mediaApp.request(`/api/projects/${projectId}/messages`, json({ text: 'design a small home with 1 bedroom, 50 m2' }))).text();
+    await mediaApp.request(`/api/projects/${projectId}/plan`, get());
+  });
+
+  it('saves marketing details, and they come back', async () => {
+    const put = await mediaApp.request(`/api/projects/${projectId}/marketing`, json({ headline: 'A home', price: '', language: 'hi', highlights: ['Bright'] }, 'PUT'));
+    expect(put.status).toBe(200);
+    const { copy, available } = await (await mediaApp.request(`/api/projects/${projectId}/marketing`, get())).json();
+    expect(copy).toEqual({ headline: 'A home', language: 'hi', highlights: ['Bright'] });
+    expect(available).toBe(true);
+  });
+
+  it('refuses a logo that is not really an image', async () => {
+    const fake = `data:image/png;base64,${Buffer.from('<svg onload=alert(1)>').toString('base64')}`;
+    expect((await mediaApp.request(`/api/projects/${projectId}/marketing`, json({ logoDataUrl: fake }, 'PUT'))).status).toBe(400);
+    expect((await mediaApp.request(`/api/projects/${projectId}/marketing`, json({ logoDataUrl: 'data:text/html;base64,AAAA' }, 'PUT'))).status).toBe(400);
+    const real = `data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]).toString('base64')}`;
+    expect((await mediaApp.request(`/api/projects/${projectId}/marketing`, json({ logoDataUrl: real }, 'PUT'))).status).toBe(200);
+    await mediaApp.request(`/api/projects/${projectId}/marketing`, json({}, 'PUT'));
+  });
+
+  const finish = async (response: Response) => {
+    const { job } = await response.json();
+    for (let i = 0; i < 100; i++) {
+      const { job: now } = await (await mediaApp.request(`/api/jobs/${job.jobId}`, get())).json();
+      if (now.status === 'succeeded' || now.status === 'failed') return now;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    throw new Error('The job did not finish.');
+  };
+
+  it('makes a flyer and a video, and lists them with working links', async () => {
+    expect((await finish(await mediaApp.request(`/api/projects/${projectId}/marketing`, json({ format: 'flyer' })))).status).toBe('succeeded');
+    expect((await finish(await mediaApp.request(`/api/projects/${projectId}/video`, json({ aspect: '9:16' })))).status).toBe('succeeded');
+    const { outputs } = await (await mediaApp.request(`/api/projects/${projectId}/marketing`, get())).json();
+    expect(outputs.map((output: any) => output.format).sort()).toEqual(['9:16', 'flyer']);
+    const video = outputs.find((output: any) => output.kind === 'video');
+    const file = await mediaApp.request(video.url.slice(video.url.indexOf('/artifacts/')));
+    expect(file.headers.get('content-type')).toBe('video/mp4');
+  });
+
+  it('remaking the same file does not list it twice', async () => {
+    await finish(await mediaApp.request(`/api/projects/${projectId}/marketing`, json({ format: 'flyer' })));
+    const { outputs } = await (await mediaApp.request(`/api/projects/${projectId}/marketing`, get())).json();
+    expect(outputs.filter((output: any) => output.format === 'flyer')).toHaveLength(1);
+  });
+
+  it('says what is missing when the server has no Chrome', async () => {
+    const noChrome = createApp({ db, llm: model, llmConfigured: true, artifacts, signingKey: 'k'.repeat(32), tourBundle: async () => '', media: null, log: () => undefined });
+    const { job } = await (await noChrome.request(`/api/projects/${projectId}/video`, json({ aspect: '16:9' }))).json();
+    expect(job).toMatchObject({ status: 'failed', error: { retryable: false } });
+    expect(job.error.message).toMatch(/Chrome/);
+  });
+
+  it('applies a hand edit, refuses a bad one with the reason, and undoes', async () => {
+    const before = await (await mediaApp.request(`/api/projects/${projectId}/editor`, get())).json();
+    const door = before.levels[0].openings.find((opening: any) => opening.kind === 'door');
+    const moved = await mediaApp.request(`/api/projects/${projectId}/edit`, json({ edit: { type: 'renameRoom', roomId: before.levels[0].rooms[0].roomId, label: 'Renamed' } }));
+    expect(moved.status).toBe(200);
+    expect((await moved.json()).levels[0].rooms.some((room: any) => room.label === 'Renamed')).toBe(true);
+
+    const refused = await mediaApp.request(`/api/projects/${projectId}/edit`, json({ edit: { type: 'removeOpening', openingId: door.openingId } }));
+    expect(refused.status).toBe(422);
+    expect((await refused.json()).error.message).toBeTruthy();
+
+    const undone = await mediaApp.request(`/api/projects/${projectId}/edit`, json({ restore: before.spec }));
+    expect(undone.status).toBe(200);
+    expect((await undone.json()).levels[0].rooms.some((room: any) => room.label === 'Renamed')).toBe(false);
+  });
+
+  it('refuses an edit of an unknown type, and an undo to another plan', async () => {
+    expect((await mediaApp.request(`/api/projects/${projectId}/edit`, json({ edit: { type: 'dropTables' } }))).status).toBe(400);
+    const { spec } = await (await mediaApp.request(`/api/projects/${projectId}/editor`, get())).json();
+    expect((await mediaApp.request(`/api/projects/${projectId}/edit`, json({ restore: { ...spec, specId: 'OTHER' } }))).status).toBe(400);
+  });
+
+  it('keeps all of this from other organizations', async () => {
+    for (const path of ['marketing', 'share']) expect((await mediaApp.request(`/api/projects/${projectId}/${path}`, get(other))).status).toBe(404);
+    expect((await mediaApp.request(`/api/projects/${projectId}/marketing`, json({ headline: 'Hacked' }, 'PUT', other))).status).toBe(404);
+    expect((await mediaApp.request(`/api/projects/${projectId}/edit`, json({ edit: { type: 'renameRoom', roomId: 'x', label: 'Hacked' } }, 'POST', other))).status).toBe(400);
+    expect((await mediaApp.request(`/api/projects/${projectId}/share`, json({}, 'POST', other))).status).toBe(400);
+    expect((await mediaApp.request(`/api/projects/${projectId}/share`, { method: 'DELETE', headers: { cookie: other } })).status).toBe(404);
+    expect((await mediaApp.request(`/api/projects/${projectId}/marketing`, get())).status).toBe(200);
+  });
+
+  it('a share link opens with no login, shows only what it should, and can be withdrawn', async () => {
+    const { path } = await (await mediaApp.request(`/api/projects/${projectId}/share`, json({}))).json();
+    const token = path.slice('/shared/'.length);
+    expect(token.length).toBeGreaterThan(40);
+
+    const opened = await mediaApp.request(`/api/shared/${token}`);
+    expect(opened.status).toBe(200);
+    const page = await opened.json();
+    expect(page.title).toBe('House');
+    expect(page.levels.length).toBeGreaterThan(0);
+    expect(page.drawingUrl).toContain('/artifacts/');
+    expect(page.tourUrl).toContain('/artifacts/');
+    const words = JSON.stringify(page);
+    expect(words).not.toContain('design a small home');
+    expect(words).not.toContain('@example.com');
+    expect(words).not.toMatch(/cost|price/i);
+
+    // The owner sees that a link exists, but cannot read the token back out of the database.
+    expect((await (await mediaApp.request(`/api/projects/${projectId}/share`, get())).json()).share.expiresAt).toBeTruthy();
+
+    const { path: second } = await (await mediaApp.request(`/api/projects/${projectId}/share`, json({}))).json();
+    expect((await mediaApp.request(`/api/shared/${token}`)).status).toBe(404);
+    await mediaApp.request(`/api/projects/${projectId}/share`, { method: 'DELETE', headers: { cookie } });
+    expect((await mediaApp.request(`/api/shared/${second.slice('/shared/'.length)}`)).status).toBe(404);
+  });
+
+  it('a made-up share token opens nothing', async () => {
+    expect((await mediaApp.request('/api/shared/not-a-real-token')).status).toBe(404);
+  });
+});

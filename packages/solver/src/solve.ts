@@ -1,8 +1,8 @@
 import { area, compilePlan, pointInPolygon } from '@project/compiler-2d';
-import { validateSpec, type BuildingSpec, type Issue, type Level, type RoomProgram } from '@project/spec';
+import { validateSpec, type BuildingSpec, type Issue, type Level, type Point, type RoomProgram } from '@project/spec';
 import { lintPlan } from '@project/validate';
 import { anchorOf, buildLevel, hasExitRoom } from './build.js';
-import { makeRng, searchLevel, targetOf, type LevelPlan } from './candidates.js';
+import { makeRng, meetsFacing, searchLevel, targetOf, type LevelPlan } from './candidates.js';
 
 export interface SolveOptions {
   seed?: number;
@@ -27,6 +27,8 @@ const DEFAULT_SAMPLES = 4000;
 /** How many of the cheap search's best plans get a full compile and lint. */
 const FULL_CHECKS = 40;
 const NET_TO_GROSS = 0.87;
+/** A plot this much deeper than it is wide also gets a layout turned a quarter. */
+const NARROW_PLOT = 1.15;
 const GROUND_LEVEL: Omit<Level, 'walls' | 'rooms' | 'openings'> = { levelId: 'ground', name: 'Ground', elevation: 0, height: 2.7 };
 const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -44,6 +46,83 @@ function failure(spec: BuildingSpec, code: string, message: string, hint: string
  * @deterministic
  */
 export function solveLayout(input: BuildingSpec, opts: SolveOptions = {}): SolveResult {
+  const merged = mergeOpenPlan(input);
+  if ('failure' in merged) return merged.failure;
+  const { spec } = merged;
+  const direct = solveWithHall(spec, opts);
+  const maxW = spec.site.width - spec.site.setbacks.e - spec.site.setbacks.w;
+  const maxD = spec.site.depth - spec.site.setbacks.n - spec.site.setbacks.s;
+  // The rows run along x, which suits a wide plot. On a deep one, also try the layout turned a quarter.
+  if (maxD <= maxW * NARROW_PLOT) return restoreOnFailure(direct, input);
+  const turned = solveTurned(spec, opts);
+  const best = turned && turned.score < direct.score ? turned : direct;
+  return restoreOnFailure(best, input);
+}
+
+/** A failed solve reports against the caller's own spec, with nothing merged. */
+const restoreOnFailure = (result: SolveResult, input: BuildingSpec): SolveResult => (result.score === Infinity ? { ...result, spec: input } : result);
+
+/**
+ * A kitchen "open to" the living room shares its space, with no wall between. The plan treats them as
+ * one room with the combined area, and remembers what it includes for furniture and labels.
+ */
+function mergeOpenPlan(input: BuildingSpec): { spec: BuildingSpec } | { failure: SolveResult } {
+  const open = input.program.rooms.filter((room) => room.openTo);
+  if (open.length === 0) return { spec: input };
+  const rooms = input.program.rooms.filter((room) => !room.openTo).map((room) => ({ ...room }));
+  const hostOf = new Map<string, string>();
+  const notes: string[] = [];
+  for (const room of open) {
+    const host = rooms.find((candidate) => candidate.roomId === room.openTo);
+    if (!host) {
+      return { failure: failure(input, 'solver.openToUnknown', `"${room.roomId}" is open to "${room.openTo}", which is not a room here.`, 'Name a room in the program, on the same level.', [room.roomId]) };
+    }
+    if ((host.levelId ?? '') !== (room.levelId ?? '')) {
+      return { failure: failure(input, 'solver.openToOtherLevel', `"${room.roomId}" and "${host.roomId}" are on different levels, so they cannot share a space.`, 'Put them on the same level.', [room.roomId, host.roomId]) };
+    }
+    host.targetArea = targetOf(host) + targetOf(room);
+    if (host.minArea !== undefined || room.minArea !== undefined) host.minArea = (host.minArea ?? 0) + (room.minArea ?? 0);
+    host.label = `${host.label} + ${room.label}`;
+    host.includes = [...new Set([...(host.includes ?? []), room.type])];
+    hostOf.set(room.roomId, host.roomId);
+    notes.push(`${room.label} is open to ${host.roomId}, with no wall between them`);
+  }
+  for (const room of rooms) {
+    if (!room.adjacency) continue;
+    const links = room.adjacency.map((link) => ({ ...link, to: hostOf.get(link.to) ?? link.to })).filter((link) => link.to !== room.roomId);
+    if (links.length > 0) room.adjacency = links;
+    else delete room.adjacency;
+  }
+  return { spec: { ...input, program: { rooms }, metadata: { ...input.metadata, assumptions: [...input.metadata.assumptions, ...notes] } } };
+}
+
+/** Solve on a plot with its sides swapped, then turn the plan a quarter back onto the real one. */
+function solveTurned(input: BuildingSpec, opts: SolveOptions): SolveResult | null {
+  const { site } = input;
+  const result = solveWithHall(
+    {
+      ...input,
+      site: { ...site, width: site.depth, depth: site.width, setbacks: { e: site.setbacks.n, w: site.setbacks.s, n: site.setbacks.e, s: site.setbacks.w }, orientation: site.orientation - 90 },
+    },
+    opts,
+  );
+  if (result.score === Infinity) return null;
+  const D = Math.max(...result.spec.levels.flatMap((level) => level.walls.flatMap((wall) => [wall.start[1], wall.end[1]])));
+  const turn = ([x, y]: Point): Point => [Math.round((D - y) * 1000) / 1000 || 0, x];
+  const candidate: BuildingSpec = {
+    ...result.spec,
+    site,
+    levels: result.spec.levels.map((level) => ({ ...level, walls: level.walls.map((wall) => ({ ...wall, start: turn(wall.start), end: turn(wall.end) })) })),
+    program: { rooms: result.spec.program.rooms.map((room) => (room.anchor ? { ...room, anchor: turn(room.anchor) } : room)) },
+  };
+  const checked = validateSpec(candidate);
+  if (!checked.spec) return null;
+  const lint = lintPlan(compilePlan(checked.spec), checked.spec);
+  if (lint.issues.some((issue) => issue.severity === 'error')) return null;
+  return { ...result, spec: checked.spec };
+}
+
+function solveWithHall(input: BuildingSpec, opts: SolveOptions): SolveResult {
   const first = solveProgram(input, opts);
   const stuck = first.issues[0]?.code === 'solver.noArrangement' || first.issues[0]?.code === 'solver.noValidPlan';
   if (!stuck) return first;
@@ -127,6 +206,16 @@ function solveProgram(input: BuildingSpec, opts: SolveOptions): SolveResult {
     }
   }
 
+  // A limit the user gave from their own local rules. Stopped here, so the reason is clear.
+  const { maxFsi } = input.constraints;
+  if (maxFsi !== undefined) {
+    const needed = levels.reduce((sum, level) => sum + roomsOn(level).reduce((total, room) => total + targetOf(room), 0) / NET_TO_GROSS, 0);
+    const allowed = maxFsi * width * depth;
+    if (needed > allowed) {
+      return failure(input, 'solver.overFsi', `This program needs about ${needed.toFixed(0)} m² of floor area, and an FSI of ${maxFsi} allows ${allowed.toFixed(0)} m² on this site.`, 'Reduce the rooms, or use a larger site.', []);
+    }
+  }
+
   const rng = makeRng(opts.seed ?? 1);
   const samples = opts.samples ?? DEFAULT_SAMPLES;
   const groundRooms = roomsOn(levels[0]!);
@@ -137,7 +226,9 @@ function solveProgram(input: BuildingSpec, opts: SolveOptions): SolveResult {
   const netOf = (rooms: RoomProgram[]) => rooms.filter((r) => r.type !== 'corridor').reduce((sum, r) => sum + targetOf(r), 0);
   const grossTarget = Math.max(...levels.map((level) => netOf(roomsOn(level)))) / NET_TO_GROSS;
 
-  const base = { ratios: RATIOS, maxW, maxD, corridorDepth, rng, doorWidthFor, accessible };
+  const plotRatio = maxW / maxD;
+  const unusual = plotRatio > RATIOS[8]! || plotRatio < RATIOS[4]!;
+  const base = { ratios: unusual ? [...RATIOS, plotRatio] : RATIOS, maxW, maxD, corridorDepth, rng, doorWidthFor, accessible, northOffset: input.site.orientation, ...(unusual ? { fullDepth: true } : {}) };
   const groundPlans = searchLevel({ ...base, rooms: groundRooms, samples, keep: FULL_CHECKS, grossTarget });
   if (groundPlans.length === 0) {
     return failure(
@@ -149,7 +240,7 @@ function solveProgram(input: BuildingSpec, opts: SolveOptions): SolveResult {
     );
   }
 
-  let best: { spec: BuildingSpec; score: number; warnings: Issue[] } | null = null;
+  let best: { spec: BuildingSpec; score: number; warnings: Issue[]; plans: LevelPlan[] } | null = null;
   let closest: { errors: Issue[] } | null = null;
 
   for (const ground of groundPlans) {
@@ -213,7 +304,7 @@ function solveProgram(input: BuildingSpec, opts: SolveOptions): SolveResult {
 
     const warnings = lint.issues.filter((issue) => issue.severity === 'warning');
     const score = plans.reduce((sum, plan) => sum + plan.score, 0) + warnings.length * 0.5;
-    if (!best || score < best.score) best = { spec: checked.spec, score, warnings };
+    if (!best || score < best.score) best = { spec: checked.spec, score, warnings, plans };
   }
 
   if (!best) {
@@ -226,5 +317,13 @@ function solveProgram(input: BuildingSpec, opts: SolveOptions): SolveResult {
       [...new Set(errors.flatMap((e) => e.refs ?? []))],
     );
   }
-  return { spec: best.spec, score: Math.round(best.score * 1000) / 1000, issues: best.warnings };
+  // A direction is a preference: say so plainly when one could not be met.
+  const unmet = best.plans.flatMap((plan) => [plan.spine, ...plan.south, ...plan.north].filter((cell) => !meetsFacing(cell, plan.frame, input.site.orientation)));
+  const notes = unmet.map((cell) => `${cell.room.label} could not face ${cell.room.facing}`);
+  const issues: Issue[] = [
+    ...best.warnings,
+    ...unmet.map((cell) => ({ code: 'solver.facingUnmet', severity: 'warning' as const, message: `${cell.room.label} could not face ${cell.room.facing}.`, refs: [cell.room.roomId] })),
+  ];
+  const spec = notes.length === 0 ? best.spec : { ...best.spec, metadata: { ...best.spec.metadata, assumptions: [...best.spec.metadata.assumptions, ...notes] } };
+  return { spec, score: Math.round(best.score * 1000) / 1000, issues };
 }

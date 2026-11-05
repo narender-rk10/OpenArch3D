@@ -75,6 +75,28 @@ export interface Cell {
   row: 'south' | 'north' | 'spine';
 }
 
+const BEARING = { north: 0, east: 90, south: 180, west: 270 } as const;
+
+/** The compass directions a cell's outside walls face. `northOffset` is the plan's +y axis, clockwise of north. */
+export function facesOf(cell: Cell, frame: Frame, northOffset: number): number[] {
+  const walls: number[] = [];
+  if (cell.y0 === 0) walls.push(BEARING.south);
+  if (cell.y1 === frame.D) walls.push(BEARING.north);
+  if (cell.x0 === 0) walls.push(BEARING.west);
+  if (cell.x1 === frame.W) walls.push(BEARING.east);
+  return walls.map((bearing) => (((bearing + northOffset) % 360) + 360) % 360);
+}
+
+/** Does a cell have an outside wall within 45 degrees of the direction its room asked for? */
+export function meetsFacing(cell: Cell, frame: Frame, northOffset: number): boolean {
+  if (!cell.room.facing) return true;
+  const wanted = BEARING[cell.room.facing];
+  return facesOf(cell, frame, northOffset).some((bearing) => {
+    const gap = Math.abs(bearing - wanted) % 360;
+    return Math.min(gap, 360 - gap) <= 45;
+  });
+}
+
 export interface LevelPlan {
   frame: Frame;
   spine: Cell;
@@ -144,6 +166,7 @@ function scoreCells(
   frame: Frame,
   doorWidthFor: (room: RoomProgram) => number,
   accessible: boolean,
+  northOffset: number,
 ): number {
   const everyone = [spine, ...cells];
   const neighbours = (a: Cell, b: Cell) => a.row !== 'spine' && a.row === b.row && (a.x1 === b.x0 || b.x1 === a.x0);
@@ -165,6 +188,8 @@ function scoreCells(
       if (aspect > MAX_GOOD_ASPECT) score += (aspect - MAX_GOOD_ASPECT) * 0.3;
     }
   }
+
+  for (const cell of everyone) if (!meetsFacing(cell, frame, northOffset)) score += 0.6;
 
   const byId = new Map(everyone.map((cell) => [cell.room.roomId, cell]));
   for (const cell of everyone) {
@@ -197,6 +222,9 @@ export interface SearchInput {
   accessible: boolean;
   /** Footprint area to size for: the largest level, so all levels share one outline. */
   grossTarget?: number;
+  northOffset: number;
+  /** Also try filling the plot's whole depth, for narrow plots no standard proportion suits. */
+  fullDepth?: boolean;
 }
 
 /** Sample many room arrangements and keep the best by the cheap score. @deterministic */
@@ -218,6 +246,12 @@ export function searchLevel(input: SearchInput): LevelPlan[] {
         const W = grid(Math.sqrt(gross * ratio));
         return { W, D: grid(gross / W + (isCorridor ? input.corridorDepth : 0)) };
       });
+
+  if (!input.frame && input.fullDepth) {
+    const W = grid(gross / input.maxD + (isCorridor ? (input.corridorDepth * gross) / (input.maxD * input.maxD) : 0));
+    if (W <= input.maxW) shapes.push({ W, D: grid(input.maxD) });
+    if (W > input.maxW * 0.8) shapes.push({ W: grid(input.maxW), D: grid(input.maxD) });
+  }
 
   const found = new Map<string, LevelPlan>();
   for (const { W, D } of shapes) {
@@ -260,7 +294,7 @@ export function searchLevel(input: SearchInput): LevelPlan[] {
       const northCells = layRow(north, W, frame.y1, D, 'north', pinned);
       if (!southCells || !northCells) continue;
       const spine: Cell = { room: spineRoom, x0: 0, x1: W, y0: frame.y0, y1: frame.y1, row: 'spine' };
-      const score = scoreCells([...southCells, ...northCells], spine, frame, input.doorWidthFor, input.accessible);
+      const score = scoreCells([...southCells, ...northCells], spine, frame, input.doorWidthFor, input.accessible, input.northOffset);
       if (score === Infinity) continue;
 
       const key = `${W}|${D}|${frame.y0}|${frame.y1}|${south.map((r) => r.roomId)}|${north.map((r) => r.roomId)}`;

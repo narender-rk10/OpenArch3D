@@ -40,6 +40,12 @@ export const RoomProgramSchema = z.strictObject({
   adjacency: z.array(AdjacencySchema).optional(),
   /** A point inside the room. It pins identity, so an edit cannot swap two similar rooms. */
   anchor: PointSchema.optional(),
+  /** Set by the solver on a room that has absorbed others, such as a living room with an open kitchen. */
+  includes: z.array(RoomTypeSchema).optional(),
+  /** Ask for this room to be open to another, with no wall between. The solver merges them. */
+  openTo: z.string().optional(),
+  /** Ask for this room to have an outside wall facing this way. A preference, not a guarantee. */
+  facing: z.enum(['north', 'south', 'east', 'west']).optional(),
   /** Material ids that override the room type's default finishes. */
   finishes: z
     .strictObject({
@@ -104,6 +110,8 @@ export const BuildingSpecSchema = z.strictObject({
     code: z.enum(['IRC2021', 'NBC2016', 'IBC2021', 'custom']).optional(),
     style: z.string().optional(),
     accessibility: z.enum(['ADA', 'none']).optional(),
+    /** Most floor area allowed per unit of site area (FSI or FAR), from the user's local rules. */
+    maxFsi: positive.optional(),
   }),
   metadata: z.strictObject({
     brief: z.string(),

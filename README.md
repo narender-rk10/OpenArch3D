@@ -1,7 +1,7 @@
 # @project
 
 Agent-native architecture and interior design pipeline. One `BuildingSpec` intermediate
-representation compiles to a floor plan, PDFs, a 3D scene and a walkthrough.
+representation compiles to a floor plan, PDFs, a 3D scene, a walkthrough, videos and marketing material.
 
 `project`, `@project` and `PROJECT_` are placeholders until the name is chosen. To replace them:
 
@@ -23,6 +23,8 @@ pnpm build:fixtures   # recompile examples/ and fail on drift from the goldens
 pnpm update:fixtures  # regenerate goldens after an intended output change
 pnpm tour <fixture>   # write dist/tours/<fixture>.html, a walkthrough you can open directly
 pnpm e2e:tour         # drive tours in headless Chrome (set CHROME_PATH if it is not found)
+pnpm e2e:studio [dir] # use the built web app in Chrome, with screenshots in dir
+pnpm e2e:media [dir]  # make real videos and marketing files, kept in dir
 ```
 
 ## Run the web app
@@ -46,6 +48,10 @@ PROJECT_SIGNING_KEY=<any long random string, so file links survive a restart>
 ```
 
 To use a Postgres server, run `docker compose up -d postgres` and set `PROJECT_DATABASE_URL`.
+
+Videos and marketing files need Google Chrome on the server. It is found in its usual place, or set
+`CHROME_PATH`. Use Chrome rather than Chromium, because recording needs its H.264 encoder. Without it the
+rest of the app still works, and those features say what is missing.
 
 ## Run the MCP server
 
@@ -71,13 +77,14 @@ To connect a local MCP client, run `pnpm mcp` from this folder as its command. T
 - `packages/compiler-2d`: walls, rooms, openings, dimensions, area schedule, SVG and DXF (F-010 to F-016)
 - `packages/validate`: the lint engine, rules and code profiles (F-020 to F-026)
 - `packages/compiler-pdf`: schedules, costs, and the drawing set, deck and spec book (F-030 to F-034)
-- `packages/solver`: turns a room program into walls and openings (F-017)
+- `packages/solver`: turns a room program into walls and openings, and checks hand edits (F-017, F-147, F-148)
 - `packages/assets`: the catalog and finish data (F-050)
-- `packages/compiler-3d`: scene, CSG cutouts, GLB, materials, colliders and furniture (F-040 to F-045)
+- `packages/compiler-3d`: scene, CSG cutouts, GLB, materials, colliders and furniture models (F-040 to F-045, F-146)
 - `packages/tour`: the first-person walkthrough (F-070 to F-077)
 - `apps/studio`: the web app: React UI in `web/`, Hono backend in `server/` (F-120, F-140)
 - `packages/db`: Postgres schema, row-level security, accounts, projects and chat (F-141)
-- `packages/mcp-router`: the 14 MCP tools, the agent loop, the LLM layer, signed links (F-081, F-090 to F-101, F-133, F-142, F-143)
+- `packages/media`: headless Chrome for MP4 videos, pictures, marketing PDFs and images (F-144, F-145)
+- `packages/mcp-router`: the 15 MCP tools, the agent loop, the LLM layer, signed links (F-081, F-090 to F-101, F-133, F-142, F-143)
 - `deploy/`: the LiteLLM gateway config
 - `examples/`: the five fixtures every compiler is tested against (F-005)
 - `scripts/`: the fixture harness and the rename codemod (F-130)
@@ -87,7 +94,7 @@ To connect a local MCP client, run `pnpm mcp` from this folder as its command. T
 ## Status
 
 Done: the spec, the 2D compiler, lint, the PDFs, the layout solver, the catalog, the 3D compiler, the
-tour, the MCP router, the agent loop, the database and the web app. Not built: the visual editor, cloud
-renders, video and S3 storage. Everything has run through real LiteLLM against a stand-in model, but
-not yet against real Gemini. The product is planned for remote hosting on Postgres and
+tour, the MCP router, the agent loop, the database, the web app, the hand editor, MP4 videos, marketing
+files and share links. Not built: photo-real renders and video, and S3 storage. Everything has run through
+real LiteLLM against a stand-in model, but not yet against real Gemini. The product is planned for remote hosting on Postgres and
 S3-compatible storage; see `docs/decisions.md`.

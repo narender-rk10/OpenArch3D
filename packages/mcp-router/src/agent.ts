@@ -12,8 +12,10 @@ const MAX_RESULT_CHARS = 20000;
 const HISTORY_MESSAGES = 16;
 
 /** Filled in by the server, so a model cannot aim a tool at another project or pricing table. */
-const HIDDEN_INPUTS = new Set(['spec', 'specId', 'issues', 'draco', 'pricingTableId', 'units', 'constraints']);
-/** These lead nowhere until the editor exists. */
+const HIDDEN_INPUTS = new Set(['spec', 'specId', 'issues', 'draco', 'pricingTableId', 'units', 'constraints', 'logoDataUrl', 'templateId']);
+/** These tools start from what the user has saved for the project's marketing. */
+const USES_MARKETING_DEFAULTS = new Set(['create_marketing', 'compose_video']);
+/** The app's own Edit tab replaces this link, which is for outside clients. */
 const HIDDEN_TOOLS = new Set(['open_in_editor']);
 
 /** Writing this by hand gives a schema every provider accepts, unlike the MCP tool's own union. */
@@ -109,6 +111,8 @@ export function summarizeForModel(name: string, value: any): string {
     summary = { status: value.job.status, shownToUser: 'The file is in the Exports tab.' };
   } else if (name === 'create_tour') {
     summary = { shownToUser: 'The walkthrough is now in the Tour tab.' };
+  } else if (name === 'compose_video' || name === 'create_marketing') {
+    summary = { status: value.job.status, ...(value.job.error ? { error: value.job.error.message } : {}), shownToUser: 'It is being made now, and will appear in the Marketing tab when ready.' };
   } else if (name === 'build_3d') {
     summary = { stats: value.stats, shownToUser: 'The 3D model is now in the 3D tab.' };
   } else {
@@ -131,6 +135,8 @@ export interface AgentContext {
   /** Added to tool input by the server, never by the model. */
   pricingTableId: string;
   parseBriefDefaults: { units?: 'metric' | 'imperial'; constraints?: Record<string, unknown> };
+  /** What the user saved in the Marketing tab, including a logo the model never sees. */
+  marketingDefaults?: Record<string, unknown>;
 }
 
 function systemPrompt(context: AgentContext): string {
@@ -141,6 +147,9 @@ How to work:
 - For a new requirement: call parse_brief with the user's words, then compile_plan. If lint fails, call fix_plan once or twice.
 - Build more (build_3d, furnish_room, create_tour, export_pdf) only when the user asks, or offer it as a next step.
 - If parse_brief reports an open question, make a sensible assumption and go ahead, then mention it. Ask at most one question.
+- For adverts use create_marketing, and for a video use compose_video. Write the headline, tagline and highlights yourself from true facts about the plan. Never invent a price, phone number, email, website or registration number: leave them out, then tell the user to add them in the Marketing tab. Do not claim views, schools, transport, returns or anything else the plan cannot show.
+- The walkthrough video is the real-time 3D model, not a photo-real render, and every picture is an artist's impression. Say so if asked. Photo-real rendering is not available yet.
+- If the user wants to move walls, doors or windows by hand, point them to the Edit tab. To send the design to an architect or builder, point them to Share in the Exports tab.
 - To change an existing plan, use get_spec and update_spec, or parse_brief if the rooms change a lot; then compile_plan again.
 - Give a short reply: what you did, the key numbers, what you assumed, and one next step.
 - Never write a link or file path. The app shows results in its tabs. Say which tab to look at.
@@ -215,6 +224,7 @@ export async function runAgent(opts: {
       const inputs = (tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
       for (const name of HIDDEN_INPUTS) delete args[name];
       if ('pricingTableId' in inputs) args.pricingTableId = context.pricingTableId;
+      if (USES_MARKETING_DEFAULTS.has(call.name)) args = { ...context.marketingDefaults, ...args };
       if (call.name === 'parse_brief') Object.assign(args, context.parseBriefDefaults);
       else if ('specId' in inputs) {
         if (!specId) {

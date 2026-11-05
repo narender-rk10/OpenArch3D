@@ -141,7 +141,7 @@ export function movePlayer(
 /** Every solid box on a level at this moment, including doors in their current position. */
 export function levelBoxes(colliders: Colliders, level: { elevation: number; height: number }, doors: DoorSet): ColliderBox[] {
   const onLevel = (box: { zMin: number }) => box.zMin >= level.elevation - 1e-6 && box.zMin < level.elevation + level.height - 1e-6;
-  return [...colliders.walls.flatMap((wall) => wall.boxes).filter(onLevel), ...doors.boxes().filter(onLevel)];
+  return [...colliders.walls.flatMap((wall) => wall.boxes).filter(onLevel), ...doors.boxes().filter(onLevel), ...(colliders.furniture ?? []).filter(onLevel)];
 }
 
 // F-073 Doors
@@ -289,6 +289,8 @@ export interface CameraPose {
   position: Point;
   lookAt: Point;
   roomId: string;
+  /** How far through standing still in a room, from 0 to 1. Absent while walking. */
+  dwell?: number;
 }
 
 export interface CameraSpline {
@@ -428,7 +430,7 @@ export function sampleSpline(spline: CameraSpline, t: number): CameraPose | null
     const still = Math.hypot(ahead[0] - position[0], ahead[1] - position[1]) < 0.3;
     return { position, lookAt: still ? leg.focal : ahead, roomId: leg.roomId };
   }
-  return { position: leg.points.at(-1)!, lookAt: leg.focal, roomId: leg.roomId };
+  return { position: leg.points.at(-1)!, lookAt: leg.focal, roomId: leg.roomId, dwell: (local - TRAVEL_SHARE) / (1 - TRAVEL_SHARE) };
 }
 
 /** Visit every room, nearest door first. The seed only breaks ties between rooms at equal depth. */

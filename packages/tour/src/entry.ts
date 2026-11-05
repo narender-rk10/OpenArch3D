@@ -27,6 +27,7 @@ const tour = initTour(document.getElementById('tour') as HTMLCanvasElement, {
   mode: mode === 'guided' || mode === 'free' ? mode : payload.mode,
   seed: Number(query.get('seed') ?? 1),
   quality: quality === 'mobile' || quality === 'desktop' ? quality : 'auto',
+  capture: query.has('capture'),
   onSpecPatch: (op) => {
     events.patches.push(op);
     // Inside the web app, the page around this frame saves the choice.

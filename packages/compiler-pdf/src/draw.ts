@@ -13,6 +13,11 @@ import {
   type PlanFrame,
 } from '@project/compiler-2d';
 import { SpecError, segmentLength, type Point } from '@project/spec';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+// fontkit's Indic shaper expects this helper as a global.
+import 'regenerator-runtime/runtime.js';
+import fontkit from '@pdf-lib/fontkit';
 import {
   beginMarkedContent,
   closePath,
@@ -52,6 +57,16 @@ export function winAnsi(text: string): string {
   return text.replace(/\s+/g, ' ').replace(/[^\x20-\x7E\xA0-\xFF]/g, '?');
 }
 
+const DEVANAGARI = /[\u0900-\u097F\u200C\u200D]/;
+/** Runs of Devanagari, keeping the spaces inside a phrase with it. */
+const DEVANAGARI_RUNS = /([\u0900-\u097F\u200C\u200D]+(?:[ \u0964\u0965]+[\u0900-\u097F\u200C\u200D]+)*)/;
+
+/** Does any of this text need the Hindi and Marathi font? Other documents stay exactly as they were. */
+export const needsDevanagari = (...texts: unknown[]) => texts.some((text) => DEVANAGARI.test(typeof text === 'string' ? text : JSON.stringify(text ?? '')));
+
+const fontFile = (weight: 400 | 700) =>
+  readFileSync(createRequire(import.meta.url).resolve(`@fontsource/noto-sans-devanagari/files/noto-sans-devanagari-devanagari-${weight}-normal.woff`));
+
 export interface TextOptions {
   /** Font size in millimetres. */
   size?: number;
@@ -62,11 +77,18 @@ export interface TextOptions {
   angle?: number;
 }
 
+interface DocFonts {
+  regular: PDFFont;
+  bold: PDFFont;
+  /** Present only in a document that has Devanagari text. */
+  devanagari?: { regular: PDFFont; bold: PDFFont };
+}
+
 /** A page addressed in millimetres from its top left corner. */
 export class Sheet {
   constructor(
     readonly page: PDFPage,
-    private readonly fonts: { regular: PDFFont; bold: PDFFont },
+    private readonly fonts: DocFonts,
     readonly w: number,
     readonly h: number,
   ) {}
@@ -122,26 +144,48 @@ export class Sheet {
     this.polyline([[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]], color, width);
   }
 
+  /** What can be drawn: the built-in font's characters, plus Devanagari if this document has the font. */
+  private clean(text: string): string {
+    if (!this.fonts.devanagari) return winAnsi(text);
+    return text.replace(/\s+/g, ' ').replace(/[^\x20-\x7E\xA0-\xFF\u0900-\u097F\u200C\u200D]/g, '?');
+  }
+
+  /** Split text into pieces, each with the font that can draw it. */
+  private runs(text: string, bold: boolean): { text: string; font: PDFFont }[] {
+    const latin = bold ? this.fonts.bold : this.fonts.regular;
+    const clean = this.clean(text);
+    const { devanagari } = this.fonts;
+    if (!devanagari) return clean === '' ? [] : [{ text: clean, font: latin }];
+    const hindi = bold ? devanagari.bold : devanagari.regular;
+    return clean
+      .split(DEVANAGARI_RUNS)
+      .filter((piece) => piece !== '')
+      .map((piece) => ({ text: piece, font: DEVANAGARI.test(piece) ? hindi : latin }));
+  }
+
   textWidth(text: string, size: number, bold = false): number {
-    const font = bold ? this.fonts.bold : this.fonts.regular;
-    return font.widthOfTextAtSize(winAnsi(text), size * MM_TO_PT) / MM_TO_PT;
+    return this.runs(text, bold).reduce((sum, run) => sum + run.font.widthOfTextAtSize(run.text, size * MM_TO_PT) / MM_TO_PT, 0);
   }
 
   text(text: string, x: number, y: number, opts: TextOptions = {}): void {
     const { size = 3, bold = false, color = INK, align = 'left', angle = 0 } = opts;
-    const clean = winAnsi(text);
-    if (clean === '') return;
-    const width = this.textWidth(clean, size, bold);
+    const runs = this.runs(text, bold);
+    if (runs.length === 0) return;
+    const width = this.textWidth(text, size, bold);
     const back = align === 'center' ? width / 2 : align === 'right' ? width : 0;
     const radians = (angle * Math.PI) / 180;
-    this.page.drawText(clean, {
-      x: this.x(x - Math.cos(radians) * back),
-      y: this.y(y - Math.sin(radians) * back),
-      size: num(size * MM_TO_PT),
-      font: bold ? this.fonts.bold : this.fonts.regular,
-      color: c(color),
-      rotate: degrees(num(-angle)),
-    });
+    let along = -back;
+    for (const run of runs) {
+      this.page.drawText(run.text, {
+        x: this.x(x + Math.cos(radians) * along),
+        y: this.y(y + Math.sin(radians) * along),
+        size: num(size * MM_TO_PT),
+        font: run.font,
+        color: c(color),
+        rotate: degrees(num(-angle)),
+      });
+      along += run.font.widthOfTextAtSize(run.text, size * MM_TO_PT) / MM_TO_PT;
+    }
   }
 
   /** Word-wrap into a column. Returns the y position after the last line. */
@@ -150,7 +194,7 @@ export class Sheet {
     const leading = size * 1.45;
     let line = '';
     let cursor = y;
-    for (const word of winAnsi(text).split(' ')) {
+    for (const word of this.clean(text).split(' ')) {
       const trial = line === '' ? word : `${line} ${word}`;
       if (line !== '' && this.textWidth(trial, size, opts.bold) > width) {
         this.text(line, x, cursor, opts);
@@ -169,7 +213,7 @@ export class Sheet {
 
   /** Shorten text with an ellipsis so it fits a table cell. */
   fit(text: string, width: number, size: number, bold = false): string {
-    let out = winAnsi(text);
+    let out = this.clean(text);
     if (this.textWidth(out, size, bold) <= width) return out;
     while (out.length > 1 && this.textWidth(`${out}...`, size, bold) > width) out = out.slice(0, -1);
     return `${out}...`;
@@ -180,16 +224,23 @@ export class Sheet {
 export class Doc {
   private constructor(
     private readonly pdf: PDFDocument,
-    private readonly fonts: { regular: PDFFont; bold: PDFFont },
+    private readonly fonts: DocFonts,
   ) {}
 
-  static async create(title: string): Promise<Doc> {
+  /** @param devanagari whether any text in this document is Hindi or Marathi. See `needsDevanagari`. */
+  static async create(title: string, devanagari = needsDevanagari(title)): Promise<Doc> {
     // updateMetadata:false stops pdf-lib stamping today's date and its own producer string.
     const pdf = await PDFDocument.create({ updateMetadata: false });
-    pdf.setTitle(winAnsi(title));
+    pdf.setTitle(devanagari ? title : winAnsi(title));
     const regular = await pdf.embedFont(StandardFonts.Helvetica);
     const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
-    return new Doc(pdf, { regular, bold });
+    if (!devanagari) return new Doc(pdf, { regular, bold });
+    pdf.registerFontkit(fontkit);
+    return new Doc(pdf, {
+      regular,
+      bold,
+      devanagari: { regular: await pdf.embedFont(fontFile(400), { subset: true }), bold: await pdf.embedFont(fontFile(700), { subset: true }) },
+    });
   }
 
   addPage(w: number, h: number): Sheet {

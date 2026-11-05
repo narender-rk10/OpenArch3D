@@ -39,6 +39,19 @@ export interface SceneGraph {
   materials: Record<string, Material>;
   /** The exact geometry the scene came from. Colliders read this, never the meshes. */
   layouts: Layout2D[];
+  /** Footprints of solid furniture, for walkthrough collisions. */
+  furniture?: FurnitureBox[];
+}
+
+export interface FurnitureBox {
+  levelId: string;
+  x: number;
+  y: number;
+  halfLength: number;
+  halfThickness: number;
+  angle: number;
+  zMin: number;
+  zMax: number;
 }
 
 const DOOR_THICKNESS = 0.04;
@@ -216,7 +229,9 @@ export function buildScene(spec: BuildingSpec, layout: Layout2D): SceneGraph {
       specRef: `room:${room.roomId}`,
     });
     floor.delete();
-    const ceiling = Manifold.extrude(polygons, SLAB).translate([0, 0, level.height]);
+    // With a level above, stay under its floor slab, or that slab shows through as the ceiling.
+    const hasLevelAbove = spec.levels.some((other) => other.elevation > level.elevation + 1e-6);
+    const ceiling = Manifold.extrude(polygons, SLAB).translate([0, 0, hasLevelAbove ? level.height - SLAB * 2 - 0.005 : level.height]);
     add({
       id: `ceiling:${room.roomId}`,
       group: 'ceilings',

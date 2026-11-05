@@ -2,6 +2,7 @@ import { StrictMode, useCallback, useEffect, useState, type FormEvent, type Reac
 import { createRoot } from 'react-dom/client';
 import { api, ApiError, type Project, type Status } from './api.js';
 import { ProjectPage } from './project.js';
+import { SharedPage } from './share.js';
 import './styles.css';
 
 const MIN_PASSWORD = 10;
@@ -248,6 +249,10 @@ function App() {
     setEmail(null);
     go('/');
   };
+
+  // A shared project opens for anyone with the link, signed in or not.
+  const shared = /^\/shared\/([^/]+)/.exec(path);
+  if (shared) return <SharedPage token={shared[1]!} go={go} />;
 
   let page: ReactNode;
   if (email === undefined || !status) page = <div className="placeholder">Loading…</div>;

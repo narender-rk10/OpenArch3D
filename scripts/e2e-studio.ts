@@ -12,9 +12,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { Database } from '@project/db';
+import { createMediaEngine } from '@project/media';
 import { ArtifactStore, GatewayLlm } from '@project/mcp-router';
 import { createApp } from '@project/studio';
-import { buildBundle } from './build-tour.js';
+import { buildBundle, buildRecorderBundle } from './build-tour.js';
 
 const chrome = [
   process.env.CHROME_PATH,
@@ -70,14 +71,14 @@ const standIn = createServer((req, res) => {
       const lastUser = [...request.messages].reverse().find((m: { role: string }) => m.role === 'user').content as string;
       const start = request.messages.findLastIndex((m: { role: string }) => m.role === 'user');
       const done = request.messages.slice(start).filter((m: { role: string }) => m.role === 'tool').length;
-      const script = /tour/i.test(lastUser) ? ['create_tour'] : ['parse_brief', 'compile_plan'];
+      const script = /flyer/i.test(lastUser) ? ['create_marketing'] : /tour/i.test(lastUser) ? ['create_tour'] : ['parse_brief', 'compile_plan'];
       const next = script[done];
       if (next) {
         toolCalls.push(next);
-        const args = next === 'parse_brief' ? { brief: lastUser } : {};
+        const args = next === 'parse_brief' ? { brief: lastUser } : next === 'create_marketing' ? { format: 'flyer', headline: 'Written by the model' } : {};
         message = { role: 'assistant', content: null, tool_calls: [{ id: `call-${toolCalls.length}`, type: 'function', function: { name: next, arguments: JSON.stringify(args) } }] };
       } else {
-        message = { role: 'assistant', content: /tour/i.test(lastUser) ? 'Your walkthrough is ready in the Tour tab.' : 'Your plan is ready in the Plan tab. I assumed a 2.7 m ceiling. Would you like a walkthrough next?' };
+        message = { role: 'assistant', content: /flyer/i.test(lastUser) ? 'Your flyer is being made, and will appear in the Marketing tab.' : /tour/i.test(lastUser) ? 'Your walkthrough is ready in the Tour tab.' : 'Your plan is ready in the Plan tab. I assumed a 2.7 m ceiling. Would you like a walkthrough next?' };
       }
     }
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -100,6 +101,7 @@ const app = createApp({
   artifacts: new ArtifactStore(join(data, 'files'), publicUrl, 'e2e-key'),
   signingKey: 'e2e-key',
   tourBundle: () => (bundle ??= buildBundle()),
+  media: createMediaEngine({ chromePath: chrome, recorderBundle: buildRecorderBundle }),
   webDir,
   log: () => undefined,
 });
@@ -296,6 +298,133 @@ try {
   await sleep(200);
   await page.shot('06-exports');
 
+  console.log('Editing the plan by hand');
+  const editorState = () => page.eval<any>(`fetch('/api/projects/${projectId}/editor').then((r) => r.json())`);
+  await page.clickText('Edit');
+  check('the editor draws the plan', await page.waitFor("document.querySelectorAll('.pe-room').length > 0", 15000));
+  await sleep(300);
+  await page.shot('09-editor');
+  const before = await editorState();
+  const level0 = before.levels[0];
+  const interior = level0.walls.find((wall: any) => wall.type === 'interior' && wall.start[1] === wall.end[1] && wall.wallId.includes('spine'));
+  // Drag with the real mouse, through the same pointer events a person makes.
+  const screenPoint = (x: number, y: number) =>
+    page.eval<{ x: number; y: number }>(`(() => {
+      const svg = document.querySelector('.plan-editor');
+      const walls = ${JSON.stringify(level0.walls)}.flatMap((w) => [w.start[1], w.end[1]]);
+      const flip = Math.max(...walls) + Math.min(...walls);
+      const p = new DOMPoint(${x}, flip - ${y}).matrixTransform(svg.getScreenCTM());
+      return { x: p.x, y: p.y };
+    })()`);
+  const mouse = (type: string, at: { x: number; y: number }, buttons = 1) => page.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', buttons, clickCount: 1 });
+  const midX = (interior.start[0] + interior.end[0]) / 2 + 0.37;
+  const from = await screenPoint(midX, interior.start[1]);
+  // Away from the hall: this wall's far side is the hall, so moving the other way would narrow it.
+  const hallIsAbove = level0.rooms.some((room: any) => room.label === 'Hall' && Math.min(...room.polygon.map((p: number[]) => p[1])) >= interior.start[1] - 0.2);
+  const dragBy = hallIsAbove ? -0.3 : 0.3;
+  const to = await screenPoint(midX, interior.start[1] + dragBy);
+  await mouse('mouseMoved', from, 0);
+  await mouse('mousePressed', from);
+  await mouse('mouseMoved', { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 });
+  await mouse('mouseMoved', to);
+  await mouse('mouseReleased', to, 0);
+  check('dragging a wall moves it and saves', await page.waitFor(has('Wall moved'), 15000));
+  const after = await editorState();
+  const movedWall = after.levels[0].walls.find((wall: any) => wall.wallId === interior.wallId);
+  check('the wall moved by the amount dragged', Math.abs(movedWall.start[1] - interior.start[1] - dragBy) < 0.051, movedWall.start);
+  await sleep(200);
+  await page.shot('10-editor-moved');
+  const planAfterEdit = await page.eval<any>(`fetch('/api/projects/${projectId}/plan').then((r) => r.json())`);
+  check('the plan still passes its checks', planAfterEdit.plan?.lint?.passed === true);
+  await page.clickText('Undo');
+  check('undo puts it back', await page.waitFor(has('Undone'), 15000));
+  check('the wall is back where it was', (await editorState()).levels[0].walls.find((wall: any) => wall.wallId === interior.wallId).start[1] === interior.start[1]);
+  // A drag far past the building is refused with a reason, and nothing changes.
+  const far = await screenPoint(midX, interior.start[1] - dragBy * 2);
+  await mouse('mouseMoved', from, 0);
+  await mouse('mousePressed', from);
+  await mouse('mouseMoved', far);
+  await mouse('mouseReleased', far, 0);
+  check('a bad move is refused, with the reason', await page.waitFor(has('Not changed:'), 15000));
+  check('the plan is unchanged after a refusal', (await editorState()).levels[0].walls.find((wall: any) => wall.wallId === interior.wallId).start[1] === interior.start[1]);
+  await sleep(200);
+  await page.shot('11-editor-refused');
+
+  console.log('Marketing');
+  await page.clickText('Marketing');
+  check('the marketing tab opens', await page.waitFor(has('Your details'), 15000));
+  await page.fill('.form-grid input', 'A bright home');
+  await page.eval(`(() => {
+    const field = [...document.querySelectorAll('.form-grid .field')].find((el) => el.textContent.startsWith('Price'));
+    const input = field.querySelector('input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'INR 1.25 Cr');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  check('India is reminded about registration numbers', (await text(page)).includes('RERA'));
+  await page.clickText('Save details');
+  check('the details are saved', await page.waitFor(has('Saved. New files'), 10000));
+  await page.shot('12-marketing');
+  await page.eval("[...document.querySelectorAll('.card')].find((card) => card.querySelector('h2')?.textContent === 'Square post').querySelector('button').click()");
+  check('a square post gets made, and is listed', await page.waitFor(has('Made so far'), 120000));
+  check('its picture loads', await page.waitFor("document.querySelector('img.output-media')?.naturalWidth === 1080", 15000));
+  const remembered = await page.eval<any>(`fetch('/api/projects/${projectId}/marketing').then((r) => r.json())`);
+  check('saved details survive', remembered.copy.headline === 'A bright home' && remembered.copy.price === 'INR 1.25 Cr', remembered.copy);
+  await sleep(300);
+  await page.shot('13-marketing-made');
+
+  console.log('Asking for a flyer, in the chat');
+  await page.fill('.chat-form textarea', 'Please make a flyer for this home');
+  await page.clickText('Send');
+  check('the reply arrives', await page.waitFor(has('being made'), 40000));
+  check('the model chose create_marketing', toolCalls.at(-1) === 'create_marketing', toolCalls);
+  check('the flyer appears in the tab by itself', await page.waitFor(has('Open Flyer'), 120000));
+  const flyerUrl = await page.eval<string>("[...document.querySelectorAll('a')].find((a) => a.textContent === 'Open Flyer').href");
+  const flyer = await fetch(flyerUrl);
+  check('the flyer link works', flyer.status === 200 && flyer.headers.get('content-type') === 'application/pdf', flyer.status);
+
+  console.log('Sharing with a professional');
+  await page.clickText('Exports');
+  await page.waitFor(has('Share with an architect'), 15000);
+  await page.clickText('Create a link');
+  check('a link is made', await page.waitFor("document.querySelector('.card input[readonly]') !== null", 15000));
+  const shareLink = await page.eval<string>("document.querySelector('.card input[readonly]').value");
+  await page.shot('14-share');
+  // Opened with no session, as the architect would.
+  const shared = await Page.open();
+  // Tabs share cookies, so take this browser's session away for the visit, then give it back.
+  await shared.send('Network.enable');
+  const { cookies } = await shared.send('Network.getCookies', { urls: [publicUrl] });
+  const session = cookies.find((cookie: any) => cookie.name === 'session');
+  await shared.send('Network.deleteCookies', { name: 'session', url: publicUrl });
+  await shared.send('Page.navigate', { url: shareLink });
+  check('it opens with no account', await shared.waitFor(has('Shared project, view only'), 40000), await shared.eval('location.href'));
+  check('it shows the plan', await shared.waitFor("document.querySelector('img.drawing')?.naturalWidth > 0", 20000));
+  const sharedText = await text(shared);
+  check('it offers the drawings', sharedText.includes('Drawing set (PDF)'));
+  check('it does not show the chat', !sharedText.includes('Your plan is ready') && !sharedText.includes('Sign out'));
+  check('it does not show a price or cost', !/INR|cost/i.test(sharedText));
+  await sleep(200);
+  await shared.shot('15-shared');
+  await shared.send('Network.setCookie', { name: 'session', value: session.value, url: publicUrl, httpOnly: true, sameSite: 'Lax' });
+  await page.clickText('Withdraw link');
+  await sleep(500);
+  await shared.send('Page.navigate', { url: shareLink });
+  // Withdrawn links must fail straight away, even though the page was just served from a short cache.
+  check('a withdrawn link stops working', await shared.waitFor(has('withdrawn or has expired'), 15000));
+  shared.close();
+
+  console.log('Phone, in the new tabs');
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  for (const tab of ['Edit', 'Marketing']) {
+    await page.clickText(tab);
+    await sleep(800);
+    const sideways = await page.eval<number>('document.documentElement.scrollWidth - innerWidth');
+    check(`${tab} has no sideways scrolling at phone width`, sideways <= 0, sideways);
+  }
+  await sleep(200);
+  await page.shot('16-phone-marketing');
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1360, height: 860, deviceScaleFactor: 1, mobile: false });
+
   console.log('State is saved');
   await page.go('/');
   check('the project is on the home page after a reload', await page.waitFor(has('Plan ready'), 15000));
@@ -329,7 +458,7 @@ try {
   await page.shot('08-phone-home');
 
   // Two refusals are this flow working as intended: "not signed in", and another user's project.
-  const expected = (problem: string) => /status of 401.*\/api\/me/.test(problem) || (/status of 404.*\/api\/projects\//.test(problem) && problem.includes(projectId));
+  const expected = (problem: string) => /status of 401.*\/api\/me/.test(problem) || (/status of 404.*\/api\/projects\//.test(problem) && problem.includes(projectId)) || /status of 422.*\/edit/.test(problem) || /status of 404.*\/api\/shared\//.test(problem);
   const unexpected = page.problems.filter((problem) => !expected(problem));
   check('no errors in the browser console', unexpected.length === 0, unexpected);
   page.close();

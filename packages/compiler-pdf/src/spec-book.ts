@@ -1,6 +1,6 @@
 import type { Layout2D } from '@project/compiler-2d';
 import type { BuildingSpec } from '@project/spec';
-import { Doc, drawTable, MUTED, RULE, type Column, type Sheet } from './draw.js';
+import { Doc, drawTable, MUTED, needsDevanagari, RULE, type Column, type Sheet } from './draw.js';
 import {
   doorSchedule,
   electricalSchedule,
@@ -28,7 +28,7 @@ const BOTTOM = H - 22;
  * @deterministic
  */
 export async function buildSpecBook(spec: BuildingSpec, layouts: Layout2D[], opts: SpecBookOptions): Promise<Uint8Array> {
-  const doc = await Doc.create(`${opts.title}: spec book`);
+  const doc = await Doc.create(`${opts.title}: spec book`, needsDevanagari(opts.title, spec.metadata, spec.program, layouts.map((layout) => layout.rooms)));
   let pageNumber = 0;
   const page = (): { sheet: Sheet; y: number } => {
     const sheet = doc.addPage(W, H);

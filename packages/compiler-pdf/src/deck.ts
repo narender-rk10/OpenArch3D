@@ -1,7 +1,7 @@
 import { areaSchedule, type Layout2D } from '@project/compiler-2d';
 import type { BuildingSpec } from '@project/spec';
 import { costSummary, type PricingTable } from './cost.js';
-import { Doc, drawPlan, drawTable, INK, money, MUTED, RULE, type Sheet } from './draw.js';
+import { Doc, drawPlan, drawTable, INK, money, MUTED, needsDevanagari, RULE, type Sheet } from './draw.js';
 import { materialFor, roomFinishSchedule } from './schedules.js';
 
 export interface ClientDeckOptions {
@@ -35,7 +35,7 @@ export function designIntent(spec: BuildingSpec, layouts: Layout2D[]): string {
  * @deterministic
  */
 export async function buildClientDeck(spec: BuildingSpec, layouts: Layout2D[], opts: ClientDeckOptions): Promise<Uint8Array> {
-  const doc = await Doc.create(`${opts.title}: client deck`);
+  const doc = await Doc.create(`${opts.title}: client deck`, needsDevanagari(opts.title, spec.metadata, spec.program, spec.levels));
   let pageNumber = 0;
   const page = (title: string): Sheet => {
     const sheet = doc.addPage(W, H);

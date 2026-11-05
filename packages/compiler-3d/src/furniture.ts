@@ -1,7 +1,8 @@
 import type { CatalogItem } from '@project/assets';
 import { centroid, convexOverlap, doorGeometry, openingSides, pointInPolygon, type Layout2D, type Polygon } from '@project/compiler-2d';
 import type { Issue, Point, Room } from '@project/spec';
-import { boxMesh, type SceneGraph } from './scene.js';
+import { FURNITURE_MATERIALS, furnitureModel } from './models.js';
+import type { SceneGraph } from './scene.js';
 
 export const CIRCULATION = 0.6;
 const ALONG_STEP = 0.1;
@@ -153,28 +154,40 @@ export function placeFurniture(
   return { placed, issues };
 }
 
-/** Add placed items to a scene as simple boxes, until the catalog carries real models. */
+/** Add placed items to a scene as multi-part models. Solid items also block a walkthrough. */
 export function addFurniture(scene: SceneGraph, roomId: string, levelId: string, placed: Placement[], items: CatalogItem[]): SceneGraph {
-  const next: SceneGraph = { ...scene, nodes: [...scene.nodes], materials: { ...scene.materials } };
+  const next: SceneGraph = { ...scene, nodes: [...scene.nodes], materials: { ...scene.materials }, furniture: [...(scene.furniture ?? [])] };
   const layout = scene.layouts.find((l) => l.level.levelId === levelId);
   const elevation = layout?.level.elevation ?? 0;
   placed.forEach((placement, i) => {
     const item = items.find((candidate) => candidate.id === placement.itemId)!;
-    const { w, h, d } = item.dims;
     const group = item.kind === 'fixture' ? 'fixtures' : 'furniture';
-    next.nodes.push({
-      id: `${group}:${roomId}:${i}:${item.id}`,
-      group,
-      levelId,
-      material: 'furniture-fabric',
-      mesh: boxMesh([-w / 2, 0, -d / 2], [w / 2, h, d / 2]),
-      translation: [placement.position[0], round(elevation + placement.position[2]), round(-placement.position[1])],
-      rotationY: (placement.rotation * Math.PI) / 180,
-      specRef: `furniture:${item.id}`,
-    });
+    for (const part of furnitureModel(item)) {
+      next.materials[part.material] ??= FURNITURE_MATERIALS[part.material]!;
+      next.nodes.push({
+        id: `${group}:${roomId}:${i}:${item.id}:${part.material}`,
+        group,
+        levelId,
+        material: part.material,
+        mesh: part.mesh,
+        translation: [placement.position[0], round(elevation + placement.position[2]), round(-placement.position[1])],
+        rotationY: (placement.rotation * Math.PI) / 180,
+        specRef: `furniture:${item.id}`,
+      });
+    }
+    // You can step over a rug and walk under a lamp.
+    if (!item.tags.includes('layer:floor') && !item.tags.includes('layer:ceiling')) {
+      next.furniture!.push({
+        levelId,
+        x: placement.position[0],
+        y: placement.position[1],
+        halfLength: item.dims.w / 2,
+        halfThickness: item.dims.d / 2,
+        angle: round((placement.rotation * Math.PI) / 180),
+        zMin: round(elevation + placement.position[2]),
+        zMax: round(elevation + placement.position[2] + item.dims.h),
+      });
+    }
   });
-  if (placed.length > 0) {
-    next.materials['furniture-fabric'] ??= { name: 'Upholstery fabric', color: [0.55, 0.57, 0.6], roughness: 0.9, metalness: 0 };
-  }
   return next;
 }

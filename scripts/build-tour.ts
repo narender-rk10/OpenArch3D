@@ -28,10 +28,24 @@ export async function buildBundle(): Promise<string> {
   return result.outputFiles[0]!.text;
 }
 
+/** The MP4 recorder. It loads into a tour only while recording, so it adds nothing to a normal tour. */
+export async function buildRecorderBundle(): Promise<string> {
+  const result = await build({
+    entryPoints: ['packages/tour/src/recorder.ts'],
+    bundle: true,
+    minify: true,
+    format: 'iife',
+    target: 'es2022',
+    conditions: ['workspace-source'],
+    write: false,
+    logLevel: 'error',
+  });
+  return result.outputFiles[0]!.text;
+}
+
 export async function tourHtml(spec: BuildingSpec, title: string, bundleJs: string): Promise<string> {
   const layouts = compilePlan(spec);
   let scene = buildBuilding(spec, layouts);
-  const data = buildTourData(spec, scene);
   for (const layout of layouts) {
     for (const room of layout.rooms) {
       const items = defaultFurnishing(room.type).map(localItem);
@@ -40,7 +54,7 @@ export async function tourHtml(spec: BuildingSpec, title: string, bundleJs: stri
     }
   }
   const glb = await exportGLB(scene, { draco: false, embedTextures: 'auto' });
-  return standaloneHtml({ title, bundleJs, glb: glb.bytes, data });
+  return standaloneHtml({ title, bundleJs, glb: glb.bytes, data: buildTourData(spec, scene) });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolvePath(process.argv[1])).href) {

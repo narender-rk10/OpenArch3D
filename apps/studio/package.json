@@ -17,9 +17,12 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "@project/assets": "workspace:*",
+    "@project/compiler-2d": "workspace:*",
     "@project/compiler-pdf": "workspace:*",
     "@project/db": "workspace:*",
     "@project/mcp-router": "workspace:*",
+    "@project/media": "workspace:*",
+    "@project/solver": "workspace:*",
     "@project/spec": "workspace:*",
     "hono": "4.13.16",
     "zod": "4.6.7"

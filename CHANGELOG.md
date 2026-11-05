@@ -61,3 +61,10 @@
 - F-141: organization isolation by Postgres row-level security.
 - F-142: bring your own LLM through a gateway, any compatible endpoint, or the client's own model.
 - F-143: agent loop in which the model picks tools from the MCP server.
+- F-144: marketing files from the plan: flyer, brochure, square post and story, in English, Hindi and Marathi
+- F-145: MP4 walkthrough videos in three shapes, recorded in Chrome with captions, a title and a closing card
+- F-146: furniture modelled in parts instead of plain boxes, and solid furniture blocks a walkthrough
+- F-147: open-plan rooms, which way a room faces, narrow plots, given setbacks, and an FSI limit from the user
+- F-148: hand editor for walls, doors, windows and room names, with every edit checked and undo
+- F-149: read-only share links for an architect or builder, which can be withdrawn
+- Guided tours visit every level. Devanagari prints in all PDFs. Ceilings under another level no longer show the floor above. Files support range requests, which Safari needs for video.

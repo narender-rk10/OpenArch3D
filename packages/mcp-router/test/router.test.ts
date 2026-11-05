@@ -108,11 +108,11 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('F-090 tool registry', () => {
-  it('keeps the tool list flat: 12 tools plus get_spec and update_spec', () => {
+  it('keeps the tool list flat: 13 tools plus get_spec and update_spec', () => {
     expect(Object.keys(TOOLS).sort()).toEqual(
       [
         'parse_brief', 'check_feasibility', 'compile_plan', 'fix_plan', 'build_3d', 'furnish_room', 'export_pdf',
-        'create_tour', 'queue_render', 'get_render', 'compose_video', 'open_in_editor', 'get_spec', 'update_spec',
+        'create_tour', 'queue_render', 'get_render', 'compose_video', 'create_marketing', 'open_in_editor', 'get_spec', 'update_spec',
       ].sort(),
     );
   });
@@ -166,10 +166,10 @@ describe('over MCP', () => {
     return { client, server };
   };
 
-  it('lists all 14 tools with input and output schemas', async () => {
+  it('lists all 15 tools with input and output schemas', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(14);
+    expect(tools).toHaveLength(15);
     for (const tool of tools) {
       expect(tool.description, tool.name).toBeTruthy();
       expect(tool.inputSchema.type, tool.name).toBe('object');
@@ -199,6 +199,7 @@ describe('over MCP', () => {
       ['create_tour', { specId }],
       ['queue_render', { specId }],
       ['compose_video', { specId, templateId: 't', aspect: '16:9', durationS: 15 }],
+      ['create_marketing', { specId, format: 'flyer' }],
       ['open_in_editor', { specId }],
       ['get_spec', { specId }],
       ['update_spec', { specId, patch: [{ op: 'replace', path: '/metadata/brief', value: 'Changed' }] }],
@@ -422,7 +423,8 @@ describe('F-095 and F-096 3D', () => {
     const furnished = await value('furnish_room', { specId: spec.specId, roomId: 'bedroom' }, ctx);
     expect(furnished.placements.map((p: { itemId: string }) => p.itemId)).toContain('bed.double');
     expect(furnished.glbUrl).toContain('scene.glb');
-    expect((await value('build_3d', { specId: spec.specId }, ctx)).stats.nodes).toBe(before + furnished.placements.length);
+    // A piece of furniture is several parts, one per material.
+    expect((await value('build_3d', { specId: spec.specId }, ctx)).stats.nodes).toBeGreaterThan(before + furnished.placements.length);
   });
 
   it('an intent can pick only real catalog items for that room', async () => {
@@ -646,7 +648,7 @@ describe('over HTTP', () => {
   it('a real MCP client with the token can call a tool', async () => {
     const client = new Client({ name: 'test', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${TOKEN}` } } }));
-    expect((await client.listTools()).tools).toHaveLength(14);
+    expect((await client.listTools()).tools).toHaveLength(15);
     const result = await client.callTool({ name: 'compile_plan', arguments: { spec: load('01-studio-40m2') } });
     expect(result.isError).toBeFalsy();
     await client.close();

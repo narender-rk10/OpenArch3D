@@ -4,12 +4,13 @@ import { join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import type { MediaEngine } from '@project/media';
 import { ENV_PREFIX, newId, PACKAGE_NAME, SpecError } from '@project/spec';
 import { z } from 'zod';
 import { loadSigningKey } from './handoff.js';
 import { llmFromEnv, SamplingLlm, type Llm } from './llm.js';
 import { ArtifactStore, FileSpecStore, JobQueue, type SpecStore } from './store.js';
-import { callTool, TOOLS, type ToolContext } from './tools.js';
+import { callTool, TOOLS, type OutputRecord, type ToolContext } from './tools.js';
 
 /** Until F-140 adds accounts, every request belongs to this one organization. */
 export const LOCAL_ORG = 'local';
@@ -25,6 +26,8 @@ export interface RouterOptions {
   tourBundle: () => Promise<string>;
   /** Picks the model route. The argument is the MCP server, for routes that use the client's model. */
   llmFor: (server: Server) => Llm;
+  media?: MediaEngine | null | undefined;
+  onOutput?: ((output: OutputRecord) => Promise<void>) | undefined;
   log?: (fields: Record<string, unknown>) => void;
 }
 
@@ -56,6 +59,8 @@ export function createMcpServer(options: RouterOptions): Server {
       signingKey: options.signingKey,
       editorUrl: options.editorUrl,
       tourBundle: options.tourBundle,
+      media: options.media,
+      onOutput: options.onOutput,
       now: () => new Date(),
       log: options.log ?? stderrLog,
     };

@@ -157,3 +157,44 @@ make that unnecessary, which should be decided when the editor work starts.
 | `ada.threshold` | The schema has no threshold field | Reports as `info`, because it cannot be measured. |
 | Egress terminals | No stair element in the schema | A room of type `stair` counts as an exit. |
 | Profile thresholds | Only the bedroom numbers are specified | `IRC2021` and `NBC2016` contain only the build sheet's bedroom values and `IBC2021` has no overrides. **None has been checked against the published code, so passing a profile is not code compliance.** |
+
+## Videos are recorded in the browser, not with ffmpeg
+
+Each frame is stepped by hand and encoded with Chrome's WebCodecs H.264 encoder, then muxed with mp4-muxer.
+Stepping keeps a video smooth however slowly a server renders without a GPU, and nothing needs installing
+beyond Chrome, which marketing pictures need anyway. Chromium has no H.264 encoder, so servers need Google
+Chrome. On software rendering a 40 s video took about 2 to 3 minutes on the development machine.
+
+## Marketing files are HTML printed by Chrome, not pdf-lib
+
+Adverts need image layout and good text shaping, which a browser does well. Unlike the drawing set they
+are not byte-for-byte reproducible, because Chrome stamps them. Templates escape all text, allow only data
+images, and run with scripts and network off, so user text cannot reach anything.
+
+## Facts in an advert come from the compiler
+
+Areas and room counts are computed from the plan and cannot be overridden by copy. The model is told never
+to invent a price, contact details or a registration number, and the "artist's impression" line cannot be
+turned off. That line, and the reminder about RERA numbers, are not legal advice for any market.
+
+## Our own hand editor, not the Pascal editor
+
+The hand editor moves walls and openings in the spec itself and runs each edit through the real compiler and
+lint, so a plan can never be saved in a broken state by hand. Pascal is a full 3D editor with its own data
+model, and adopting it means translating both ways and keeping those in step. It remains an option for free
+3D editing later. Adding or removing rooms stays with the assistant in this version.
+
+## Hand edits replace furniture
+
+A wall that moves can leave a sofa inside it, so saved placements are dropped on an edit and placed afresh.
+A room furnished with a particular intent loses that choice. Keeping it would need re-placement per item.
+
+## FSI and setbacks come from the user
+
+No city's rules are assumed. A limit is applied only if the brief or project states it. Verified rules per
+city need data and a professional review, which we do not have.
+
+## An open-plan room is one room
+
+A kitchen open to the living room merges with it: one polygon with the combined area, and `includes` for
+furniture. So schedules show one line for it, and rule checks treat the whole space as a living room.

@@ -19,7 +19,8 @@
     "mcp": "tsx --conditions=workspace-source scripts/mcp.ts",
     "mcp:smoke": "tsx --conditions=workspace-source scripts/mcp-smoke.ts",
     "studio": "tsx --conditions=workspace-source scripts/studio.ts",
-    "e2e:studio": "tsx --conditions=workspace-source scripts/e2e-studio.ts"
+    "e2e:studio": "tsx --conditions=workspace-source scripts/e2e-studio.ts",
+    "e2e:media": "tsx --conditions=workspace-source scripts/e2e-media.ts"
   },
   "devDependencies": {
     "@hono/node-server": "2.1.6",
@@ -29,6 +30,7 @@
     "@project/compiler-3d": "workspace:*",
     "@project/compiler-pdf": "workspace:*",
     "@project/db": "workspace:*",
+    "@project/media": "workspace:*",
     "@project/mcp-router": "workspace:*",
     "@project/solver": "workspace:*",
     "@project/spec": "workspace:*",

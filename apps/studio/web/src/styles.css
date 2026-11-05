@@ -690,3 +690,43 @@ tfoot td {
     padding: 28px 16px 48px;
   }
 }
+
+/* Hand editor */
+.editor { display: flex; flex-direction: column; gap: 12px; }
+.plan-editor { width: 100%; max-height: 62vh; background: #fff; border: 1px solid var(--line, #d8dde1); border-radius: 8px; touch-action: none; outline-offset: 2px; }
+.pe-room { fill: #f4efe6; cursor: pointer; }
+.pe-room.selected { fill: #dcebe4; }
+.pe-label { font: 600 .26px system-ui, sans-serif; fill: #1b2228; pointer-events: none; }
+.pe-area { font: .2px system-ui, sans-serif; fill: #55616b; pointer-events: none; }
+.pe-wall { stroke: #1b2228; stroke-linecap: square; }
+.pe-wall.interior { stroke: #55616b; }
+.pe-wall.selected { stroke: var(--accent, #1f6f5c); }
+.pe-grab { stroke: transparent; }
+.pe-grab.ns { cursor: ns-resize; }
+.pe-grab.ew { cursor: ew-resize; }
+.pe-grab.move { cursor: grab; }
+.pe-gap { stroke: #fff; }
+.pe-opening { stroke-width: .07; }
+.pe-opening.door { stroke: #a4642b; }
+.pe-opening.window { stroke: #2b7ea4; }
+.pe-opening.selected { stroke: var(--accent, #1f6f5c); stroke-width: .12; }
+.pe-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.field-inline { display: flex; align-items: center; gap: 8px; }
+.field-inline input { min-height: 40px; }
+
+/* Marketing */
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; margin-top: 10px; align-items: start; }
+.form-grid .field { min-width: 0; }
+.form-grid input:not([type='color']), .form-grid select { width: 100%; min-width: 0; }
+.form-grid .wide { grid-column: 1 / -1; }
+.form-grid textarea { width: 100%; }
+.logo-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.logo-row img { max-height: 44px; max-width: 120px; background: #fff; border: 1px solid var(--line, #d8dde1); border-radius: 4px; padding: 2px; }
+.outputs { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; margin-top: 10px; }
+.output { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; }
+.output-media { width: 100%; max-height: 240px; object-fit: contain; background: #101418; border-radius: 6px; }
+
+/* Shared project */
+.shared { max-width: 980px; margin: 0 auto; padding: 20px 16px 48px; display: flex; flex-direction: column; gap: 14px; }
+.shared h1 { font-size: 1.6rem; overflow-wrap: anywhere; }
+.shared-tour { width: 100%; height: 62vh; min-height: 360px; border: 0; border-radius: 8px; background: #101418; }

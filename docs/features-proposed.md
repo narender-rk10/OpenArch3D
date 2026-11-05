@@ -121,3 +121,52 @@ Acceptance
 - ✅ An organization over budget gets a coded error before any GPU time is spent.
 
 Deps: F-060, F-140.
+
+## F-144 · Marketing files (packages/media, packages/mcp-router, apps/studio)
+
+Purpose: advertising material made from the plan, in the languages of the market.
+
+```ts
+create_marketing({ specId, format: 'flyer' | 'brochure' | 'social-square' | 'social-story', ...copy }) => { job }
+```
+
+1. Areas, room counts and plans come from the compiled plan. Copy cannot change them.
+2. English, Hindi and Marathi, with fonts embedded, so output does not depend on the server.
+3. Every piece says its images are an artist's impression. A registration number prints if one is given.
+4. All text is escaped, only data images are allowed, and scripts and network are off while printing.
+
+## F-145 · Walkthrough videos (packages/tour, packages/media)
+
+```ts
+compose_video({ specId, aspect: '16:9' | '9:16' | '1:1', durationS?, ...copy }) => { job }
+```
+
+1. An H.264 MP4 of the guided route through every level, with a title, room captions and a closing card.
+2. It shows the real-time model and says so on screen. Photo-real output is a separate, unbuilt provider.
+3. `durationS` is honoured within walking pace limits of half to two and a half times normal speed.
+
+## F-146 · Furniture models (packages/compiler-3d)
+
+Each catalog item is several simple solids, one node per material, within its catalog footprint apart from
+headboards and chairs. Solid items become colliders, and rugs and lamps do not.
+
+## F-147 · Layout requests (packages/solver)
+
+`openTo` merges a room into another. `facing` is a preference, reported when unmet. Plots much deeper than
+they are wide also try the layout turned a quarter. `constraints.maxFsi` is enforced by the solver and lint.
+
+## F-148 · Hand editor (packages/solver, apps/studio)
+
+```ts
+function editPlan(spec, edit: PlanEdit): { spec, lint, notes };
+```
+
+Move walls; move, resize, add and remove doors and windows; flip a door; rename a room. Moves snap to 5 cm.
+An edit that adds a lint error, leaves a room with no door, or leaves the buildable area is refused with the
+reason, and nothing is saved. Losing a main room's last window gives a warning.
+
+## F-149 · Share links (packages/db, apps/studio)
+
+A read-only link to plans, drawings, schedules, CAD files and the tour, with no account. Only a hash of the
+token is stored, so it cannot be shown twice. It lasts 30 days, one per project, and can be withdrawn. It
+never includes the chat, costs or marketing details.

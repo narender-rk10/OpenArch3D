@@ -1,14 +1,19 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, sendMessage, TOOL_LABELS, type Message, type Project, type Status } from './api.js';
+import { EditTab } from './editor.js';
 import { Brand } from './main.js';
+import { MarketingTab } from './marketing.js';
+import { ShareCard } from './share.js';
 
 const Viewer3D = lazy(() => import('./viewer.js'));
 
 const SQFT_PER_M2 = 10.7639;
 const TABS = [
   ['plan', 'Plan'],
+  ['edit', 'Edit'],
   ['3d', '3D'],
   ['tour', 'Tour'],
+  ['marketing', 'Marketing'],
   ['exports', 'Exports'],
 ] as const;
 /** After these succeed, what the tabs show is out of date. */
@@ -404,6 +409,7 @@ function ExportsTab({ project, version }: { project: Project; version: number })
   if (!project.specId) return <div className="placeholder">Documents can be created once there is a plan.</div>;
   return (
     <div className="stack">
+      <ShareCard project={project} />
       <div className="export-grid">
         {EXPORTS.map(([type, title, text]) => (
           <ExportCard key={type} project={project} type={type} title={title} text={text} />
@@ -521,6 +527,8 @@ export function ProjectPage({ id, tab, go, status }: { id: string; tab: string; 
               </p>
             )}
             {tab === 'plan' && <PlanTab project={project} version={version} />}
+            {tab === 'edit' && <EditTab project={project} version={version} onChanged={onPlanChanged} />}
+            {tab === 'marketing' && <MarketingTab project={project} version={version} />}
             {tab === '3d' && <ThreeTab project={project} version={version} />}
             {tab === 'tour' && <TourTab project={project} version={version} />}
             {tab === 'exports' && <ExportsTab project={project} version={version} />}

@@ -48,6 +48,20 @@ function makeRule(
   };
 }
 
+// The limit comes from the user's own local rules, so nothing is assumed about any city.
+export const siteFsi: RuleFactory = () =>
+  makeRule('site.fsi', 'error', 'Make the building smaller, or use a larger site.', (layout, spec, report) => {
+    const limit = spec.constraints.maxFsi;
+    if (limit === undefined || layout.level.levelId !== spec.levels[0]?.levelId) return;
+    const built = spec.levels.reduce((sum, level) => {
+      const xs = level.walls.flatMap((wall) => [wall.start[0], wall.end[0]]);
+      const ys = level.walls.flatMap((wall) => [wall.start[1], wall.end[1]]);
+      return xs.length === 0 ? sum : sum + (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys));
+    }, 0);
+    const allowed = limit * spec.site.width * spec.site.depth;
+    if (built > allowed + 1e-6) report(`The building has ${fmt(built)} m² of floor area, and an FSI of ${limit} allows ${fmt(allowed)} m².`, []);
+  });
+
 // F-021 Dimensional rules
 
 export const roomMinArea: RuleFactory = (p) =>
@@ -387,6 +401,7 @@ const compileIssues: Rule = {
 export const BASE_RULES: RuleFactory[] = [
   () => compileIssues,
   roomMinArea,
+  siteFsi,
   roomMinWidth,
   corridorWidth,
   ceilingHeight,

@@ -1,7 +1,8 @@
 import { defaultFurnishing, localItem, search, type CatalogItem } from '@project/assets';
-import { areaSchedule, compilePlan, dimension, PAPER_MM, planFrame, renderLevelSVG, toDXF, type Layout2D } from '@project/compiler-2d';
+import { areaSchedule, compilePlan, dimension, renderLevelSVG, toDXF } from '@project/compiler-2d';
 import { addFurniture, buildBuilding, exportGLB, extractColliders, placeFurniture, sceneStats, type SceneGraph } from '@project/compiler-3d';
 import { buildClientDeck, buildDrawingSet, buildSpecBook, costSummary, PRICING_TABLES } from '@project/compiler-pdf';
+import type { MarketingCopy, MediaEngine, VideoAspect } from '@project/media';
 import { solveLayout } from '@project/solver';
 import {
   applyOps,
@@ -24,6 +25,7 @@ import { lintPlan, type LintResult } from '@project/validate';
 import { z } from 'zod';
 import { handoffLink } from './handoff.js';
 import { completeJson, type Llm } from './llm.js';
+import { drawingBounds, renderMarketing, videoText, withDefaultFurniture } from './marketing.js';
 import type { ArtifactStore, JobQueue, SpecRecord, SpecStore } from './store.js';
 
 export interface ToolContext {
@@ -37,8 +39,20 @@ export interface ToolContext {
   editorUrl: string;
   /** The compiled tour script, built once on first use. */
   tourBundle: () => Promise<string>;
+  /** Headless Chrome for videos and marketing. Absent where Chrome is not installed. */
+  media?: MediaEngine | null | undefined;
+  /** Told about each finished video or marketing file, so an app can keep a list of them. */
+  onOutput?: ((output: OutputRecord) => Promise<void>) | undefined;
   now: () => Date;
   log: (fields: Record<string, unknown>) => void;
+}
+
+export interface OutputRecord {
+  orgId: string;
+  specId: string;
+  kind: 'video' | 'marketing';
+  format: string;
+  relative: string;
 }
 
 const SpecRef = z.object({
@@ -123,19 +137,6 @@ const errorsOf = (lint: LintResult) => lint.issues.filter((issue) => issue.sever
 const titleOf = (spec: BuildingSpec) => (spec.metadata.brief.length > 70 ? `${spec.metadata.brief.slice(0, 67)}...` : spec.metadata.brief) || spec.specId;
 const meta = (ctx: ToolContext, spec?: BuildingSpec) => ({ traceId: ctx.traceId, ...(spec ? { specVersion: spec.version } : {}) });
 
-/** The part of an A3 sheet a level's drawing fills, with room for its dimension chains. */
-function drawingBounds(layout: Layout2D): number[] {
-  const [paperW, paperH] = PAPER_MM.A3;
-  const frame = planFrame(layout, 100, { x: 0, y: 0, w: paperW, h: paperH });
-  const points = layout.footprint.flat();
-  const xs = points.map((p) => frame.X(p[0]));
-  const ys = points.map((p) => frame.Y(p[1]));
-  const MARGIN = 42;
-  const x = Math.max(0, Math.min(...xs) - MARGIN);
-  const y = Math.max(0, Math.min(...ys) - MARGIN);
-  return [x, y, Math.min(paperW, Math.max(...xs) + MARGIN) - x, Math.min(paperH, Math.max(...ys) + MARGIN) - y].map((n) => Math.round(n * 10) / 10);
-}
-
 // parse_brief
 
 const BriefRoomSchema = z.strictObject({
@@ -146,18 +147,29 @@ const BriefRoomSchema = z.strictObject({
   targetArea: z.number().positive().optional().describe('Square metres.'),
   minArea: z.number().positive().optional().describe('Square metres.'),
   adjacency: z.array(z.strictObject({ to: SlugSchema, strength: z.enum(['require', 'prefer']) })).optional(),
+  openTo: SlugSchema.optional().describe('A room this one shares a space with, with no wall between. For an open-plan kitchen, the living room\'s roomId.'),
+  facing: z.enum(['north', 'south', 'east', 'west']).optional().describe('Only if the brief asks for this room to face a direction.'),
 });
 
 /** What a model may say about a brief. It has no field for a coordinate, so it cannot place walls. */
 export const BriefSchema = z.strictObject({
   rooms: z.array(BriefRoomSchema).min(1),
-  site: z.strictObject({ width: z.number().positive(), depth: z.number().positive() }).optional().describe('Metres, only if the brief states it.'),
+  site: z
+    .strictObject({
+      width: z.number().positive(),
+      depth: z.number().positive(),
+      setbacks: z.strictObject({ n: z.number().min(0), s: z.number().min(0), e: z.number().min(0), w: z.number().min(0) }).optional().describe('Metres. Only if the brief states them.'),
+      northDegrees: z.number().optional().describe('Only if the brief says which way the plot faces: degrees the plot\'s depth direction sits clockwise of true north.'),
+    })
+    .optional()
+    .describe('Metres, only if the brief states it.'),
   constraints: z
     .strictObject({
       budget: z.strictObject({ amount: z.number().min(0), currency: z.string() }).optional(),
       code: z.enum(['IRC2021', 'NBC2016', 'IBC2021', 'custom']).optional(),
       style: z.string().optional(),
       accessibility: z.enum(['ADA', 'none']).optional(),
+      maxFsi: z.number().positive().optional().describe('Only if the brief states an FSI or FAR limit.'),
     })
     .optional(),
   assumptions: z.array(z.string()),
@@ -171,6 +183,8 @@ Convert all areas and lengths to metres and square metres.
 Use a "corridor" room only if the brief asks for one or the plan clearly needs one.
 Include a "stair" room on every level of a multi-level building.
 Mark an en-suite bathroom with a require adjacency from the bedroom to the bathroom.
+For an open-plan or open kitchen, keep it as its own room and set openTo to the living room's roomId.
+Set facing only on rooms the brief says should face a direction. Never guess a setback or FSI limit.
 Record every guess in assumptions. Put only a blocking question in unresolved, at most one.`;
 
 const STATES_AREA = /\d\s*(m2|m²|sq|square|sqm|sqft|ft2|ft²|meter|metre)/i;
@@ -206,7 +220,7 @@ async function parseBrief(input: { brief: string; units?: 'metric' | 'imperial' 
     }
   }
 
-  let site = answer.site;
+  let site: { width: number; depth: number } | undefined = answer.site ? { width: answer.site.width, depth: answer.site.depth } : undefined;
   if (!site) {
     // Room to spare, so the solver's answer depends on the program rather than on a guessed plot.
     const gross = rooms.reduce((sum, room) => sum + (room.targetArea ?? room.minArea ?? DEFAULT_ROOM_AREA), 0) / NET_TO_GROSS / count;
@@ -220,7 +234,7 @@ async function parseBrief(input: { brief: string; units?: 'metric' | 'imperial' 
     version: '1.0',
     specId: newId(),
     units: input.units ?? 'metric',
-    site: { ...site, setbacks: { n: SETBACK, s: SETBACK, e: SETBACK, w: SETBACK }, orientation: 0 },
+    site: { ...site, setbacks: answer.site?.setbacks ?? { n: SETBACK, s: SETBACK, e: SETBACK, w: SETBACK }, orientation: answer.site?.northDegrees ?? 0 },
     levels: Array.from({ length: count }, (_, i) => ({
       levelId: levelId(i),
       name: i === 0 ? 'Ground' : `Level ${i}`,
@@ -333,10 +347,46 @@ interface ToolDefinition {
   run(input: any, ctx: ToolContext): Promise<unknown>;
 }
 
-const noProvider = (ctx: ToolContext, type: 'render' | 'video', spec: BuildingSpec, what: string) =>
+/** Words for adverts. Each is what the user or model chose to say, and every one is optional. */
+const CopySchema = z.object({
+  headline: z.string().max(120).optional().describe('A short headline. Do not invent claims the plan does not support.'),
+  tagline: z.string().max(200).optional(),
+  description: z.string().max(800).optional(),
+  highlights: z.array(z.string().max(120)).max(6).optional().describe('Short selling points, each true of this plan.'),
+  price: z.string().max(60).optional().describe('Only a price the user gave. Never invent one.'),
+  contactName: z.string().max(100).optional().describe('Only details the user gave.'),
+  phone: z.string().max(40).optional().describe('Only details the user gave.'),
+  email: z.string().max(120).optional().describe('Only details the user gave.'),
+  website: z.string().max(120).optional().describe('Only details the user gave.'),
+  registrationNo: z.string().max(80).optional().describe('A registration such as a RERA number. Only one the user gave.'),
+  language: z.enum(['en', 'hi', 'mr']).optional().describe('en English, hi Hindi, mr Marathi. Write the text fields in this language too.'),
+  accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  logoDataUrl: z.string().max(2_800_000).optional(),
+});
+
+const NO_CHROME = 'Videos and marketing files need Google Chrome on the server, and it was not found.';
+
+/** Everything a picture or video needs: a saved plan with no lint errors, and a tour page of it. */
+async function mediaInput(ctx: ToolContext, input: z.infer<typeof SpecRef>) {
+  const current = await ensureSolved(ctx, await record(ctx, input));
+  const layouts = compilePlan(current.spec);
+  if (!lintPlan(layouts, current.spec).passed) throw new SpecError('LINT_FAIL', 'Fix the plan\'s lint errors first.', { hint: 'Call fix_plan.' });
+  return { current, layouts, tourHtml: await tourPage(ctx, current, 'free') };
+}
+
+const LONG_LINK_SECONDS = 7 * 24 * 3600;
+
+/** A tour page, furnished wherever no one has chosen furniture yet. */
+async function tourPage(ctx: ToolContext, current: SpecRecord, mode: 'free' | 'guided'): Promise<string> {
+  const built = scene(withDefaultFurniture(current));
+  const glb = await exportGLB(built, { draco: false, embedTextures: 'auto' });
+  return standaloneHtml({ title: titleOf(current.spec), bundleJs: await ctx.tourBundle(), glb: glb.bytes, data: buildTourData(current.spec, built), mode });
+}
+
+const noProvider = (ctx: ToolContext, type: 'render', spec: BuildingSpec, what: string) =>
   ctx.jobs.failed(ctx.orgId, type, meta(ctx, spec), { code: 'RENDER_FAILED', message: `No ${what} provider is set up on this server.`, retryable: false });
 
-/** F-090: the final list. Do not add a tool without a design doc. */
+/** F-090: the final list, plus create_marketing (F-144). Do not add a tool without a design doc. */
 export const TOOLS: Record<string, ToolDefinition> = {
   parse_brief: {
     description: 'Turn a natural-language brief into a BuildingSpec draft, with the assumptions made and any open question. Returns no geometry yet.',
@@ -487,15 +537,7 @@ export const TOOLS: Record<string, ToolDefinition> = {
       const current = await ensureSolved(ctx, await record(ctx, input));
       const lint = lintPlan(compilePlan(current.spec), current.spec);
       if (!lint.passed) throw new SpecError('LINT_FAIL', 'Fix the plan\'s lint errors before creating a tour.', { hint: 'Call fix_plan.' });
-      const built = scene(current);
-      const glb = await exportGLB(built, { draco: false, embedTextures: 'auto' });
-      const html = standaloneHtml({
-        title: titleOf(current.spec),
-        bundleJs: await ctx.tourBundle(),
-        glb: glb.bytes,
-        data: buildTourData(current.spec, built),
-        mode: input.mode,
-      });
+      const html = await tourPage(ctx, current, input.mode);
       const { url, expiresAt } = ctx.artifacts.put(ctx.orgId, current.spec.specId, 'tour.html', html);
       return { tourUrl: url, expiresAt };
     },
@@ -509,7 +551,7 @@ export const TOOLS: Record<string, ToolDefinition> = {
     },
   },
   get_render: {
-    description: 'Read a job from export_pdf, queue_render or compose_video.',
+    description: 'Read a job from export_pdf, create_marketing, queue_render or compose_video.',
     input: z.object({ jobId: z.string() }),
     output: z.object({ job: JobSchema }),
     async run(input, ctx) {
@@ -519,11 +561,52 @@ export const TOOLS: Record<string, ToolDefinition> = {
     },
   },
   compose_video: {
-    description: 'Compose a promo video. Returns a job. No video provider is set up yet, so the job currently fails with a clear message.',
-    input: SpecRef.extend({ templateId: z.string(), aspect: z.enum(['9:16', '16:9', '1:1']), durationS: z.number().positive() }),
+    description: 'Make an MP4 walkthrough of the home, moving room to room with captions, a title and a closing card. It shows the real-time 3D model and is not photo-real. Takes minutes, so it returns a job; the finished video appears in the Marketing tab.',
+    input: SpecRef.merge(CopySchema).extend({
+      templateId: z.string().optional().describe('Reserved. There is one template.'),
+      aspect: z.enum(['9:16', '16:9', '1:1']).default('16:9').describe('16:9 for YouTube and websites, 9:16 for Reels and Stories, 1:1 for feeds.'),
+      durationS: z.number().positive().max(300).optional().describe('Roughly how long, in seconds. Walking pace limits how far this can stretch.'),
+    }),
     output: z.object({ job: JobSchema }),
     async run(input, ctx) {
-      return { job: noProvider(ctx, 'video', (await record(ctx, input)).spec, 'video') };
+      const media = ctx.media;
+      if (!media) return { job: ctx.jobs.failed(ctx.orgId, 'video', meta(ctx, (await record(ctx, input)).spec), { code: 'RENDER_FAILED', message: NO_CHROME, retryable: false }) };
+      const current = await ensureSolved(ctx, await record(ctx, input));
+      const layouts = compilePlan(current.spec);
+      if (!lintPlan(layouts, current.spec).passed) throw new SpecError('LINT_FAIL', 'Fix the plan\'s lint errors first.', { hint: 'Call fix_plan.' });
+      const specId = current.spec.specId;
+      const aspect = input.aspect as VideoAspect;
+      const durationS = input.durationS as number | undefined;
+      const job = ctx.jobs.enqueue(ctx.orgId, 'video', meta(ctx, current.spec), async (report) => {
+        const html = await tourPage(ctx, current, 'guided');
+        const bytes = await media.video(
+          html,
+          { aspect, ...(durationS ? { walkSeconds: Math.max(5, durationS - 6.5) } : {}), ...videoText(input as MarketingCopy, titleOf(current.spec)) },
+          report,
+        );
+        const stored = ctx.artifacts.put(ctx.orgId, specId, `walkthrough-${aspect.replace(':', 'x')}.mp4`, bytes, LONG_LINK_SECONDS);
+        await ctx.onOutput?.({ orgId: ctx.orgId, specId, kind: 'video', format: aspect, relative: stored.relative });
+        return stored;
+      });
+      return { job };
+    },
+  },
+  create_marketing: {
+    description: 'Make advertising material from the plan: "flyer" (one A4 page), "brochure" (several A4 pages), "social-square" (1080 x 1080 image) or "social-story" (1080 x 1920 image). Facts such as areas and room counts always come from the plan. Returns a job; the finished file appears in the Marketing tab.',
+    input: SpecRef.merge(CopySchema).extend({ format: z.enum(['flyer', 'brochure', 'social-square', 'social-story']) }),
+    output: z.object({ job: JobSchema }),
+    async run(input, ctx) {
+      const media = ctx.media;
+      if (!media) return { job: ctx.jobs.failed(ctx.orgId, 'export', meta(ctx, (await record(ctx, input)).spec), { code: 'EXPORT_FAILED', message: NO_CHROME, retryable: false }) };
+      const { current, layouts, tourHtml } = await mediaInput(ctx, input);
+      const specId = current.spec.specId;
+      const job = ctx.jobs.enqueue(ctx.orgId, 'export', meta(ctx, current.spec), async () => {
+        const { name, bytes } = await renderMarketing(media, { format: input.format, copy: input as MarketingCopy, spec: current.spec, layouts, title: titleOf(current.spec), tourHtml });
+        const stored = ctx.artifacts.put(ctx.orgId, specId, name, bytes, LONG_LINK_SECONDS);
+        await ctx.onOutput?.({ orgId: ctx.orgId, specId, kind: 'marketing', format: input.format, relative: stored.relative });
+        return stored;
+      });
+      return { job };
     },
   },
   open_in_editor: {

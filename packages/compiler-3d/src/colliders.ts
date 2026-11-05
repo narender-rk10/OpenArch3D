@@ -44,6 +44,8 @@ export interface Colliders {
   walls: Collider[];
   doors: DoorCollider[];
   bounds: Bounds[];
+  /** Present only once a scene has furniture. */
+  furniture?: (ColliderBox & { levelId: string })[];
 }
 
 const LEAF_THICKNESS = 0.04;
@@ -110,6 +112,7 @@ export function extractColliders(scene: SceneGraph): Colliders {
     }
     out.bounds.push({ levelId: level.levelId, elevation: level.elevation, height: level.height, polygons: layout.footprint });
   }
+  if (scene.furniture && scene.furniture.length > 0) out.furniture = scene.furniture;
   return out;
 }
 

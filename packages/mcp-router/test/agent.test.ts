@@ -260,7 +260,7 @@ describe('what providers receive', () => {
 
   it('the tool list stays small enough to send every turn', async () => {
     const { tools } = await mcp.listTools();
-    expect(JSON.stringify(toChatTools(tools)).length).toBeLessThan(6000);
+    expect(JSON.stringify(toChatTools(tools)).length).toBeLessThan(8000);
   });
 
   it('a failed tool summary keeps the hint', () => {

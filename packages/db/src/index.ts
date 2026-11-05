@@ -88,6 +88,34 @@ const MIGRATIONS: string[] = [
 
   GRANT SELECT, INSERT, UPDATE, DELETE ON specs, projects, messages TO ${APP_ROLE};
   `,
+  `
+  ALTER TABLE projects ADD COLUMN marketing jsonb NOT NULL DEFAULT '{}';
+
+  CREATE TABLE outputs (
+    id text PRIMARY KEY,
+    org_id text NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    spec_id text NOT NULL,
+    kind text NOT NULL,
+    format text NOT NULL,
+    relative_path text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE INDEX outputs_by_spec ON outputs (org_id, spec_id, id DESC);
+  ALTER TABLE outputs ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE outputs FORCE ROW LEVEL SECURITY;
+  CREATE POLICY org_isolation ON outputs USING (org_id = current_setting('app.org_id', true)) WITH CHECK (org_id = current_setting('app.org_id', true));
+  GRANT SELECT, INSERT, UPDATE, DELETE ON outputs TO ${APP_ROLE};
+
+  -- Read before anyone is signed in, like sessions, so customer queries get no access to it.
+  CREATE TABLE shares (
+    token_hash text PRIMARY KEY,
+    org_id text NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    project_id text NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    expires_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE INDEX shares_by_project ON shares (project_id);
+  `,
 ];
 
 interface Driver {
@@ -215,6 +243,15 @@ export interface StoredMessage {
   createdAt: string;
 }
 
+export interface StoredOutput {
+  id: string;
+  specId: string;
+  kind: 'video' | 'marketing';
+  format: string;
+  relative: string;
+  createdAt: string;
+}
+
 const toProject = (row: Record<string, any>): Project => ({
   id: row.id,
   title: row.title,
@@ -276,6 +313,68 @@ export class Projects {
         createdAt: new Date(row.created_at).toISOString(),
       })),
     );
+  }
+
+  async marketing(orgId: string, id: string): Promise<Record<string, unknown>> {
+    const rows = await this.db.asOrg(orgId, (query) => query<{ marketing: Record<string, unknown> }>('SELECT marketing FROM projects WHERE id = $1', [id]));
+    return rows[0]?.marketing ?? {};
+  }
+
+  setMarketing(orgId: string, id: string, marketing: Record<string, unknown>): Promise<void> {
+    return this.db.asOrg(orgId, async (query) => {
+      await query('UPDATE projects SET marketing = $1::jsonb, updated_at = now() WHERE id = $2', [JSON.stringify(marketing), id]);
+    });
+  }
+
+  addOutput(orgId: string, output: Omit<StoredOutput, 'id' | 'createdAt'>): Promise<void> {
+    return this.db.asOrg(orgId, async (query) => {
+      // Files are named by content, so remaking the same thing moves it to the top instead of repeating it.
+      await query('DELETE FROM outputs WHERE spec_id = $1 AND relative_path = $2', [output.specId, output.relative]);
+      await query('INSERT INTO outputs (id, org_id, spec_id, kind, format, relative_path) VALUES ($1, $2, $3, $4, $5, $6)', [newId(), orgId, output.specId, output.kind, output.format, output.relative]);
+    });
+  }
+
+  outputs(orgId: string, specId: string): Promise<StoredOutput[]> {
+    return this.db.asOrg(orgId, async (query) =>
+      (await query('SELECT * FROM outputs WHERE spec_id = $1 ORDER BY id DESC LIMIT 50', [specId])).map((row) => ({
+        id: row.id,
+        specId: row.spec_id,
+        kind: row.kind,
+        format: row.format,
+        relative: row.relative_path,
+        createdAt: new Date(row.created_at).toISOString(),
+      })),
+    );
+  }
+
+  /** Replaces any earlier link for this project, so the old one stops working. */
+  createShare(orgId: string, projectId: string, tokenHash: string, ttlSeconds: number): Promise<string> {
+    return this.db.system(async (query) => {
+      await query('DELETE FROM shares WHERE project_id = $1 AND org_id = $2', [projectId, orgId]);
+      const [row] = await query<{ expires_at: string }>(
+        'INSERT INTO shares (token_hash, org_id, project_id, expires_at) VALUES ($1, $2, $3, now() + make_interval(secs => $4::int)) RETURNING expires_at',
+        [tokenHash, orgId, projectId, ttlSeconds],
+      );
+      return new Date(row!.expires_at).toISOString();
+    });
+  }
+
+  async shareOf(orgId: string, projectId: string): Promise<{ expiresAt: string } | undefined> {
+    const rows = await this.db.system((query) => query<{ expires_at: string }>('SELECT expires_at FROM shares WHERE project_id = $1 AND org_id = $2 AND expires_at > now()', [projectId, orgId]));
+    return rows[0] ? { expiresAt: new Date(rows[0].expires_at).toISOString() } : undefined;
+  }
+
+  revokeShare(orgId: string, projectId: string): Promise<void> {
+    return this.db.system(async (query) => {
+      await query('DELETE FROM shares WHERE project_id = $1 AND org_id = $2', [projectId, orgId]);
+    });
+  }
+
+  /** What a share link opens, or nothing if it is unknown, revoked or expired. */
+  async findShare(tokenHash: string): Promise<{ orgId: string; projectId: string; expiresAt: string } | undefined> {
+    const rows = await this.db.system((query) => query<{ org_id: string; project_id: string; expires_at: string }>('SELECT org_id, project_id, expires_at FROM shares WHERE token_hash = $1 AND expires_at > now()', [tokenHash]));
+    const row = rows[0];
+    return row ? { orgId: row.org_id, projectId: row.project_id, expiresAt: new Date(row.expires_at).toISOString() } : undefined;
   }
 
   /** How many messages this organization sent lately, for its rate limit. */

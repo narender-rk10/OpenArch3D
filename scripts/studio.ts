@@ -7,10 +7,11 @@
 import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { Database } from '@project/db';
+import { createMediaEngine } from '@project/media';
 import { ArtifactStore, llmFromEnv, loadSigningKey, NoLlm } from '@project/mcp-router';
 import { ENV_PREFIX, SpecError } from '@project/spec';
 import { createApp } from '@project/studio';
-import { buildBundle } from './build-tour.js';
+import { buildBundle, buildRecorderBundle } from './build-tour.js';
 
 const read = (name: string) => process.env[`${ENV_PREFIX}${name}`];
 
@@ -25,6 +26,9 @@ try {
   const db = await Database.open(read('DATABASE_URL') ?? join(dataDir, 'db'));
   const llm = llmFromEnv();
   let bundle: Promise<string> | undefined;
+  let recorder: Promise<string> | undefined;
+  const media = createMediaEngine({ chromePath: process.env.CHROME_PATH, recorderBundle: () => (recorder ??= buildRecorderBundle()) });
+  if (!media) process.stderr.write('Google Chrome was not found, so videos and marketing files are off. Set CHROME_PATH to turn them on.\n');
   const app = createApp({
     db,
     llm,
@@ -32,6 +36,7 @@ try {
     artifacts: new ArtifactStore(join(dataDir, 'artifacts'), publicUrl, signingKey),
     signingKey,
     tourBundle: () => (bundle ??= buildBundle()),
+    media,
     secureCookies: publicUrl.startsWith('https://'),
     webDir: join('apps', 'studio', 'dist', 'web'),
   });

@@ -1,5 +1,5 @@
 import { PAPER_MM, type Layout2D } from '@project/compiler-2d';
-import { Doc, drawPlan, drawTable, INK, MUTED, PAPER, RULE, type Sheet } from './draw.js';
+import { Doc, needsDevanagari, drawPlan, drawTable, INK, MUTED, PAPER, RULE, type Sheet } from './draw.js';
 
 export interface TitleBlock {
   projectId: string;
@@ -98,7 +98,7 @@ function drawLegend(sheet: Sheet, scale: number, orientation: number): void {
  */
 export async function buildDrawingSet(layouts: Layout2D[], opts: DrawingSetOptions): Promise<Uint8Array> {
   const [paperW, paperH] = PAPER_MM[opts.paperSize];
-  const doc = await Doc.create(opts.titleBlock.title);
+  const doc = await Doc.create(opts.titleBlock.title, needsDevanagari(opts.titleBlock.title, layouts.map((layout) => layout.rooms)));
   const numbers = sheetNumbers(layouts);
   const scaleLabel = `1:${opts.scale} at ${opts.paperSize}`;
   const page = () => {

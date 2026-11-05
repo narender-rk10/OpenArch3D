@@ -42,6 +42,20 @@ export interface TourOptions {
   dracoDecoderPath?: string;
   headBob?: boolean;
   onSpecPatch?: (op: JsonPatchOp) => void;
+  /** For making videos and pictures: no HUD and no labels, and frames advance only when asked. */
+  capture?: boolean;
+}
+
+/** Drives a tour one frame at a time, so a recording is smooth however slowly the machine renders. */
+export interface TourCapture {
+  /** Advance by exactly this many seconds and draw. */
+  step(dt: number): { roomLabel: string | null; levelName: string; time: number; duration: number };
+  /** A wide view across one room, from whichever corner is clear of furniture. */
+  room(roomId: string): void;
+  /** The level from above with its ceiling off, like a doll's house. */
+  aerial(levelId: string): void;
+  rooms(): { roomId: string; type: string; levelId: string; label: string }[];
+  canvas: HTMLCanvasElement;
 }
 
 export interface TourState {
@@ -69,8 +83,12 @@ export interface Tour {
   moveTo(x: number, y: number, yaw?: number): void;
   applySwatch(roomId: string, surface: Surface, materialId: string): void;
   dispose(): void;
+  capture: TourCapture;
 }
 
+const GUIDED_SWEEP = Math.PI * 0.9;
+const GUIDED_PITCH = -0.16;
+const CAPTURE_PAN = 0.5;
 const LOOK_SPEED = 1.6;
 const MOUSE_SENSITIVITY = 0.0022;
 const TOUCH_SENSITIVITY = 0.005;
@@ -183,8 +201,9 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   const surfaces = new Map<string, THREE.Mesh>();
   let root: THREE.Object3D | null = null;
 
-  // Guided playback.
-  let spline: CameraSpline | null = null;
+  // Guided playback: one route per level, visited in turn.
+  let segments: { level: TourLevel; spline: CameraSpline; start: number }[] = [];
+  let guidedDuration = 0;
   let guidedTime = 0;
   let playing = false;
 
@@ -224,7 +243,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     if (isTouch) button.style.display = 'block';
     return button;
   };
-  document.body.append(hud);
+  if (!opts.capture) document.body.append(hud);
 
   const activeDoor = () => {
     if (focus) {
@@ -397,6 +416,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       for (const room of lvl.rooms) {
         const sprite = labelSprite(room.label, true);
         sprite.position.copy(toWorld(room.center[0], room.center[1], lvl.elevation + 1.95));
+        sprite.visible = !opts.capture;
         scene.add(sprite);
         labels.set(room.roomId, sprite);
       }
@@ -441,6 +461,12 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     }
   }
 
+  function applyDoors(): void {
+    for (const [id, node] of doorNodes) {
+      node.object.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, node.base + node.openAngle * doors.fraction(id));
+    }
+  }
+
   function updatePlayer(dt: number, d: TourData): void {
     lookX *= MOUSE_SENSITIVITY;
     lookY *= MOUSE_SENSITIVITY;
@@ -467,23 +493,56 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     }
   }
 
+  /** The corner with the longest clear view across a room, kept away from the furniture. */
+  function viewpoint(room: TourRoom, lvl: TourLevel, d: TourData): Point {
+    const blocks = d.colliders.furniture?.filter((item) => item.levelId === lvl.levelId) ?? [];
+    const spots = room.polygon.map((corner) => {
+      const reach = Math.hypot(room.center[0] - corner[0], room.center[1] - corner[1]) || 1;
+      const inset = Math.min(0.55, reach / 2);
+      const spot: Point = [corner[0] + ((room.center[0] - corner[0]) / reach) * inset, corner[1] + ((room.center[1] - corner[1]) / reach) * inset];
+      const clearance = Math.min(9, ...blocks.map((item) => Math.hypot(item.x - spot[0], item.y - spot[1]) - Math.max(item.halfLength, item.halfThickness)));
+      // Being close to something fills the picture with it, so clearance counts for more than reach.
+      return { spot, score: Math.min(clearance, 1.5) * 2 + reach * 0.3 };
+    });
+    return spots.reduce((best, next) => (next.score > best.score + 1e-9 ? next : best)).spot;
+  }
+
   function updateGuided(dt: number): void {
-    if (!spline) return;
+    if (segments.length === 0) return;
     if (playing) {
-      guidedTime = Math.min(spline.duration, guidedTime + dt);
-      if (guidedTime >= spline.duration) playing = false;
+      guidedTime = Math.min(guidedDuration, guidedTime + dt);
+      if (guidedTime >= guidedDuration) playing = false;
     }
-    const pose = sampleSpline(spline, guidedTime);
+    const segment = segments.findLast((candidate) => candidate.start <= guidedTime) ?? segments[0]!;
+    const changedLevel = segment.level !== level;
+    level = segment.level;
+    const pose = sampleSpline(segment.spline, guidedTime - segment.start);
     if (!pose) return;
     position[0] = pose.position[0];
     position[1] = pose.position[1];
+    let lookAt = pose.lookAt;
+    let sweep = (pose.dwell ?? 0) * GUIDED_SWEEP;
+    // A recording steps back to the room's best corner and looks across it, as a photographer would.
+    const dwellRoom = opts.capture && pose.dwell !== undefined && data ? level.rooms.find((room) => room.roomId === pose.roomId) : undefined;
+    if (dwellRoom && data) {
+      const spot = viewpoint(dwellRoom, level, data);
+      const x = Math.min(1, pose.dwell! / 0.45);
+      const eased = x * x * (3 - 2 * x);
+      position[0] = pose.position[0] + (spot[0] - pose.position[0]) * eased;
+      position[1] = pose.position[1] + (spot[1] - pose.position[1]) * eased;
+      lookAt = dwellRoom.center;
+      sweep = (pose.dwell! - 0.5) * CAPTURE_PAN;
+      // Close to the centre the direction to it swings wildly, so look past it from the start.
+      if (eased < 0.35) lookAt = [dwellRoom.center[0] + (dwellRoom.center[0] - spot[0]), dwellRoom.center[1] + (dwellRoom.center[1] - spot[1])];
+    }
     // Turn smoothly toward the target rather than snapping at each leg.
-    const target = Math.atan2(-(pose.lookAt[0] - pose.position[0]), pose.lookAt[1] - pose.position[1]);
+    // While standing in a room, sweep across it, so the view takes in more than one corner.
+    const target = Math.atan2(-(lookAt[0] - position[0]), lookAt[1] - position[1]) + sweep;
     let diff = target - yaw;
     while (diff > Math.PI) diff -= 2 * Math.PI;
     while (diff < -Math.PI) diff += 2 * Math.PI;
-    yaw += diff * Math.min(1, dt * 3);
-    pitch *= Math.max(0, 1 - dt * 3);
+    yaw = changedLevel ? target : yaw + diff * Math.min(1, dt * 3);
+    pitch += (GUIDED_PITCH - pitch) * Math.min(1, dt * 3);
     // Doors open ahead of the camera, because a guided route passes through them.
     for (const link of level.links) {
       const near = Math.hypot(link.at[0] - position[0], link.at[1] - position[1]) < DOOR_AUTO_OPEN_RANGE;
@@ -503,17 +562,16 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     if (quality === 'mobile' && accumulated < MOBILE_FRAME_SECONDS - 0.002) return;
     const dt = accumulated;
     accumulated = 0;
-    const d = data;
-    if (!d) return;
+    if (data) advance(dt, data);
+  }
 
+  function advance(dt: number, d: TourData): void {
     if (opts.mode === 'guided') updateGuided(dt);
     else updatePlayer(dt, d);
     doors.update(dt);
     tracker.update(dt);
 
-    for (const [id, node] of doorNodes) {
-      node.object.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, node.base + node.openAngle * doors.fraction(id));
-    }
+    applyDoors();
     const crouching = keys.has('Space');
     const bob = opts.headBob ? Math.sin(bobPhase) * 0.015 : 0;
     camera.position.copy(toWorld(position[0], position[1], level.elevation + (crouching ? CROUCH_EYE_HEIGHT : EYE_HEIGHT) + bob));
@@ -536,7 +594,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       for (const room of lvl.rooms) {
         const sprite = labels.get(room.roomId)!;
         // Up close a label fills the view, and the room tag already names this room.
-        sprite.visible = visible && Math.hypot(room.center[0] - position[0], room.center[1] - position[1]) > LABEL_MIN_DISTANCE;
+        sprite.visible = !opts.capture && visible && Math.hypot(room.center[0] - position[0], room.center[1] - position[1]) > LABEL_MIN_DISTANCE;
         sprite.material.opacity = tracker.current.has(room.roomId) || room.roomId === here?.roomId ? 1 : 0.55;
       }
     }
@@ -574,11 +632,28 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     indexScene(gltf.scene, d);
     buildLabelsAndDims(d);
     if (opts.mode === 'guided') {
-      const entry: Point = [d.start.x, d.start.y];
-      spline = guidedPath(level, { entry, stops: defaultStops(level, entry, opts.seed) });
+      let start = 0;
+      const ordered = [level, ...d.levels.filter((candidate) => candidate !== level)];
+      segments = ordered.map((lvl, i) => {
+        const stair = lvl.rooms.find((room) => room.type === 'stair');
+        const entry: Point = i === 0 ? [d.start.x, d.start.y] : (stair?.center ?? lvl.rooms[0]!.center);
+        let stops = defaultStops(lvl, entry, opts.seed);
+        // A video walks through halls and stairs but does not stop to stare at their walls.
+        if (opts.capture) {
+          const worthStopping = stops.filter((stop) => !['corridor', 'stair'].includes(lvl.rooms.find((room) => room.roomId === stop.roomId)?.type ?? ''));
+          if (worthStopping.length > 0) stops = worthStopping;
+        }
+        // Finish a level at its stair, so the cut to the next level follows a real route.
+        if (stair && i < ordered.length - 1) stops = [...stops.filter((stop) => stop.roomId !== stair.roomId), ...stops.filter((stop) => stop.roomId === stair.roomId)];
+        const spline = guidedPath(lvl, { entry, stops });
+        const segment = { level: lvl, spline, start };
+        start += spline.duration;
+        return segment;
+      });
+      guidedDuration = start;
       playing = true;
     }
-    raf = requestAnimationFrame(frame);
+    if (!opts.capture) raf = requestAnimationFrame(frame);
     emit('progress', 1);
     emit('ready');
   };
@@ -605,17 +680,17 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
         quality,
         frames,
         reachable: empty ? [] : [...tracker.current].sort(),
-        guided: spline ? { playing, time: guidedTime, duration: spline.duration } : null,
+        guided: segments.length > 0 ? { playing, time: guidedTime, duration: guidedDuration } : null,
       };
     },
     play() {
-      if (spline) playing = true;
+      if (segments.length > 0) playing = true;
     },
     pause() {
       playing = false;
     },
     seek(time) {
-      if (spline) guidedTime = Math.max(0, Math.min(spline.duration, time));
+      if (segments.length > 0) guidedTime = Math.max(0, Math.min(guidedDuration, time));
     },
     moveTo(x, y, nextYaw) {
       position[0] = x;
@@ -623,6 +698,55 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       if (nextYaw !== undefined) yaw = nextYaw;
     },
     applySwatch,
+    capture: {
+      canvas,
+      step(dt) {
+        if (!data) throw new Error('The tour has not loaded yet.');
+        advance(dt, data);
+        return { roomLabel: roomAt(level, position)?.label ?? null, levelName: level.name, time: guidedTime, duration: guidedDuration };
+      },
+      rooms() {
+        return (data?.levels ?? []).flatMap((lvl) => lvl.rooms.map((room) => ({ roomId: room.roomId, type: room.type, levelId: lvl.levelId, label: room.label })));
+      },
+      room(roomId) {
+        const lvl = data?.levels.find((candidate) => candidate.rooms.some((room) => room.roomId === roomId));
+        const room = lvl?.rooms.find((candidate) => candidate.roomId === roomId);
+        if (!data || !lvl || !room) throw new Error(`No room "${roomId}".`);
+        const spot = viewpoint(room, lvl, data);
+        level = lvl;
+        // Closed doors, because an open leaf near the camera can fill the whole picture.
+        for (const door of doors.doors) doors.set(door.openingId, false);
+        applyDoors();
+        camera.position.copy(toWorld(spot[0], spot[1], lvl.elevation + 1.35));
+        camera.lookAt(toWorld(room.center[0], room.center[1], lvl.elevation + 0.75));
+        renderer.render(scene, camera);
+      },
+      aerial(levelId) {
+        const lvl = data?.levels.find((candidate) => candidate.levelId === levelId);
+        if (!data || !lvl || !root) throw new Error(`No level "${levelId}".`);
+        const points = lvl.rooms.flatMap((room) => room.polygon);
+        const xs = points.map((p) => p[0]);
+        const ys = points.map((p) => p[1]);
+        const [cx, cy] = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+        const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+        const hidden: THREE.Object3D[] = [];
+        const top = lvl.elevation + lvl.height - 0.01;
+        root.traverse((object) => {
+          if (!(object as THREE.Mesh).isMesh || !object.visible) return;
+          const box = new THREE.Box3().setFromObject(object);
+          if (object.name.startsWith(gltfNameOf('ceiling:')) || box.min.y >= top) {
+            object.visible = false;
+            hidden.push(object);
+          }
+        });
+        for (const door of doors.doors) doors.set(door.openingId, true);
+        applyDoors();
+        camera.position.copy(toWorld(cx + span * 0.35, cy - span * 0.75, lvl.elevation + span * 0.95));
+        camera.lookAt(toWorld(cx, cy, lvl.elevation));
+        renderer.render(scene, camera);
+        for (const object of hidden) object.visible = true;
+      },
+    },
     dispose() {
       disposed = true;
       cancelAnimationFrame(raf);

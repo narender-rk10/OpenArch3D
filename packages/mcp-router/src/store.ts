@@ -58,6 +58,8 @@ const TYPES: Record<string, string> = {
   glb: 'model/gltf-binary',
   json: 'application/json',
   html: 'text/html; charset=utf-8',
+  mp4: 'video/mp4',
+  png: 'image/png',
 };
 
 const ONE_DAY_SECONDS = 24 * 3600;
@@ -75,11 +77,11 @@ export class ArtifactStore {
   ) {}
 
   /** Files are named by content, so repeating an export reuses the same file. */
-  put(orgId: string, specId: string, name: string, data: string | Uint8Array, ttlSeconds = ONE_DAY_SECONDS): { url: string; expiresAt: string } {
+  put(orgId: string, specId: string, name: string, data: string | Uint8Array, ttlSeconds = ONE_DAY_SECONDS): { url: string; expiresAt: string; relative: string } {
     const hash = createHash('sha256').update(data).digest('hex').slice(0, 16);
     const relative = `org/${safeSegment(orgId)}/${safeSegment(specId)}/${hash}-${name}`;
     writeAtomic(join(this.dir, ...relative.split('/')), data);
-    return this.signedUrl(relative, ttlSeconds);
+    return { ...this.signedUrl(relative, ttlSeconds), relative };
   }
 
   signedUrl(relative: string, ttlSeconds = ONE_DAY_SECONDS): { url: string; expiresAt: string } {
@@ -110,7 +112,7 @@ export class JobQueue {
 
   constructor(private readonly now: () => Date = () => new Date()) {}
 
-  enqueue<T>(orgId: string, type: Job<T>['type'], meta: Record<string, string>, work: () => Promise<T>): Job<unknown> {
+  enqueue<T>(orgId: string, type: Job<T>['type'], meta: Record<string, string>, work: (report: (progress: number) => void) => Promise<T>): Job<unknown> {
     const at = this.now().toISOString();
     const job: Job<unknown> = {
       jobId: newId(),
@@ -125,7 +127,10 @@ export class JobQueue {
       .then(() => {
         job.status = 'running';
         job.updatedAt = this.now().toISOString();
-        return work();
+        return work((progress) => {
+          job.progress = progress;
+          job.updatedAt = this.now().toISOString();
+        });
       })
       .then(
         (result) => {
