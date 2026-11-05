@@ -3,7 +3,7 @@
   "compilerOptions": {
     "noEmit": true,
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "customConditions": ["source"]
+    "customConditions": ["workspace-source"]
   },
   "include": ["packages/*/src", "packages/*/test", "scripts", "vitest.config.ts"]
 }

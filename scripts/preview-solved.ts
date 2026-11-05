@@ -1,5 +1,5 @@
 // Dev helper: solve a fixture's program from scratch and write the resulting plans as SVG.
-//   tsx --conditions=source scripts/preview-solved.ts <fixture> <outDir>
+//   tsx --conditions=workspace-source scripts/preview-solved.ts <fixture> <outDir>
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { areaSchedule, compilePlan, renderLevelSVG } from '@project/compiler-2d';

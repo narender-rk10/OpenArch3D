@@ -1,5 +1,5 @@
 // Dev helper: compile a fixture to a furnished Draco GLB, for inspection.
-//   tsx --conditions=source scripts/preview-glb.ts <fixture> <outFile>
+//   tsx --conditions=workspace-source scripts/preview-glb.ts <fixture> <outFile>
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultFurnishing, localItem } from '@project/assets';

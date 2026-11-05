@@ -19,7 +19,7 @@ export async function buildBundle(): Promise<string> {
     minify: true,
     format: 'iife',
     target: 'es2020',
-    conditions: ['source'],
+    conditions: ['workspace-source'],
     // three's DRACOLoader reads this on load. A standalone tour never uses Draco, but it must parse.
     define: { 'import.meta.url': 'location.href' },
     write: false,

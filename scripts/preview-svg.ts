@@ -1,5 +1,5 @@
 // Dev helper: compile a fixture to SVG files in a directory, for inspection.
-//   tsx --conditions=source scripts/preview-svg.ts <fixture> <outDir> [blueprint|presentation]
+//   tsx --conditions=workspace-source scripts/preview-svg.ts <fixture> <outDir> [blueprint|presentation]
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compilePlan, renderLevelSVG } from '@project/compiler-2d';

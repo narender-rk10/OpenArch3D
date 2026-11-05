@@ -5,12 +5,12 @@
     "type":  "module",
     "exports":  {
                     ".":  {
-                              "source":  "./src/index.ts",
+                              "workspace-source":  "./src/index.ts",
                               "types":  "./dist/index.d.ts",
                               "default":  "./dist/index.js"
                           },
                     "./colliders":  {
-                                        "source":  "./src/colliders.ts",
+                                        "workspace-source":  "./src/colliders.ts",
                                         "types":  "./dist/colliders.d.ts",
                                         "default":  "./dist/colliders.js"
                                     }

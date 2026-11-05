@@ -1,5 +1,5 @@
 // Dev helper: compile a fixture's three PDFs into a directory, for inspection.
-//   tsx --conditions=source scripts/preview-pdf.ts <fixture> <outDir>
+//   tsx --conditions=workspace-source scripts/preview-pdf.ts <fixture> <outDir>
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compilePlan } from '@project/compiler-2d';

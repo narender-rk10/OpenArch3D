@@ -3,11 +3,11 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   resolve: {
     // Workspace packages resolve to their TypeScript source, so tests never need a prior build.
-    conditions: ['source'],
+    conditions: ['workspace-source'],
   },
   ssr: {
     resolve: {
-      conditions: ['source'],
+      conditions: ['workspace-source'],
     },
   },
   test: {
