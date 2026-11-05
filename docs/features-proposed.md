@@ -1,0 +1,72 @@
+# Features added beyond the build sheet
+
+The owner approved these directions on 2026-11-05. They follow the build sheet's contract format.
+IDs continue from unused numbers. None is implemented yet.
+
+## F-017 · Layout solver (packages/compiler-2d)
+
+Purpose: turn a room program into walls and openings, so an LLM never authors coordinates.
+
+```ts
+function solveLayout(spec: BuildingSpec, opts?: { seed?: number }): {
+  spec: BuildingSpec;      // levels[] filled with walls and openings
+  score: number;           // lower is better
+  issues: Issue[];         // why a program could not be placed
+};
+```
+
+Behavior
+
+1. Input is `site`, `program.rooms` and `constraints`. Any authored walls are replaced.
+2. The same input and seed produce byte-identical output (`@deterministic`).
+3. Output passes F-002 and is scored by the F-020 lint rules. A candidate with lint errors is never
+   returned as a success.
+4. Room ids come from the program, and each room's position is stored so identity survives edits.
+
+Acceptance
+
+- ✅ The program from each F-005 fixture solves to a layout with zero lint errors.
+- ✅ Two runs produce identical bytes.
+- ✅ A program that cannot fit returns a coded issue naming the rooms that do not fit.
+
+Deps: F-010–F-012, F-020–F-024. Blocks: F-091.
+
+## F-140 · Organizations and login (apps/studio, packages/mcp-router)
+
+Purpose: every hosted request belongs to a user acting in one organization.
+
+Behavior
+
+1. A user belongs to one or more organizations and acts in one at a time.
+2. Studio routes need a session. Remote MCP needs a token scoped to one organization.
+3. Stdio MCP and local development run as a single implicit organization.
+4. Signed handoff links (F-081) still open without login, read-only, for that one spec. Saving needs
+   a session. This keeps the F-120 zero-login tour working.
+
+Acceptance
+
+- ✅ A request with no valid session or token returns 401.
+- ✅ A token for one organization cannot act in another.
+
+Open: which auth provider to use. Deps: F-133.
+
+## F-141 · Organization isolation (all stored data)
+
+Purpose: one organization can never read or change another's data.
+
+Behavior
+
+1. Every table has a non-null `org_id`, enforced by Postgres row-level security rather than by
+   application code alone.
+2. Generated files live under an `org/<orgId>/` prefix, and signed URLs cover that exact path.
+3. The job envelope's `meta.tenantId` holds the organization id.
+4. GPU budgets are per organization, on top of the per-request `maxGpuSeconds`.
+5. Asset cache entries shared between organizations hold catalog data only, never user files.
+
+Acceptance
+
+- ✅ A test with two organizations proves that reads, writes, jobs and file URLs cannot cross over,
+  with the application's own filter removed.
+- ✅ An organization over budget gets a coded error before any GPU time is spent.
+
+Deps: F-060, F-140.
