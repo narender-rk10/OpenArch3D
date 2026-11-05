@@ -3,13 +3,14 @@
  *   --check  recompile every fixture and fail on any drift from examples/<name>/expected
  *   --write  regenerate the goldens (justify the change in the commit message)
  *
- * scene.glb joins the artifact list when F-042 lands.
+ * Scenes are checked by hash and stats, so the goldens stay small.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { areaSchedule, compilePlan, dimension, renderLevelSVG, toDXF } from '@project/compiler-2d';
+import { buildBuilding, exportGLB, extractColliders, sceneStats } from '@project/compiler-3d';
 import { buildDrawingSet } from '@project/compiler-pdf';
 import { canonicalJson, serializeSpec, validateSpec, type BuildingSpec } from '@project/spec';
 import { lintPlan } from '@project/validate';
@@ -54,6 +55,11 @@ async function compile(spec: BuildingSpec): Promise<Record<string, string | Uint
       orientation: spec.site.orientation,
     },
   });
+  const scene = buildBuilding(spec, layouts);
+  const glb = await exportGLB(scene, { draco: true, embedTextures: 'auto' });
+  artifacts['scene.glb.sha256'] = `${glb.hash}\n`;
+  artifacts['scene-stats.json'] = canonicalJson(sceneStats(scene));
+  artifacts['colliders.json'] = canonicalJson(extractColliders(scene));
   return artifacts;
 }
 

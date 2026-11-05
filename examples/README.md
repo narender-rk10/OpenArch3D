@@ -18,7 +18,7 @@ recompile every fixture and fail on any byte of drift.
 - `plan.svg`, `plan.dxf`: the first level at 1:100 on A3
 - `plan-<levelId>.svg`, `plan-<levelId>.dxf`: each further level
 - `set.pdf`: the drawing set at 1:100 on A3
-
-The `scene.glb` hash is added when the 3D compiler (F-042) lands.
+- `scene.glb.sha256`, `scene-stats.json`: the 3D scene's hash and node and triangle counts
+- `colliders.json`: the walls, doors and bounds the tour collides against
 
 After an intended output change, run `pnpm update:fixtures` and say why in the commit message.
