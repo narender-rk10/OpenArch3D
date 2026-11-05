@@ -1,0 +1,8 @@
+{
+  "id": "IRC2021",
+  "version": "1",
+  "rules": [],
+  "overrides": {
+    "minRoomAreaPerType": { "bedroom": 7.0 }
+  }
+}

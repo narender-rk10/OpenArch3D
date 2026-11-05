@@ -1,0 +1,8 @@
+{
+  "id": "NBC2016",
+  "version": "1",
+  "rules": [],
+  "overrides": {
+    "minRoomAreaPerType": { "bedroom": 6.5 }
+  }
+}
