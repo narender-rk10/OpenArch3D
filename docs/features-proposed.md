@@ -1,9 +1,11 @@
 # Features added beyond the build sheet
 
 The owner approved these directions on 2026-11-05. They follow the build sheet's contract format.
-IDs continue from unused numbers. None is implemented yet.
+IDs continue from unused numbers. F-017 is implemented; F-140 and F-141 are not.
 
-## F-017 · Layout solver (packages/compiler-2d)
+## F-017 · Layout solver (packages/solver)
+
+It is its own package because it runs lint, and lint already depends on compiler-2d.
 
 Purpose: turn a room program into walls and openings, so an LLM never authors coordinates.
 
@@ -21,7 +23,17 @@ Behavior
 2. The same input and seed produce byte-identical output (`@deterministic`).
 3. Output passes F-002 and is scored by the F-020 lint rules. A candidate with lint errors is never
    returned as a success.
-4. Room ids come from the program, and each room's position is stored so identity survives edits.
+4. Room ids come from the program, and each room's `anchor` point is stored so identity survives edits.
+5. With too many rooms for a corridor-less plan, it adds a hall and records that in `metadata.assumptions`.
+
+Current limits
+
+- Every plan is one rectangle, with one spine (a corridor or the main room) and a row of rooms on each
+  side. It produces no L-shapes, courtyards or wings.
+- Every room opens onto the spine. A kitchen beside a living room gets no direct door between them, and
+  it never produces a true open-plan kitchen.
+- It does not use orientation or the brief's preferences, such as a north-facing living room.
+- A multi-level plan shares one outline, so a level with less program gets larger rooms.
 
 Acceptance
 

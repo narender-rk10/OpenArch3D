@@ -12,6 +12,7 @@
 - F-014: area schedule with net-to-gross efficiency.
 - F-015: layered SVG renderer at true scale, with blueprint and presentation themes.
 - F-016: DXF R12 writer with named layers and door and window blocks.
+- F-017: deterministic layout solver that turns a room program into walls and openings, checked by real lint.
 - F-020: lint engine with deterministic, sorted output.
 - F-021: dimensional rules for area, width, corridor, ceiling and door.
 - F-022: door swing collisions against walls, doors and furniture, plus circulation warnings.
