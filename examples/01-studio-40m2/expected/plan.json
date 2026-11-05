@@ -1,0 +1,835 @@
+[
+  {
+    "dims": [
+      {
+        "chain": 1,
+        "from": {
+          "offset": 0,
+          "wall": "wall-east"
+        },
+        "to": {
+          "offset": 5,
+          "wall": "wall-east"
+        },
+        "unit": "m",
+        "value": 5
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 0,
+          "wall": "wall-north"
+        },
+        "to": {
+          "offset": 0.9,
+          "wall": "wall-north"
+        },
+        "unit": "m",
+        "value": 0.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 0.9,
+          "wall": "wall-north"
+        },
+        "to": {
+          "offset": 1.8,
+          "wall": "wall-north"
+        },
+        "unit": "m",
+        "value": 0.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 1.8,
+          "wall": "wall-north"
+        },
+        "to": {
+          "offset": 3.8,
+          "wall": "wall-north"
+        },
+        "unit": "m",
+        "value": 2
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 3.8,
+          "wall": "wall-north"
+        },
+        "to": {
+          "offset": 5.6,
+          "wall": "wall-north"
+        },
+        "unit": "m",
+        "value": 1.8
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 5.6,
+          "wall": "wall-north"
+        },
+        "to": {
+          "offset": 8,
+          "wall": "wall-north"
+        },
+        "unit": "m",
+        "value": 2.4
+      },
+      {
+        "chain": 1,
+        "from": {
+          "offset": 0,
+          "wall": "wall-north"
+        },
+        "to": {
+          "offset": 8,
+          "wall": "wall-north"
+        },
+        "unit": "m",
+        "value": 8
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 0,
+          "wall": "wall-south"
+        },
+        "to": {
+          "offset": 1,
+          "wall": "wall-south"
+        },
+        "unit": "m",
+        "value": 1
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 1,
+          "wall": "wall-south"
+        },
+        "to": {
+          "offset": 1.9,
+          "wall": "wall-south"
+        },
+        "unit": "m",
+        "value": 0.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 1.9,
+          "wall": "wall-south"
+        },
+        "to": {
+          "offset": 8,
+          "wall": "wall-south"
+        },
+        "unit": "m",
+        "value": 6.1
+      },
+      {
+        "chain": 1,
+        "from": {
+          "offset": 0,
+          "wall": "wall-south"
+        },
+        "to": {
+          "offset": 8,
+          "wall": "wall-south"
+        },
+        "unit": "m",
+        "value": 8
+      },
+      {
+        "chain": 1,
+        "from": {
+          "offset": 0,
+          "wall": "wall-west"
+        },
+        "to": {
+          "offset": 5,
+          "wall": "wall-west"
+        },
+        "unit": "m",
+        "value": 5
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "bathroom",
+          "vertex": 0
+        },
+        "to": {
+          "room": "bathroom",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 2.45
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "bathroom",
+          "vertex": 1
+        },
+        "to": {
+          "room": "bathroom",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 2.25
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "kitchen",
+          "vertex": 0
+        },
+        "to": {
+          "room": "kitchen",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 2.45
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "kitchen",
+          "vertex": 1
+        },
+        "to": {
+          "room": "kitchen",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 2.45
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "living",
+          "vertex": 0
+        },
+        "to": {
+          "room": "living",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 5.25
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "living",
+          "vertex": 1
+        },
+        "to": {
+          "room": "living",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 4.8
+      }
+    ],
+    "layout": {
+      "footprint": [
+        [
+          [
+            -0.1,
+            -0.1
+          ],
+          [
+            -0.1,
+            5.1
+          ],
+          [
+            8.1,
+            5.1
+          ],
+          [
+            8.1,
+            -0.1
+          ]
+        ]
+      ],
+      "issues": [],
+      "joints": [
+        {
+          "at": [
+            0,
+            0
+          ],
+          "type": "L",
+          "wallIds": [
+            "wall-south",
+            "wall-west"
+          ]
+        },
+        {
+          "at": [
+            0,
+            5
+          ],
+          "type": "L",
+          "wallIds": [
+            "wall-north",
+            "wall-west"
+          ]
+        },
+        {
+          "at": [
+            5.4,
+            0
+          ],
+          "type": "T",
+          "wallIds": [
+            "wall-div",
+            "wall-south"
+          ]
+        },
+        {
+          "at": [
+            5.4,
+            2.4
+          ],
+          "type": "T",
+          "wallIds": [
+            "wall-bath-north",
+            "wall-div"
+          ]
+        },
+        {
+          "at": [
+            5.4,
+            5
+          ],
+          "type": "T",
+          "wallIds": [
+            "wall-div",
+            "wall-north"
+          ]
+        },
+        {
+          "at": [
+            8,
+            0
+          ],
+          "type": "L",
+          "wallIds": [
+            "wall-east",
+            "wall-south"
+          ]
+        },
+        {
+          "at": [
+            8,
+            2.4
+          ],
+          "type": "T",
+          "wallIds": [
+            "wall-bath-north",
+            "wall-east"
+          ]
+        },
+        {
+          "at": [
+            8,
+            5
+          ],
+          "type": "L",
+          "wallIds": [
+            "wall-east",
+            "wall-north"
+          ]
+        }
+      ],
+      "level": {
+        "elevation": 0,
+        "height": 2.7,
+        "levelId": "ground",
+        "name": "Ground",
+        "openings": [
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 1,
+            "openingId": "door-entry",
+            "swing": "in-left",
+            "wallId": "wall-south",
+            "width": 0.9
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 0.8,
+            "openingId": "door-bath",
+            "swing": "out-left",
+            "wallId": "wall-div",
+            "width": 0.8
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 3.2,
+            "openingId": "door-kitchen",
+            "swing": "out-left",
+            "wallId": "wall-div",
+            "width": 0.9
+          },
+          {
+            "height": 1.4,
+            "kind": "window",
+            "offset": 3.8,
+            "openingId": "win-living",
+            "sillHeight": 0.9,
+            "wallId": "wall-north",
+            "width": 1.8
+          },
+          {
+            "height": 1.4,
+            "kind": "window",
+            "offset": 0.9,
+            "openingId": "win-kitchen",
+            "sillHeight": 0.9,
+            "wallId": "wall-north",
+            "width": 0.9
+          }
+        ],
+        "rooms": [
+          {
+            "label": "Bathroom",
+            "polygon": [
+              [
+                5.45,
+                0.1
+              ],
+              [
+                7.9,
+                0.1
+              ],
+              [
+                7.9,
+                2.35
+              ],
+              [
+                5.45,
+                2.35
+              ]
+            ],
+            "roomId": "bathroom",
+            "type": "bathroom"
+          },
+          {
+            "label": "Kitchen",
+            "polygon": [
+              [
+                5.45,
+                2.45
+              ],
+              [
+                7.9,
+                2.45
+              ],
+              [
+                7.9,
+                4.9
+              ],
+              [
+                5.45,
+                4.9
+              ]
+            ],
+            "roomId": "kitchen",
+            "type": "kitchen"
+          },
+          {
+            "label": "Living",
+            "polygon": [
+              [
+                0.1,
+                0.1
+              ],
+              [
+                5.35,
+                0.1
+              ],
+              [
+                5.35,
+                4.9
+              ],
+              [
+                0.1,
+                4.9
+              ]
+            ],
+            "roomId": "living",
+            "type": "living"
+          }
+        ],
+        "walls": [
+          {
+            "end": [
+              8,
+              0
+            ],
+            "height": 2.7,
+            "start": [
+              0,
+              0
+            ],
+            "thickness": 0.2,
+            "type": "exterior",
+            "wallId": "wall-south"
+          },
+          {
+            "end": [
+              8,
+              5
+            ],
+            "height": 2.7,
+            "start": [
+              8,
+              0
+            ],
+            "thickness": 0.2,
+            "type": "exterior",
+            "wallId": "wall-east"
+          },
+          {
+            "end": [
+              0,
+              5
+            ],
+            "height": 2.7,
+            "start": [
+              8,
+              5
+            ],
+            "thickness": 0.2,
+            "type": "exterior",
+            "wallId": "wall-north"
+          },
+          {
+            "end": [
+              0,
+              0
+            ],
+            "height": 2.7,
+            "start": [
+              0,
+              5
+            ],
+            "thickness": 0.2,
+            "type": "exterior",
+            "wallId": "wall-west"
+          },
+          {
+            "end": [
+              5.4,
+              5
+            ],
+            "height": 2.7,
+            "start": [
+              5.4,
+              0
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "wall-div"
+          },
+          {
+            "end": [
+              8,
+              2.4
+            ],
+            "height": 2.7,
+            "start": [
+              5.4,
+              2.4
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "wall-bath-north"
+          }
+        ]
+      },
+      "openings": [
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 0.8,
+          "openingId": "door-bath",
+          "swing": "out-left",
+          "wallId": "wall-div",
+          "width": 0.8
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 1,
+          "openingId": "door-entry",
+          "swing": "in-left",
+          "wallId": "wall-south",
+          "width": 0.9
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 3.2,
+          "openingId": "door-kitchen",
+          "swing": "out-left",
+          "wallId": "wall-div",
+          "width": 0.9
+        },
+        {
+          "height": 1.4,
+          "kind": "window",
+          "offset": 0.9,
+          "openingId": "win-kitchen",
+          "sillHeight": 0.9,
+          "wallId": "wall-north",
+          "width": 0.9
+        },
+        {
+          "height": 1.4,
+          "kind": "window",
+          "offset": 3.8,
+          "openingId": "win-living",
+          "sillHeight": 0.9,
+          "wallId": "wall-north",
+          "width": 1.8
+        }
+      ],
+      "rooms": [
+        {
+          "label": "Bathroom",
+          "polygon": [
+            [
+              5.45,
+              0.1
+            ],
+            [
+              7.9,
+              0.1
+            ],
+            [
+              7.9,
+              2.35
+            ],
+            [
+              5.45,
+              2.35
+            ]
+          ],
+          "roomId": "bathroom",
+          "type": "bathroom"
+        },
+        {
+          "label": "Kitchen",
+          "polygon": [
+            [
+              5.45,
+              2.45
+            ],
+            [
+              7.9,
+              2.45
+            ],
+            [
+              7.9,
+              4.9
+            ],
+            [
+              5.45,
+              4.9
+            ]
+          ],
+          "roomId": "kitchen",
+          "type": "kitchen"
+        },
+        {
+          "label": "Living",
+          "polygon": [
+            [
+              0.1,
+              0.1
+            ],
+            [
+              5.35,
+              0.1
+            ],
+            [
+              5.35,
+              4.9
+            ],
+            [
+              0.1,
+              4.9
+            ]
+          ],
+          "roomId": "living",
+          "type": "living"
+        }
+      ],
+      "specId": "01J00000000000000000000001",
+      "unassigned": [],
+      "wallPolys": [
+        {
+          "polygon": [
+            [
+              5.45,
+              2.35
+            ],
+            [
+              7.9,
+              2.35
+            ],
+            [
+              7.9,
+              2.45
+            ],
+            [
+              5.45,
+              2.45
+            ]
+          ],
+          "wallId": "wall-bath-north"
+        },
+        {
+          "polygon": [
+            [
+              5.45,
+              0.1
+            ],
+            [
+              5.45,
+              4.9
+            ],
+            [
+              5.35,
+              4.9
+            ],
+            [
+              5.35,
+              0.1
+            ]
+          ],
+          "wallId": "wall-div"
+        },
+        {
+          "polygon": [
+            [
+              8.1,
+              -0.1
+            ],
+            [
+              8.1,
+              5.1
+            ],
+            [
+              7.9,
+              4.9
+            ],
+            [
+              7.9,
+              0.1
+            ]
+          ],
+          "wallId": "wall-east"
+        },
+        {
+          "polygon": [
+            [
+              8.1,
+              5.1
+            ],
+            [
+              -0.1,
+              5.1
+            ],
+            [
+              0.1,
+              4.9
+            ],
+            [
+              7.9,
+              4.9
+            ]
+          ],
+          "wallId": "wall-north"
+        },
+        {
+          "polygon": [
+            [
+              -0.1,
+              -0.1
+            ],
+            [
+              8.1,
+              -0.1
+            ],
+            [
+              7.9,
+              0.1
+            ],
+            [
+              0.1,
+              0.1
+            ]
+          ],
+          "wallId": "wall-south"
+        },
+        {
+          "polygon": [
+            [
+              -0.1,
+              5.1
+            ],
+            [
+              -0.1,
+              -0.1
+            ],
+            [
+              0.1,
+              0.1
+            ],
+            [
+              0.1,
+              4.9
+            ]
+          ],
+          "wallId": "wall-west"
+        }
+      ]
+    },
+    "schedule": {
+      "efficiency": 0.861,
+      "rows": [
+        {
+          "area": 5.5125,
+          "label": "Bathroom",
+          "perimeter": 9.4,
+          "roomId": "bathroom"
+        },
+        {
+          "area": 6.0025,
+          "label": "Kitchen",
+          "perimeter": 9.8,
+          "roomId": "kitchen"
+        },
+        {
+          "area": 25.2,
+          "label": "Living",
+          "perimeter": 20.1,
+          "roomId": "living"
+        }
+      ],
+      "total": 36.715
+    }
+  }
+]

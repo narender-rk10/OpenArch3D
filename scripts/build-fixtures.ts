@@ -2,12 +2,16 @@
  * F-005 fixture harness.
  *   --check  recompile every fixture and fail on any drift from examples/<name>/expected
  *   --write  regenerate the goldens (justify the change in the commit message)
+ *
+ * set.pdf and scene.glb join the artifact list when F-030 and F-042 land.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { serializeSpec, validateSpec } from '@project/spec';
+import { areaSchedule, compilePlan, dimension, renderLevelSVG, toDXF } from '@project/compiler-2d';
+import { canonicalJson, serializeSpec, validateSpec, type BuildingSpec } from '@project/spec';
+import { lintPlan } from '@project/validate';
 
 const EXAMPLES = join(dirname(fileURLToPath(import.meta.url)), '..', 'examples');
 const mode = process.argv[2];
@@ -19,9 +23,25 @@ if (mode !== '--check' && mode !== '--write') {
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 
 /** Every artifact a fixture produces, by path relative to `expected/`. */
-function compile(spec: unknown): Record<string, string> {
-  void spec;
-  return {};
+function compile(spec: BuildingSpec): Record<string, string> {
+  const layouts = compilePlan(spec);
+  const artifacts: Record<string, string> = {
+    'plan.json': canonicalJson(
+      layouts.map((layout) => ({
+        layout,
+        dims: dimension(layout.level, layout).dims,
+        schedule: areaSchedule(layout),
+      })),
+    ),
+    'lint.json': canonicalJson(lintPlan(layouts, spec)),
+  };
+  layouts.forEach((layout, i) => {
+    // The first level is plan.svg, and any other level adds its id to the name.
+    const suffix = i === 0 ? '' : `-${layout.level.levelId}`;
+    artifacts[`plan${suffix}.svg`] = renderLevelSVG(layout, { paperSize: 'A3', scale: 100, theme: 'presentation' });
+    artifacts[`plan${suffix}.dxf`] = toDXF(layout);
+  });
+  return artifacts;
 }
 
 function listFiles(dir: string, prefix = ''): string[] {
