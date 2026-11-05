@@ -1,5 +1,5 @@
 import { isEndpoint, relateSegments, segmentLength, type Issue, type Level, type Point, type Room, type RoomProgram, type Wall } from '@project/spec';
-import { area, minWidth, normalizePolygon, sharedLength, signedArea } from './geometry.js';
+import { area, minWidth, normalizePolygon, pointInPolygon, sharedLength, signedArea } from './geometry.js';
 import type { Polygon, WallPoly } from './types.js';
 
 interface HalfEdge {
@@ -156,6 +156,7 @@ interface Candidate {
   type: Room['type'];
   target?: number;
   adjacentTo: string[];
+  anchor?: Point;
 }
 
 /** Assign faces to rooms by best area fit plus adjacency. Greedy, then improved by swaps. */
@@ -188,11 +189,28 @@ function assign(candidates: Candidate[], faces: Polygon[]): Map<string, number> 
     return total;
   };
 
+  const assignment = new Map<string, number>();
+  const used = new Set<number>();
+
+  // An anchor settles identity outright. If an edit puts two anchors in one space, the better
+  // area fit keeps it and the other room falls back to normal matching.
+  const anchored = new Set<string>();
+  const anchorClaims = candidates
+    .flatMap((c) => {
+      const f = c.anchor ? faces.findIndex((face) => pointInPolygon(c.anchor!, face)) : -1;
+      return f >= 0 ? [{ c, f, cost: areaCost(c, f) }] : [];
+    })
+    .sort((a, b) => a.cost - b.cost || (a.c.roomId < b.c.roomId ? -1 : 1));
+  for (const { c, f } of anchorClaims) {
+    if (used.has(f)) continue;
+    assignment.set(c.roomId, f);
+    used.add(f);
+    anchored.add(c.roomId);
+  }
+
   const pairs = candidates
     .flatMap((c) => faces.map((_, f) => ({ c, f, cost: areaCost(c, f) })))
     .sort((a, b) => a.cost - b.cost || a.f - b.f || (a.c.roomId < b.c.roomId ? -1 : 1));
-  const assignment = new Map<string, number>();
-  const used = new Set<number>();
   for (const { c, f } of pairs) {
     if (assignment.has(c.roomId) || used.has(f)) continue;
     assignment.set(c.roomId, f);
@@ -205,6 +223,7 @@ function assign(candidates: Candidate[], faces: Polygon[]): Map<string, number> 
     for (let i = 0; i < candidates.length; i++) {
       for (let j = i + 1; j < candidates.length; j++) {
         const [a, b] = [candidates[i]!.roomId, candidates[j]!.roomId];
+        if (anchored.has(a) || anchored.has(b)) continue;
         const [fa, fb] = [assignment.get(a), assignment.get(b)];
         const trial = new Map(assignment);
         if (fb === undefined) trial.delete(a);
@@ -246,6 +265,7 @@ export function deriveRooms(
         ? { target: room.targetArea ?? room.minArea! }
         : {}),
       adjacentTo: (room.adjacency ?? []).map((a) => a.to),
+      ...(room.anchor ? { anchor: room.anchor } : {}),
     })),
     ...level.rooms
       .filter((room) => !known.has(room.roomId))

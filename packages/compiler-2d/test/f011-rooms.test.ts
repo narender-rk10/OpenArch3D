@@ -70,6 +70,25 @@ describe('F-011 deriveRooms', () => {
     expect(startOf('bedroom-2')).toEqual([6.65, 5.35]);
   });
 
+  it('an anchor decides identity even when the area targets say otherwise', () => {
+    const spec = load('03-2br-90m2');
+    const room = (id: string) => spec.program.rooms.find((r) => r.roomId === id)!;
+    // Swap the targets so area alone would swap the rooms, then pin each room to its real space.
+    [room('master').targetArea, room('bedroom-2').targetArea] = [room('bedroom-2').targetArea, room('master').targetArea];
+    const startOf = () => compilePlan(spec)[0]!.rooms.find((r) => r.roomId === 'master')!.polygon[0];
+    expect(startOf()).toEqual([6.65, 5.75]);
+    room('master').anchor = [2, 7];
+    room('bedroom-2').anchor = [8, 7];
+    expect(startOf()).toEqual([0.1, 5.75]);
+  });
+
+  it('falls back to normal matching when an anchor is outside every space', () => {
+    const spec = load('02-1br-55m2');
+    const baseline = compilePlan(spec)[0]!.rooms;
+    spec.program.rooms[0]!.anchor = [500, 500];
+    expect(compilePlan(spec)[0]!.rooms).toEqual(baseline);
+  });
+
   it('keeps a room id when its label changes', () => {
     const spec = load('02-1br-55m2');
     const before = compilePlan(spec)[0]!.rooms.find((r) => r.roomId === 'living')!;

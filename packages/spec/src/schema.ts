@@ -38,6 +38,8 @@ export const RoomProgramSchema = z.strictObject({
   minArea: positive.optional(),
   targetArea: positive.optional(),
   adjacency: z.array(AdjacencySchema).optional(),
+  /** A point inside the room. It pins identity, so an edit cannot swap two similar rooms. */
+  anchor: PointSchema.optional(),
 });
 
 export const WallSchema = z.strictObject({
