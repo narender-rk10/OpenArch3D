@@ -1,6 +1,8 @@
 import { areaSchedule, type Layout2D } from '@project/compiler-2d';
 import { segmentLength, type BuildingSpec } from '@project/spec';
 import EU_SAMPLE from './data/pricing-eu-sample.json' with { type: 'json' };
+import IN_SAMPLE from './data/pricing-in-sample.json' with { type: 'json' };
+import US_SAMPLE from './data/pricing-us-sample.json' with { type: 'json' };
 
 /** Rates are data, so a regional table can be swapped without touching code. */
 export interface PricingTable {
@@ -19,7 +21,11 @@ export interface PricingTable {
   fixturesByRoomType: Record<string, number>;
 }
 
-export const PRICING_TABLES: Record<string, PricingTable> = { 'eu-sample': EU_SAMPLE };
+export const PRICING_TABLES: Record<string, PricingTable> = {
+  'eu-sample': EU_SAMPLE,
+  'in-sample': IN_SAMPLE,
+  'us-sample': US_SAMPLE,
+};
 
 export interface CostLine {
   item: string;

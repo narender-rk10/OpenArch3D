@@ -1,0 +1,19 @@
+{
+  "id": "us-sample",
+  "note": "Illustrative rates for development and tests. Not a real price list: replace before quoting.",
+  "currency": "USD",
+  "contingencyRate": 0.1,
+  "rates": {
+    "floorArea": 2200,
+    "wallExterior": 900,
+    "wallInterior": 300,
+    "wallParty": 700,
+    "door": 700,
+    "window": 1200
+  },
+  "fixturesByRoomType": {
+    "bathroom": 15000,
+    "kitchen": 35000,
+    "utility": 5000
+  }
+}

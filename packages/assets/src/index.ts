@@ -2,6 +2,8 @@ import { SpecError, type RoomType } from '@project/spec';
 import CATALOG from './data/catalog.json' with { type: 'json' };
 import FINISHES from './data/finishes.json' with { type: 'json' };
 
+export * from './regions.js';
+
 export interface CatalogItem {
   id: string;
   kind: 'furniture' | 'material' | 'fixture' | 'light';

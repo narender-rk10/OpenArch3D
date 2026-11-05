@@ -1,0 +1,19 @@
+{
+  "id": "in-sample",
+  "note": "Illustrative rates for development and tests. Not a real price list: replace before quoting.",
+  "currency": "INR",
+  "contingencyRate": 0.1,
+  "rates": {
+    "floorArea": 22000,
+    "wallExterior": 8000,
+    "wallInterior": 3500,
+    "wallParty": 6000,
+    "door": 18000,
+    "window": 25000
+  },
+  "fixturesByRoomType": {
+    "bathroom": 120000,
+    "kitchen": 300000,
+    "utility": 50000
+  }
+}
