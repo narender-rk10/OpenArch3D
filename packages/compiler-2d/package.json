@@ -1,5 +1,5 @@
 {
-    "name":  "@project/compiler-2d",
+    "name":  "@openarch3d/compiler-2d",
     "version":  "0.0.0",
     "private":  true,
     "type":  "module",
@@ -17,7 +17,7 @@
                     "build":  "tsc -p tsconfig.build.json"
                 },
     "dependencies":  {
-                         "@project/spec":  "workspace:*"
+                         "@openarch3d/spec":  "workspace:*"
                      },
     "devDependencies":  {
                             "dxf-parser":  "1.1.2"

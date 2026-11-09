@@ -1,8 +1,11 @@
 import { StrictMode, useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, ApiError, type Project, type Status } from './api.js';
+import { useConfirm } from './confirm.js';
+import { Landing } from './landing.js';
 import { ProjectPage } from './project.js';
 import { SharedPage } from './share.js';
+import { ThemeSwitch } from './theme-switch.js';
 import './styles.css';
 
 const MIN_PASSWORD = 10;
@@ -37,13 +40,13 @@ export function Brand({ go }: { go: (to: string) => void }) {
         <rect width="32" height="32" rx="6" fill="var(--accent)" />
         <path d="M8 24V8h16v16M8 16h9m0-8v16" fill="none" stroke="var(--accent-ink)" strokeWidth="2.5" />
       </svg>
-      Studio
+      OpenArch3D
     </a>
   );
 }
 
-function SignIn({ onDone }: { onDone: (email: string) => void }) {
-  const [mode, setMode] = useState<'login' | 'signup'>('signup');
+function SignIn({ onDone, go, initial }: { onDone: (email: string) => void; go: (to: string) => void; initial: 'login' | 'signup' }) {
+  const [mode, setMode] = useState<'login' | 'signup'>(initial);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -66,6 +69,11 @@ function SignIn({ onDone }: { onDone: (email: string) => void }) {
 
   return (
     <main className="auth">
+      <div className="auth-theme">
+        <Brand go={go} />
+        <span className="spacer" />
+        <ThemeSwitch />
+      </div>
       <form className="auth-card" onSubmit={submit}>
         <h1>{signup ? 'Create your account' : 'Welcome back'}</h1>
         <p className="muted">Turn a written requirement into a floor plan, documents and a walkthrough. Your projects are saved to your account.</p>
@@ -114,6 +122,11 @@ function Home({ go, email, status, onSignOut }: { go: (to: string) => void; emai
   const [region, setRegion] = useState(() => localStorage.getItem('region') ?? 'generic');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [confirm, confirmDialog] = useConfirm();
+
+  const signOut = async () => {
+    if (await confirm({ title: 'Sign out?', message: `You will need your password to sign in to ${email} again. Your projects stay saved.`, action: 'Sign out' })) onSignOut();
+  };
 
   useEffect(() => {
     api<{ projects: Project[] }>('/projects')
@@ -145,17 +158,19 @@ function Home({ go, email, status, onSignOut }: { go: (to: string) => void; emai
       <header className="topbar">
         <Brand go={go} />
         <span className="spacer" />
-        <span className="muted small">{email}</span>
-        <button className="button quiet" onClick={onSignOut}>
+        <span className="muted small topbar-text topbar-email">{email}</span>
+        <ThemeSwitch />
+        <button className="button quiet" onClick={() => void signOut()}>
           Sign out
         </button>
+        {confirmDialog}
       </header>
       <main className="home">
         <h1>Describe the building you want.</h1>
         <p className="lede">The assistant picks the right tools to draw a checked floor plan, then builds the documents, a 3D model and a walkthrough from it.</p>
         {!status.llmConfigured && (
           <p className="notice" role="status" style={{ marginTop: 16 }}>
-            The AI assistant is not connected, so new requirements cannot be read yet. Set <code>PROJECT_LLM_BASE_URL</code> and restart the server.
+            The AI assistant is not connected, so new requirements cannot be read yet. Set <code>OPENARCH3D_LLM_BASE_URL</code> and restart the server.
           </p>
         )}
         <form className="composer-card" onSubmit={start}>
@@ -256,7 +271,14 @@ function App() {
 
   let page: ReactNode;
   if (email === undefined || !status) page = <div className="placeholder">Loading…</div>;
-  else if (email === null) page = <SignIn onDone={setEmail} />;
+  else if (email === null) {
+    // The homepage is for visitors. A deep link, such as to a project, asks them to sign in instead.
+    const signedIn = (address: string) => {
+      setEmail(address);
+      if (path === '/login' || path === '/signup') go('/');
+    };
+    page = path === '/' ? <Landing go={go} brand={<Brand go={go} />} /> : <SignIn key={path} onDone={signedIn} go={go} initial={path === '/login' ? 'login' : 'signup'} />;
+  }
   else {
     const match = /^\/s\/([^/]+)(?:\/([^/]+))?/.exec(path);
     page = match ? <ProjectPage key={match[1]} id={match[1]!} tab={match[2] ?? 'plan'} go={go} status={status} /> : <Home go={go} email={email} status={status} onSignOut={signOut} />;

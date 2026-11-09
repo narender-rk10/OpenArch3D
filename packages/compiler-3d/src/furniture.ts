@@ -1,6 +1,6 @@
-import type { CatalogItem } from '@project/assets';
-import { centroid, convexOverlap, doorGeometry, openingSides, pointInPolygon, type Layout2D, type Polygon } from '@project/compiler-2d';
-import type { Issue, Point, Room } from '@project/spec';
+import type { CatalogItem } from '@openarch3d/assets';
+import { centroid, convexOverlap, doorGeometry, openingSides, pointInPolygon, type Layout2D, type Polygon } from '@openarch3d/compiler-2d';
+import type { Issue, Point, Room } from '@openarch3d/spec';
 import { FURNITURE_MATERIALS, furnitureModel } from './models.js';
 import type { SceneGraph } from './scene.js';
 

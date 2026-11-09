@@ -1,4 +1,4 @@
-import { SpecError, type RoomType } from '@project/spec';
+import { SpecError, type RoomType } from '@openarch3d/spec';
 import CATALOG from './data/catalog.json' with { type: 'json' };
 import FINISHES from './data/finishes.json' with { type: 'json' };
 
@@ -82,6 +82,15 @@ export interface Material {
 
 /** @throws SpecError ASSET_NOT_FOUND */
 export function materialFor(id: string): Material {
+  // A chosen wall colour, written paint-#rrggbb. Materials hold linear colour, as glTF does.
+  const paint = /^paint-#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(id);
+  if (paint) {
+    const linear = (hex: string) => {
+      const value = parseInt(hex, 16) / 255;
+      return Math.round((value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4) * 1e4) / 1e4;
+    };
+    return { name: `Paint ${id.slice(6).toLowerCase()}`, color: [linear(paint[1]!), linear(paint[2]!), linear(paint[3]!)], roughness: 0.9, metalness: 0 };
+  }
   const material = (FINISHES.materials as Record<string, { name: string; color: number[]; roughness: number; metalness: number; alpha?: number }>)[id];
   if (!material) throw new SpecError('ASSET_NOT_FOUND', `No material "${id}".`, { hint: 'Use a material id from the catalog.' });
   const [r = 0, g = 0, b = 0] = material.color;

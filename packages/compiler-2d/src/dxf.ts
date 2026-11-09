@@ -1,4 +1,4 @@
-import { segmentLength, type Point } from '@project/spec';
+import { segmentLength, type Point } from '@openarch3d/spec';
 import { dimension, resolveRef } from './dimensions.js';
 import { centroid, doorGeometry } from './geometry.js';
 import type { Layout2D } from './types.js';

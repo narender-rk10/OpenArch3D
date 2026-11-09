@@ -7,7 +7,7 @@ import {
   type Level,
   type Point,
   type Wall,
-} from '@project/spec';
+} from '@openarch3d/spec';
 import { snapPoint } from './geometry.js';
 import type { Joint, WallPoly } from './types.js';
 

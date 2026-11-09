@@ -234,6 +234,9 @@ export function EditTab({ project, version, onChanged }: { project: Project; ver
         <button className="button" disabled={busy || history.current.length === 0} onClick={undo}>
           Undo
         </button>
+        <a className="button" href={`/editor/${project.id}`}>
+          Open in 3D editor
+        </a>
         <span className="muted small" role="status" aria-live="polite">
           {busy ? 'Checking…' : adding ? `Click a wall to add a ${adding}.` : saved}
         </span>

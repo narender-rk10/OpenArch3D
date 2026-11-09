@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { CreateMessageRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { serializeSpec, SpecError, type BuildingSpec } from '@project/spec';
+import { serializeSpec, SpecError, type BuildingSpec } from '@openarch3d/spec';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   ArtifactStore,
@@ -107,12 +107,29 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
+describe('a large home', () => {
+  it('exports every PDF for a real 25 m wide plan, which used to be refused', async () => {
+    const rooms = [
+      ['living', 'Living', 'living', 51], ['dining', 'Dining', 'dining', 30], ['kitchen', 'Kitchen', 'kitchen', 21],
+      ['master', 'Master Bedroom', 'bedroom', 30], ['bath-1', 'Bathroom 1', 'bathroom', 10], ['bed-2', 'Bedroom 2', 'bedroom', 24],
+      ['bath-2', 'Bathroom 2', 'bathroom', 8], ['bed-3', 'Bedroom 3', 'bedroom', 24], ['bath-3', 'Bathroom 3', 'bathroom', 8], ['study', 'Study', 'study', 19],
+    ].map(([roomId, label, type, targetArea]) => ({ roomId, label, type, targetArea }));
+    const ctx = context(new ScriptedLlm([JSON.stringify({ rooms: [...rooms, { roomId: 'corridor', label: 'Corridor', type: 'corridor' }], assumptions: [], unresolved: [] })]));
+    const { specId } = await value('parse_brief', { brief: 'large home' }, ctx);
+    for (const type of ['drawing', 'deck', 'spec']) {
+      const { jobId } = await value('export_pdf', { specId, type }, ctx);
+      await jobs.settle(jobId, 20000);
+      expect(jobs.get('org-a', jobId), type).toMatchObject({ status: 'succeeded' });
+    }
+  }, 120000);
+});
+
 describe('F-090 tool registry', () => {
   it('keeps the tool list flat: 13 tools plus get_spec and update_spec', () => {
     expect(Object.keys(TOOLS).sort()).toEqual(
       [
         'parse_brief', 'check_feasibility', 'compile_plan', 'fix_plan', 'build_3d', 'furnish_room', 'export_pdf',
-        'create_tour', 'queue_render', 'get_render', 'compose_video', 'create_marketing', 'open_in_editor', 'get_spec', 'update_spec',
+        'create_tour', 'queue_render', 'get_render', 'compose_video', 'create_marketing', 'create_pictures', 'open_in_editor', 'get_spec', 'update_spec',
       ].sort(),
     );
   });
@@ -166,10 +183,10 @@ describe('over MCP', () => {
     return { client, server };
   };
 
-  it('lists all 15 tools with input and output schemas', async () => {
+  it('lists all 16 tools with input and output schemas', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(15);
+    expect(tools).toHaveLength(16);
     for (const tool of tools) {
       expect(tool.description, tool.name).toBeTruthy();
       expect(tool.inputSchema.type, tool.name).toBe('object');
@@ -198,7 +215,7 @@ describe('over MCP', () => {
       ['export_pdf', { specId, type: 'drawing' }],
       ['create_tour', { specId }],
       ['queue_render', { specId }],
-      ['compose_video', { specId, templateId: 't', aspect: '16:9', durationS: 15 }],
+      ['compose_video', { specId, aspect: '16:9', durationS: 15 }],
       ['create_marketing', { specId, format: 'flyer' }],
       ['open_in_editor', { specId }],
       ['get_spec', { specId }],
@@ -490,7 +507,7 @@ describe('F-099 and F-100 render and video', () => {
     const render = await value('queue_render', { spec, preset: 'preview' }, ctx);
     expect(render.job).toMatchObject({ status: 'failed', error: { code: 'RENDER_FAILED', retryable: false } });
     expect((await value('get_render', { jobId: render.job.jobId }, ctx)).job.status).toBe('failed');
-    const video = await value('compose_video', { spec, templateId: 't', aspect: '16:9', durationS: 15 }, ctx);
+    const video = await value('compose_video', { spec, aspect: '16:9', durationS: 15 }, ctx);
     expect(video.job.status).toBe('failed');
   });
 });
@@ -604,17 +621,17 @@ describe('F-081 handoff link', () => {
 
 describe('F-133 signing and boot safety', () => {
   it('refuses to boot in production without a signing key', () => {
-    expect(() => loadSigningKey({ NODE_ENV: 'production' })).toThrow(/PROJECT_SIGNING_KEY must be set/);
-    expect(loadSigningKey({ NODE_ENV: 'production', PROJECT_SIGNING_KEY: 'k' })).toBe('k');
+    expect(() => loadSigningKey({ NODE_ENV: 'production' })).toThrow(/OPENARCH3D_SIGNING_KEY must be set/);
+    expect(loadSigningKey({ NODE_ENV: 'production', OPENARCH3D_SIGNING_KEY: 'k' })).toBe('k');
     expect(loadSigningKey({})).toHaveLength(64);
   });
 
   it('refuses a public address, or production, without an API token', () => {
-    expect(() => loadConfig({ PROJECT_HOST: '0.0.0.0' })).toThrow(/API_TOKEN must be set/);
-    expect(() => loadConfig({ NODE_ENV: 'production', PROJECT_SIGNING_KEY: 'k' })).toThrow(/API_TOKEN must be set/);
-    expect(loadConfig({ PROJECT_HOST: '0.0.0.0', PROJECT_API_TOKEN: 't' }).host).toBe('0.0.0.0');
+    expect(() => loadConfig({ OPENARCH3D_HOST: '0.0.0.0' })).toThrow(/API_TOKEN must be set/);
+    expect(() => loadConfig({ NODE_ENV: 'production', OPENARCH3D_SIGNING_KEY: 'k' })).toThrow(/API_TOKEN must be set/);
+    expect(loadConfig({ OPENARCH3D_HOST: '0.0.0.0', OPENARCH3D_API_TOKEN: 't' }).host).toBe('0.0.0.0');
     expect(loadConfig({}).host).toBe('127.0.0.1');
-    expect(() => loadConfig({ PROJECT_LLM_MODE: 'psychic' })).toThrow(/LLM_MODE/);
+    expect(() => loadConfig({ OPENARCH3D_LLM_MODE: 'psychic' })).toThrow(/LLM_MODE/);
   });
 });
 
@@ -648,7 +665,7 @@ describe('over HTTP', () => {
   it('a real MCP client with the token can call a tool', async () => {
     const client = new Client({ name: 'test', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${TOKEN}` } } }));
-    expect((await client.listTools()).tools).toHaveLength(15);
+    expect((await client.listTools()).tools).toHaveLength(16);
     const result = await client.callTool({ name: 'compile_plan', arguments: { spec: load('01-studio-40m2') } });
     expect(result.isError).toBeFalsy();
     await client.close();
@@ -783,7 +800,7 @@ describe('the LLM layer', () => {
 
   it('reads the route from the environment', () => {
     expect(llmFromEnv({})).toBeInstanceOf(NoLlm);
-    expect(llmFromEnv({ PROJECT_LLM_BASE_URL: 'http://gw' })).toBeInstanceOf(GatewayLlm);
+    expect(llmFromEnv({ OPENARCH3D_LLM_BASE_URL: 'http://gw' })).toBeInstanceOf(GatewayLlm);
   });
 
   it.each([
@@ -822,7 +839,7 @@ describe('a live local gateway', () => {
     });
     await new Promise<void>((done) => gateway.listen(0, '127.0.0.1', done));
     const port = (gateway.address() as { port: number }).port;
-    const llm = llmFromEnv({ PROJECT_LLM_BASE_URL: `http://127.0.0.1:${port}/v1`, PROJECT_LLM_API_KEY: 'k' });
+    const llm = llmFromEnv({ OPENARCH3D_LLM_BASE_URL: `http://127.0.0.1:${port}/v1`, OPENARCH3D_LLM_API_KEY: 'k' });
     const parsed = await value('parse_brief', { brief: BRIEF }, context(llm));
     expect(parsed.spec.program.rooms).toHaveLength(6);
     await new Promise<void>((done) => gateway.close(() => done()));

@@ -3,9 +3,9 @@ import { dirname, join } from 'node:path';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import type { BuildingSpec } from '@project/spec';
+import type { BuildingSpec } from '@openarch3d/spec';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Accounts, Database, PgSpecStore, Projects, type Account } from '../src/index.js';
+import { Accounts, Database, PgJobStore, PgSpecStore, Projects, type Account } from '../src/index.js';
 
 const fixture = (name: string): BuildingSpec =>
   JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples', name, 'spec.json'), 'utf8'));
@@ -116,9 +116,20 @@ describe('F-141 organization isolation', () => {
     const project = await projects.create(a.orgId, 'Secret', 'eu');
     secretProjectId = project.id;
     await projects.addMessage(a.orgId, project.id, 'user', { text: 'private brief' });
+    await new PgJobStore(db).save(a.orgId, { jobId: 'job-a', type: 'export', status: 'succeeded', progress: 1, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', meta: {} });
   });
 
-  it.each(['specs', 'projects', 'messages'])('a query on %s with no filter sees only its own rows', async (table) => {
+  it('a job is read back by its own organization only, and saving again updates it', async () => {
+    const store = new PgJobStore(db);
+    expect(await store.load(a.orgId, 'job-a')).toMatchObject({ status: 'succeeded' });
+    expect(await store.load(b.orgId, 'job-a')).toBeUndefined();
+    const job = (await store.load(a.orgId, 'job-a'))!;
+    await store.save(a.orgId, { ...job, progress: 0.5 });
+    expect(await store.load(a.orgId, 'job-a')).toMatchObject({ progress: 0.5 });
+    await store.save(a.orgId, job);
+  });
+
+  it.each(['specs', 'projects', 'messages', 'jobs'])('a query on %s with no filter sees only its own rows', async (table) => {
     const theirs = await db.asOrg(b.orgId, (query) => query(`SELECT org_id FROM ${table}`));
     expect(theirs.every((row) => row.org_id === b.orgId)).toBe(true);
     const ours = await db.asOrg(a.orgId, (query) => query(`SELECT org_id FROM ${table}`));

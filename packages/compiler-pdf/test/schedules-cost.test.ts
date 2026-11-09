@@ -1,4 +1,4 @@
-import { compilePlan } from '@project/compiler-2d';
+import { compilePlan } from '@openarch3d/compiler-2d';
 import { describe, expect, it } from 'vitest';
 import {
   costSummary,

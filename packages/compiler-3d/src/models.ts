@@ -1,4 +1,4 @@
-import type { CatalogItem, Material } from '@project/assets';
+import type { CatalogItem, Material } from '@openarch3d/assets';
 import type { MeshData } from './scene.js';
 
 /**

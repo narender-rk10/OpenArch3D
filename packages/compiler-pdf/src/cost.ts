@@ -1,5 +1,5 @@
-import { areaSchedule, type Layout2D } from '@project/compiler-2d';
-import { segmentLength, type BuildingSpec } from '@project/spec';
+import { areaSchedule, type Layout2D } from '@openarch3d/compiler-2d';
+import { segmentLength, type BuildingSpec } from '@openarch3d/spec';
 import EU_SAMPLE from './data/pricing-eu-sample.json' with { type: 'json' };
 import IN_SAMPLE from './data/pricing-in-sample.json' with { type: 'json' };
 import US_SAMPLE from './data/pricing-us-sample.json' with { type: 'json' };

@@ -1,8 +1,10 @@
 import { gltfNameOf } from './names.js';
 import * as THREE from 'three';
+import { addRealism, type Realism } from './realism.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { JsonPatchOp, Point } from '@project/spec';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import type { JsonPatchOp, Point } from '@openarch3d/spec';
 import {
   CROUCH_EYE_HEIGHT,
   defaultStops,
@@ -32,6 +34,8 @@ export type TourEvent = 'ready' | 'progress' | 'error';
 
 export interface TourOptions {
   glbUrl: string;
+  /** The file of each object in `TourData.objects`, by its `src`. One with no file is left out. */
+  objectUrls?: Record<string, string>;
   /** Serves `TourData`: the colliders plus the rooms, doors and dimensions the tour draws. */
   collidersUrl: string;
   mode: 'free' | 'guided';
@@ -46,6 +50,9 @@ export interface TourOptions {
   capture?: boolean;
 }
 
+/** `turn` starts an orbit from another side of the level, in radians. */
+export type TourShot = { kind: 'room'; roomId: string } | { kind: 'orbit'; levelId: string; turn?: number };
+
 /** Drives a tour one frame at a time, so a recording is smooth however slowly the machine renders. */
 export interface TourCapture {
   /** Advance by exactly this many seconds and draw. */
@@ -54,6 +61,11 @@ export interface TourCapture {
   room(roomId: string): void;
   /** The level from above with its ceiling off, like a doll's house. */
   aerial(levelId: string): void;
+  /**
+   * One frame of a moving shot for an advert: a slow push across a room, or a slow turn around a level
+   * seen from above. `t` runs from 0 to 1 across the shot, and `dt` moves fans and dust.
+   */
+  shot(shot: TourShot, t: number, dt: number): void;
   rooms(): { roomId: string; type: string; levelId: string; label: string }[];
   canvas: HTMLCanvasElement;
 }
@@ -69,6 +81,8 @@ export interface TourState {
   dimsVisible: boolean;
   quality: 'desktop' | 'mobile';
   frames: number;
+  /** How many placed objects are standing in the home. */
+  objects: number;
   reachable: string[];
   guided: { playing: boolean; time: number; duration: number } | null;
 }
@@ -89,6 +103,13 @@ export interface Tour {
 const GUIDED_SWEEP = Math.PI * 0.9;
 const GUIDED_PITCH = -0.16;
 const CAPTURE_PAN = 0.5;
+/** Metres an advert's room shot moves forward, and radians it turns. */
+const ROOM_PUSH = 0.6;
+const ROOM_PAN = 0.18;
+/** Where the view from above stands, as an angle and a share of the level's size, and how far an orbit turns. */
+const AERIAL_ANGLE = Math.atan2(-0.75, 0.35);
+const AERIAL_REACH = Math.hypot(0.35, 0.75);
+const ORBIT_TURN = 0.7;
 const LOOK_SPEED = 1.6;
 const MOUSE_SENSITIVITY = 0.0022;
 const TOUCH_SENSITIVITY = 0.005;
@@ -96,6 +117,8 @@ const MAX_PITCH = 1.45;
 const MOBILE_FRAME_SECONDS = 1 / 30;
 const DOOR_AUTO_OPEN_RANGE = 1.3;
 const LABEL_MIN_DISTANCE = 2.2;
+const FAN_ROOMS = new Set<string>(['living', 'bedroom', 'dining']);
+const MIN_FAN_CEILING = 2.6;
 
 const toWorld = (x: number, y: number, z: number) => new THREE.Vector3(x, z, -y);
 
@@ -157,19 +180,8 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   scene.background = new THREE.Color(0xcfdde8);
   const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 200);
   camera.rotation.order = 'YXZ';
-  // Two low lights from different sides give each wall direction its own tone, so corners read
-  // clearly. The light from below stays pale, because it is what lights the ceilings.
-  scene.add(new THREE.HemisphereLight(0xffffff, 0xe6e2da, 1.7));
-  const keyLight = new THREE.DirectionalLight(0xfff4e6, 1.3);
-  keyLight.position.set(5, 6, 3);
-  scene.add(keyLight);
-  const fillLight = new THREE.DirectionalLight(0xe6efff, 0.55);
-  fillLight.position.set(-6, 4, -5);
-  scene.add(fillLight);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: 0x8f9a7d, roughness: 1 }));
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.08;
-  scene.add(ground);
+  // Light, sky and garden come from the realism layer, once the model has loaded.
+  let realism: Realism | null = null;
 
   const resize = () => {
     const width = canvas.clientWidth || window.innerWidth;
@@ -177,6 +189,8 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
+    const drawn = renderer.getDrawingBufferSize(new THREE.Vector2());
+    realism?.resize(drawn.x, drawn.y);
   };
   window.addEventListener('resize', resize);
   resize();
@@ -196,6 +210,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   let bobPhase = 0;
 
   const doorNodes = new Map<string, { object: THREE.Object3D; base: number; openAngle: number }>();
+  const doorShadows = new Map<string, number>();
   const labels = new Map<string, THREE.Sprite>();
   const dimGroups = new Map<string, THREE.Group>();
   const surfaces = new Map<string, THREE.Mesh>();
@@ -231,7 +246,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   const help = make('tour-help');
   help.textContent = isTouch
     ? 'Left stick walks. Drag the right side to look.'
-    : 'Click to look with the mouse. WASD walk, arrows look, Shift sprint, Space crouch, E door, G stairs, T dimensions, M materials.';
+    : 'Click or drag to look with the mouse. Hold WASD to walk, arrows look, Shift sprint, Space crouch, E door, G stairs, T dimensions, M materials.';
   const sheet = make('tour-sheet');
   const stickEl = make('tour-stick');
   const knob = make('tour-stick-knob', stickEl);
@@ -293,10 +308,11 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   window.addEventListener('keyup', onKeyUp);
 
   const onCanvasClick = () => {
-    if (!isTouch) canvas.requestPointerLock?.();
+    // A browser can refuse this, and then dragging still looks around.
+    if (!isTouch) void Promise.resolve(canvas.requestPointerLock?.()).catch(() => undefined);
   };
   const onMouseMove = (event: MouseEvent) => {
-    if (document.pointerLockElement === canvas) {
+    if (document.pointerLockElement === canvas || (event.buttons & 1) === 1) {
       lookX += event.movementX;
       lookY += event.movementY;
     }
@@ -376,6 +392,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     material.color.setRGB(source.color[0], source.color[1], source.color[2], THREE.SRGBColorSpace);
     material.roughness = source.roughness;
     material.metalness = source.metalness;
+    realism?.refreshSurface(mesh, materialId);
     const op = swatchPatch(room, surface, materialId);
     room[surface] = materialId;
     room.finishes = { ...room.finishes, [surface]: materialId };
@@ -463,8 +480,29 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
 
   function applyDoors(): void {
     for (const [id, node] of doorNodes) {
-      node.object.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, node.base + node.openAngle * doors.fraction(id));
+      const fraction = doors.fraction(id);
+      // A door that moved throws a different shadow.
+      if (fraction !== doorShadows.get(id)) {
+        doorShadows.set(id, fraction);
+        realism?.touchShadows();
+      }
+      node.object.quaternion.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, node.base + node.openAngle * fraction);
     }
+  }
+
+  /** A ceiling fan in the main rooms, off to one side of the room's central light. */
+  function fanSpots(d: TourData): THREE.Vector3[] {
+    return d.levels.flatMap((lvl) =>
+      lvl.rooms
+        .filter((room) => FAN_ROOMS.has(room.type) && lvl.height >= MIN_FAN_CEILING)
+        .map((room) => {
+          const xs = room.polygon.map((point) => point[0]);
+          const ys = room.polygon.map((point) => point[1]);
+          const [spanX, spanY] = [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+          const [x, y] = spanX >= spanY ? [room.center[0] + spanX * 0.26, room.center[1]] : [room.center[0], room.center[1] + spanY * 0.26];
+          return toWorld(x, y, lvl.elevation + lvl.height - 0.34);
+        }),
+    );
   }
 
   function updatePlayer(dt: number, d: TourData): void {
@@ -507,6 +545,71 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     return spots.reduce((best, next) => (next.score > best.score + 1e-9 ? next : best)).spot;
   }
 
+  /**
+   * A view across a room from its clearest corner. `push` (0 to 1) moves toward the middle of the room
+   * and `pan` (-0.5 to 0.5) turns the view a little, for a moving shot. Both 0 is the still picture.
+   */
+  function roomView(roomId: string, push: number, pan: number, dt = 0): void {
+    const lvl = data?.levels.find((candidate) => candidate.rooms.some((room) => room.roomId === roomId));
+    const room = lvl?.rooms.find((candidate) => candidate.roomId === roomId);
+    if (!data || !lvl || !room) throw new Error(`No room "${roomId}".`);
+    const spot = viewpoint(room, lvl, data);
+    level = lvl;
+    // Closed doors, because an open leaf near the camera can fill the whole picture.
+    for (const door of doors.doors) doors.set(door.openingId, false);
+    applyDoors();
+    const across = Math.hypot(room.center[0] - spot[0], room.center[1] - spot[1]) || 1;
+    // Never further than a third of the way, so the far wall stays in view.
+    const step = Math.min(ROOM_PUSH, across / 3) * push;
+    const at: Point = [spot[0] + ((room.center[0] - spot[0]) / across) * step, spot[1] + ((room.center[1] - spot[1]) / across) * step];
+    const heading = Math.atan2(room.center[1] - at[1], room.center[0] - at[0]) + pan * ROOM_PAN;
+    const reach = Math.hypot(room.center[0] - at[0], room.center[1] - at[1]);
+    camera.position.copy(toWorld(at[0], at[1], lvl.elevation + 1.35));
+    camera.lookAt(toWorld(at[0] + Math.cos(heading) * reach, at[1] + Math.sin(heading) * reach, lvl.elevation + 0.75));
+    realism!.touchShadows();
+    realism!.update(dt, camera);
+    realism!.render(camera);
+  }
+
+  /** The level from above with its ceiling off, turned `turn` radians around it and raised by `rise`. */
+  function aerialView(levelId: string, turn: number, rise: number, dt: number): void {
+    const lvl = data?.levels.find((candidate) => candidate.levelId === levelId);
+    if (!data || !lvl || !root) throw new Error(`No level "${levelId}".`);
+    const points = lvl.rooms.flatMap((room) => room.polygon);
+    const xs = points.map((p) => p[0]);
+    const ys = points.map((p) => p[1]);
+    const [cx, cy] = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+    const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    const hidden: THREE.Object3D[] = [];
+    // Anything starting in the top few centimetres belongs to the level above, such as its floor slab.
+    const top = lvl.elevation + lvl.height - 0.1;
+    root.traverse((object) => {
+      if (!(object as THREE.Mesh).isMesh || !object.visible) return;
+      const box = new THREE.Box3().setFromObject(object);
+      if (object.name.startsWith(gltfNameOf('ceiling:')) || box.min.y >= top) {
+        object.visible = false;
+        hidden.push(object);
+      }
+    });
+    for (const door of doors.doors) doors.set(door.openingId, true);
+    applyDoors();
+    const angle = AERIAL_ANGLE + turn;
+    // A tall frame is narrow, so the camera stands further back to keep the whole level in it.
+    const back = span * Math.max(1, 0.85 / camera.aspect);
+    camera.position.copy(toWorld(cx + Math.cos(angle) * back * AERIAL_REACH, cy + Math.sin(angle) * back * AERIAL_REACH, lvl.elevation + back * 0.95 * rise));
+    camera.lookAt(toWorld(cx, cy, lvl.elevation));
+    // From above, a tree near the camera would cover the home.
+    realism!.clearView(camera, toWorld(cx, cy, lvl.elevation));
+    realism!.hideAbove(top);
+    realism!.touchShadows();
+    realism!.update(dt, camera);
+    realism!.render(camera);
+    for (const object of hidden) object.visible = true;
+    realism!.clearView();
+    realism!.hideAbove();
+    realism!.touchShadows();
+  }
+
   function updateGuided(dt: number): void {
     if (segments.length === 0) return;
     if (playing) {
@@ -544,7 +647,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     yaw = changedLevel ? target : yaw + diff * Math.min(1, dt * 3);
     pitch += (GUIDED_PITCH - pitch) * Math.min(1, dt * 3);
     // Doors open ahead of the camera, because a guided route passes through them.
-    for (const link of level.links) {
+    for (const link of opts.capture ? [] : level.links) {
       const near = Math.hypot(link.at[0] - position[0], link.at[1] - position[1]) < DOOR_AUTO_OPEN_RANGE;
       if (near !== doors.isOpen(link.doorId) && (near || playing)) doors.toggle(link.doorId);
     }
@@ -566,6 +669,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   }
 
   function advance(dt: number, d: TourData): void {
+    for (const mixer of mixers) mixer.update(dt);
     if (opts.mode === 'guided') updateGuided(dt);
     else updatePlayer(dt, d);
     doors.update(dt);
@@ -599,11 +703,44 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       }
     }
 
-    renderer.render(scene, camera);
+    realism!.update(dt, camera);
+    realism!.render(camera);
     frames++;
   }
 
+  const mixers: THREE.AnimationMixer[] = [];
+  let objectsShown = 0;
   const fail = (error: unknown) => emit('error', error);
+
+  /** Stand each placed object in the home. One that fails to load must not stop the walkthrough. */
+  const addObjects = async (loader: GLTFLoader, d: TourData) => {
+    const files = new Map<string, Promise<GLTF | null>>();
+    for (const object of d.objects ?? []) {
+      const url = opts.objectUrls?.[object.src];
+      if (!url) continue;
+      if (!files.has(object.src)) files.set(object.src, loader.loadAsync(url).catch(() => null));
+      const gltf = await files.get(object.src)!;
+      const home = d.levels.find((candidate) => candidate.levelId === object.levelId);
+      if (!gltf || !home || disposed) continue;
+      const holder = new THREE.Group();
+      holder.position.set(object.position[0], object.position[1] + home.elevation, object.position[2]);
+      holder.rotation.set(...object.rotation);
+      holder.scale.set(...object.scale);
+      const model = cloneSkinned(gltf.scene);
+      model.position.set(...object.model.offset);
+      model.rotation.set(...object.model.rotation);
+      model.scale.set(...object.model.scale);
+      holder.add(model);
+      scene.add(holder);
+      objectsShown++;
+      // A model made with a motion, such as someone walking, keeps moving.
+      if (gltf.animations[0]) {
+        const mixer = new THREE.AnimationMixer(model);
+        mixer.clipAction(gltf.animations[0]).play();
+        mixers.push(mixer);
+      }
+    }
+  };
 
   const loadAll = async () => {
     const loader = new GLTFLoader();
@@ -626,10 +763,24 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     position[0] = d.start.x;
     position[1] = d.start.y;
     yaw = d.start.yaw;
+    // Walking starts from the corner with the best view, looking across the room rather than into a corner.
+    const startRoom = opts.mode === 'free' && !opts.capture ? roomAt(level, position) : undefined;
+    if (startRoom) {
+      const spot = viewpoint(startRoom, level, d);
+      position[0] = spot[0];
+      position[1] = spot[1];
+      yaw = Math.atan2(-(startRoom.center[0] - spot[0]), startRoom.center[1] - spot[1]);
+    }
     doors = new DoorSet(d.colliders.doors);
+    // A recording keeps every door open, because one swinging past the camera fills the picture.
+    if (opts.capture && opts.mode === 'guided') for (const door of d.colliders.doors) doors.set(door.openingId, true);
     tracker = new ReachabilityTracker(() => reachableRooms(level, roomAt(level, position)?.roomId, doors));
     scene.add(gltf.scene);
     indexScene(gltf.scene, d);
+    await addObjects(loader, d);
+    if (disposed) return;
+    realism = addRealism(renderer, scene, gltf.scene, { quality, stills: Boolean(opts.capture) && opts.mode === 'free', fans: fanSpots(d), dust: true });
+    resize();
     buildLabelsAndDims(d);
     if (opts.mode === 'guided') {
       let start = 0;
@@ -679,6 +830,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
         dimsVisible,
         quality,
         frames,
+        objects: objectsShown,
         reachable: empty ? [] : [...tracker.current].sort(),
         guided: segments.length > 0 ? { playing, time: guidedTime, duration: guidedDuration } : null,
       };
@@ -709,42 +861,18 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
         return (data?.levels ?? []).flatMap((lvl) => lvl.rooms.map((room) => ({ roomId: room.roomId, type: room.type, levelId: lvl.levelId, label: room.label })));
       },
       room(roomId) {
-        const lvl = data?.levels.find((candidate) => candidate.rooms.some((room) => room.roomId === roomId));
-        const room = lvl?.rooms.find((candidate) => candidate.roomId === roomId);
-        if (!data || !lvl || !room) throw new Error(`No room "${roomId}".`);
-        const spot = viewpoint(room, lvl, data);
-        level = lvl;
-        // Closed doors, because an open leaf near the camera can fill the whole picture.
-        for (const door of doors.doors) doors.set(door.openingId, false);
-        applyDoors();
-        camera.position.copy(toWorld(spot[0], spot[1], lvl.elevation + 1.35));
-        camera.lookAt(toWorld(room.center[0], room.center[1], lvl.elevation + 0.75));
-        renderer.render(scene, camera);
+        roomView(roomId, 0, 0);
       },
       aerial(levelId) {
-        const lvl = data?.levels.find((candidate) => candidate.levelId === levelId);
-        if (!data || !lvl || !root) throw new Error(`No level "${levelId}".`);
-        const points = lvl.rooms.flatMap((room) => room.polygon);
-        const xs = points.map((p) => p[0]);
-        const ys = points.map((p) => p[1]);
-        const [cx, cy] = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
-        const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
-        const hidden: THREE.Object3D[] = [];
-        const top = lvl.elevation + lvl.height - 0.01;
-        root.traverse((object) => {
-          if (!(object as THREE.Mesh).isMesh || !object.visible) return;
-          const box = new THREE.Box3().setFromObject(object);
-          if (object.name.startsWith(gltfNameOf('ceiling:')) || box.min.y >= top) {
-            object.visible = false;
-            hidden.push(object);
-          }
-        });
-        for (const door of doors.doors) doors.set(door.openingId, true);
-        applyDoors();
-        camera.position.copy(toWorld(cx + span * 0.35, cy - span * 0.75, lvl.elevation + span * 0.95));
-        camera.lookAt(toWorld(cx, cy, lvl.elevation));
-        renderer.render(scene, camera);
-        for (const object of hidden) object.visible = true;
+        aerialView(levelId, 0, 1, 0);
+      },
+      shot(shot, t, dt) {
+        const x = Math.max(0, Math.min(1, t));
+        // Ease in and out, so a cut lands on a camera that is already moving gently.
+        const eased = x * x * (3 - 2 * x);
+        for (const mixer of mixers) mixer.update(dt);
+        if (shot.kind === 'room') roomView(shot.roomId, eased, eased - 0.5, dt);
+        else aerialView(shot.levelId, (shot.turn ?? 0) + (eased - 0.5) * ORBIT_TURN, 1.08 - eased * 0.16, dt);
       },
     },
     dispose() {
@@ -756,6 +884,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       document.removeEventListener('mousemove', onMouseMove);
       canvas.removeEventListener('click', onCanvasClick);
       hud.remove();
+      realism?.dispose();
       if (root) scene.remove(root);
       renderer.dispose();
     },

@@ -11,8 +11,8 @@ import {
   type Area,
   type Layout2D,
   type PlanFrame,
-} from '@project/compiler-2d';
-import { SpecError, segmentLength, type Point } from '@project/spec';
+} from '@openarch3d/compiler-2d';
+import { SpecError, segmentLength, type Point } from '@openarch3d/spec';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 // fontkit's Indic shaper expects this helper as a global.
@@ -262,15 +262,30 @@ export interface DrawPlanOptions {
   tagWalls?: boolean;
 }
 
+const MIN_LABEL_TEXT_MM = 1.8;
+
+/** Whether a level fits an area at a scale, leaving room for dimension chains when it has them. */
+export function planFits(layout: Layout2D, scale: number, area: Area, dims: boolean): boolean {
+  return planFrame(layout, scale, area).margin >= (dims ? CHAIN_BASE_MM : 2);
+}
+
+/** Standard architectural scales, largest drawing first. */
+const PRINT_SCALES = [100, 150, 200, 250, 300, 500];
+
+/** The largest standard scale at which every level fits. A plan too big for all of them gets the smallest, and drawPlan refuses it. */
+export function fitPlanScale(layouts: Layout2D[], area: Area, dims: boolean): number {
+  return PRINT_SCALES.find((scale) => layouts.every((layout) => planFits(layout, scale, area, dims))) ?? PRINT_SCALES.at(-1)!;
+}
+
 /** Draw one level at true scale. Throws EXPORT_FAILED rather than shrink or clip a drawing. */
 export function drawPlan(sheet: Sheet, layout: Layout2D, opts: DrawPlanOptions): PlanFrame {
   const frame = planFrame(layout, opts.scale, opts.area);
   const { X, Y } = frame;
-  if (frame.margin < (opts.dims ? CHAIN_BASE_MM : 2)) {
+  if (!planFits(layout, opts.scale, opts.area, opts.dims)) {
     throw new SpecError(
       'EXPORT_FAILED',
       `Level "${layout.level.levelId}" does not fit the drawing area at 1:${opts.scale}.`,
-      { hint: 'Use a larger paper size.', retryable: false },
+      { hint: 'This plan is too large for the largest sheet available.', retryable: false },
     );
   }
   const P = (p: Point): Point => [X(p[0]), Y(p[1])];
@@ -322,7 +337,12 @@ export function drawPlan(sheet: Sheet, layout: Layout2D, opts: DrawPlanOptions):
 
   for (const room of opts.labels === false ? [] : layout.rooms) {
     const center = centroid(room.polygon);
-    sheet.text(room.label, X(center[0]), Y(center[1]), { size: LABEL_TEXT_MM, align: 'center' });
+    // A long name in a narrow room shrinks to stay clear of the walls, down to a size that still prints legibly.
+    const xs = room.polygon.map((p) => p[0]);
+    const clear = (Math.max(...xs) - Math.min(...xs)) * frame.mm - 2;
+    const named = sheet.textWidth(room.label, LABEL_TEXT_MM);
+    const size = Math.max(MIN_LABEL_TEXT_MM, named > clear ? (LABEL_TEXT_MM * clear) / named : LABEL_TEXT_MM);
+    sheet.text(room.label, X(center[0]), Y(center[1]), { size, align: 'center' });
     sheet.text(`${polygonArea(room.polygon).toFixed(1)} m²`, X(center[0]), Y(center[1]) + 4, {
       size: LABEL_TEXT_MM,
       align: 'center',

@@ -1,4 +1,4 @@
-import { ENV_PREFIX, SpecError } from '@project/spec';
+import { ENV_PREFIX, SpecError } from '@openarch3d/spec';
 import { z } from 'zod';
 
 /**
@@ -34,8 +34,17 @@ export interface ChatLlm {
   chat(request: { messages: ChatMessage[]; tools: ChatTool[]; maxTokens?: number }): Promise<ChatReply>;
 }
 
+/** A model that makes pictures, from words alone or from words and a starting picture. */
+export interface ImageLlm {
+  image(request: { prompt: string; sourceDataUrl?: string }): Promise<{ bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' }>;
+}
+
+export const canMakeImages = (llm: unknown): llm is ImageLlm => typeof (llm as { image?: unknown } | null)?.image === 'function';
+
 export interface GatewayConfig {
   baseUrl: string;
+  /** The gateway's name for a model that makes pictures. */
+  imageModel?: string;
   apiKey?: string;
   model: string;
   timeoutMs?: number;
@@ -43,10 +52,18 @@ export interface GatewayConfig {
   jsonMode?: boolean;
 }
 
+interface GatewayMessage {
+  content?: string | null;
+  tool_calls?: { id: string; function: { name: string; arguments: string } }[];
+  images?: { image_url?: { url?: string } }[];
+  /** "length" means the answer hit max_tokens and stops part way through. */
+  finishReason?: string;
+}
+
 const RETRIES = 3;
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-export class GatewayLlm implements Llm, ChatLlm {
+export class GatewayLlm implements Llm, ChatLlm, ImageLlm {
   constructor(
     private readonly config: GatewayConfig,
     private readonly fetchImpl: typeof fetch = fetch,
@@ -63,6 +80,10 @@ export class GatewayLlm implements Llm, ChatLlm {
         { role: 'user', content: request.user },
       ],
     });
+    // Asking again with the same limit would be cut off again, so this fails straight away.
+    if (message.finishReason === 'length') {
+      throw new SpecError('INTERNAL', 'The answer was too long for the model to finish.', { hint: 'Ask for fewer rooms or floors, or describe repeated floors once.', retryable: false });
+    }
     if (!message.content) throw new SpecError('INTERNAL', 'The LLM returned an empty response.', { hint: 'Try again.' });
     return message.content;
   }
@@ -73,8 +94,8 @@ export class GatewayLlm implements Llm, ChatLlm {
       temperature: 0,
       max_tokens: request.maxTokens ?? 4000,
       messages: request.messages,
-      tools: request.tools,
-      tool_choice: 'auto',
+      // Providers reject a tool choice with no tools. No tools is how a caller insists on words.
+      ...(request.tools.length > 0 ? { tools: request.tools, tool_choice: 'auto' } : {}),
     });
     return {
       content: message.content ?? '',
@@ -82,7 +103,24 @@ export class GatewayLlm implements Llm, ChatLlm {
     };
   }
 
-  private async post(fields: Record<string, unknown>): Promise<{ content?: string | null; tool_calls?: { id: string; function: { name: string; arguments: string } }[] }> {
+  async image(request: { prompt: string; sourceDataUrl?: string }): Promise<{ bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' }> {
+    const message = await this.post({
+      model: this.config.imageModel ?? 'image',
+      modalities: ['image', 'text'],
+      messages: [
+        {
+          role: 'user',
+          content: [{ type: 'text', text: request.prompt }, ...(request.sourceDataUrl ? [{ type: 'image_url', image_url: { url: request.sourceDataUrl } }] : [])],
+        },
+      ],
+    });
+    const url = message.images?.[0]?.image_url?.url ?? '';
+    const match = /^data:(image\/(?:png|jpeg));base64,(.+)$/.exec(url);
+    if (!match) throw new SpecError('RENDER_FAILED', 'The image model returned no picture.', { hint: 'Try again, or upload your own pictures.' });
+    return { bytes: Buffer.from(match[2]!, 'base64'), mime: match[1] as 'image/png' | 'image/jpeg' };
+  }
+
+  private async post(fields: Record<string, unknown>): Promise<GatewayMessage> {
     const url = `${this.config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
     const body = JSON.stringify({ model: this.config.model, ...fields });
 
@@ -126,10 +164,10 @@ export class GatewayLlm implements Llm, ChatLlm {
           retryable: !rejected,
         });
       }
-      const payload = (await response.json()) as { choices?: { message?: { content?: string | null; tool_calls?: { id: string; function: { name: string; arguments: string } }[] } }[] };
-      const message = payload.choices?.[0]?.message;
-      if (!message) throw new SpecError('INTERNAL', 'The LLM returned an empty response.', { hint: 'Try again.' });
-      return message;
+      const payload = (await response.json()) as { choices?: { message?: GatewayMessage; finish_reason?: string }[] };
+      const choice = payload.choices?.[0];
+      if (!choice?.message) throw new SpecError('INTERNAL', 'The LLM returned an empty response.', { hint: 'Try again.' });
+      return { ...choice.message, ...(choice.finish_reason ? { finishReason: choice.finish_reason } : {}) };
     }
   }
 }
@@ -191,6 +229,7 @@ export function llmFromEnv(env: NodeJS.ProcessEnv = process.env): GatewayLlm | N
     baseUrl,
     model: env[`${ENV_PREFIX}LLM_MODEL`] ?? 'default',
     jsonMode: env[`${ENV_PREFIX}LLM_JSON_MODE`] !== 'false',
+    imageModel: env[`${ENV_PREFIX}LLM_IMAGE_MODEL`] ?? 'image',
     ...(apiKey ? { apiKey } : {}),
   });
 }

@@ -13,7 +13,7 @@ await client.connect(
   new StdioClientTransport({
     command: process.execPath,
     args: ['--import', 'tsx', '--conditions=workspace-source', 'scripts/mcp.ts'],
-    env: { ...env, PROJECT_PORT: env.PROJECT_PORT ?? '3199' },
+    env: { ...env, OPENARCH3D_PORT: env.OPENARCH3D_PORT ?? '3199' },
     stderr: 'inherit',
   }),
 );

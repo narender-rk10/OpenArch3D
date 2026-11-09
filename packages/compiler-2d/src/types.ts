@@ -1,4 +1,4 @@
-import type { Issue, Level, Opening, Point, Room } from '@project/spec';
+import type { Issue, Level, Opening, Point, Room } from '@openarch3d/spec';
 
 export type Polygon = Point[];
 

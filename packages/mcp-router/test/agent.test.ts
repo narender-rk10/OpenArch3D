@@ -4,11 +4,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import type { BuildingSpec } from '@project/spec';
+import type { BuildingSpec } from '@openarch3d/spec';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   ArtifactStore,
   createMcpServer,
+  describePlan,
   FileSpecStore,
   JobQueue,
   MAX_AGENT_STEPS,
@@ -229,7 +230,7 @@ describe('recovering from mistakes', () => {
     const llm = new ScriptedChat(Array.from({ length: MAX_AGENT_STEPS + 5 }, () => () => call('compile_plan')));
     const result = await run(llm, 'go');
     expect(result.text).toContain('more steps than allowed');
-    expect(llm.seen).toHaveLength(MAX_AGENT_STEPS);
+    expect(llm.seen).toHaveLength(MAX_AGENT_STEPS + 1);
   });
 
   it('failure to reach the model reaches the caller', async () => {
@@ -241,8 +242,48 @@ describe('recovering from mistakes', () => {
     await expect(run(failing, 'go')).rejects.toThrow('gateway down');
   });
 
-  it('an empty reply still gives the user something', async () => {
-    expect((await run(new ScriptedChat([() => say('')]), 'go')).text).toContain('Done');
+  it('an empty reply is asked about once, so the model can carry on', async () => {
+    const llm = new ScriptedChat([
+      () => call('parse_brief', { brief: 'a 1 bed flat' }),
+      () => say(''),
+      () => call('compile_plan'),
+      () => say('Your plan is ready.'),
+    ]);
+    const result = await run(llm, 'a 1 bed flat');
+    expect(result.text).toBe('Your plan is ready.');
+    expect(result.tools.map((tool) => tool.name)).toEqual(['parse_brief', 'compile_plan']);
+  });
+
+  it('never says done when a step failed and the model stays silent', async () => {
+    const llm = new ScriptedChat([() => call('compile_plan'), () => say(''), () => say('')]);
+    const result = await run(llm, 'draw it');
+    expect(result.text).toMatch(/^I could not finish this. /);
+    expect(result.text).toContain('no plan yet');
+    expect(result.text).not.toContain('Done');
+  });
+
+  it('a later success clears an earlier failure', async () => {
+    const llm = new ScriptedChat([
+      () => call('compile_plan'),
+      () => call('parse_brief', { brief: 'a 1 bed flat' }),
+      () => call('compile_plan'),
+      () => say(''),
+      () => say(''),
+    ]);
+    const { text } = await run(llm, 'a 1 bed flat');
+    expect(text).toMatch(/^The plan is in the Plan tab: 4 rooms, \d+ m² in all, on 1 floor\./);
+    expect(text).toContain('assumed a 2.7 m ceiling');
+    expect(text).not.toContain('could not finish');
+  });
+
+  it('out of steps, the model is made to answer in words, with no tools', async () => {
+    const llm = new ScriptedChat([...Array.from({ length: MAX_AGENT_STEPS }, () => () => call('compile_plan')), () => say('Partly done.')]);
+    expect((await run(llm, 'go')).text).toBe('Partly done.');
+    expect(llm.seen.at(-1)!.toolNames).toEqual([]);
+  });
+
+  it('says so when the model gives no answer at all', async () => {
+    expect((await run(new ScriptedChat([() => say(''), () => say('')]), 'hello')).text).toBe('The model did not answer. Please try again.');
   });
 });
 
@@ -265,5 +306,44 @@ describe('what providers receive', () => {
 
   it('a failed tool summary keeps the hint', () => {
     expect(summarizeForModel('compile_plan', { error: { code: 'LINT_FAIL', message: 'm', hint: 'h', traceId: 't' } })).toBe('{"error":{"code":"LINT_FAIL","message":"m","hint":"h"}}');
+  });
+});
+
+describe('plan facts for follow-up questions', () => {
+  it('gives the real area and floors of a drawn plan, and says when nothing is furnished', () => {
+    const note = describePlan(load('05-small-office-120m2'));
+    const area = Number(/Room area in all is (\d+) m², on 1 floor\./.exec(note)?.[1]);
+    expect(area).toBeGreaterThan(90);
+    expect(area).toBeLessThanOrEqual(120);
+    expect(note).toContain('No furniture has been saved yet.');
+  });
+
+  it('does not claim an area for a plan with no walls yet', () => {
+    const spec = load('05-small-office-120m2');
+    const note = describePlan({ ...spec, levels: spec.levels.map((level) => ({ ...level, walls: [] })) });
+    expect(note).toContain('real area is not known');
+    expect(note).not.toContain('Room area in all');
+  });
+
+  it('counts the furniture actually saved, across rooms', () => {
+    const spec = load('05-small-office-120m2');
+    const note = describePlan({ ...spec, levels: spec.levels.map((level) => ({ ...level, walls: [] })) }, {
+      a: { placed: [{ itemId: 'desk.standard' }, { itemId: 'shelf.storage' }] },
+      b: { placed: [{ itemId: 'desk.standard' }] },
+    });
+    expect(note).toContain('2 × desk.standard, 1 × shelf.storage');
+  });
+
+  it('tells the model the facts and the furniture limit before it answers', async () => {
+    let system = '';
+    const llm: ChatLlm = {
+      chat: async ({ messages }) => {
+        system = String(messages[0]!.content);
+        return { content: 'ok', toolCalls: [] };
+      },
+    };
+    await run(llm, 'where are my 1000 chairs', context({ specId: 'x', planNote: 'Room area in all is 399 m², on 4 floors.' }));
+    expect(system).toContain('Room area in all is 399 m², on 4 floors.');
+    expect(system).toContain('Nothing here can place a requested number of items');
   });
 });

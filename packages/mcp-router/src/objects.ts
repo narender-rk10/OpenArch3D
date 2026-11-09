@@ -1,0 +1,41 @@
+/** The files of objects placed in a home, gathered so a tour page can carry them and make no outside requests. */
+import { AssetCache } from '@openarch3d/assets/cache';
+import { unpackGlb } from '@openarch3d/compiler-3d';
+import { ENV_PREFIX, type BuildingSpec } from '@openarch3d/spec';
+import { readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ArtifactStore } from './store.js';
+
+const LIBRARY_PREFIX = 'https://byrpxoiotywskoojsrzd.supabase.co/storage/v1/object/public/items/';
+/** A tour page holds every file, so one with many objects stops growing here. */
+const MAX_TOTAL_BYTES = 150 * 1024 * 1024;
+
+let cache: AssetCache | undefined;
+const downloads = () => (cache ??= new AssetCache({ dir: process.env[`${ENV_PREFIX}ASSET_CACHE_DIR`] ?? join(tmpdir(), 'project-asset-cache') }));
+
+/** Read one object's file. Only the library is ever downloaded, and an upload comes from the asking organization's own folder. */
+async function readObject(src: string, orgId: string, artifacts: ArtifactStore): Promise<Uint8Array | null> {
+  if (src.startsWith(LIBRARY_PREFIX)) return readFile((await downloads().get(src)).path);
+  const file = /\/api\/objects\/([a-z0-9-]+\.glb)$/.exec(src)?.[1];
+  return file ? artifacts.read(orgId, `org/${orgId}/objects/${file}`) : null;
+}
+
+/** Each distinct object's file, ready for a page with no decoder. One that cannot be read is left out and logged. */
+export async function gatherObjects(spec: BuildingSpec, orgId: string, artifacts: ArtifactStore, log: (fields: Record<string, unknown>) => void): Promise<Record<string, Uint8Array>> {
+  const out: Record<string, Uint8Array> = {};
+  let total = 0;
+  for (const src of [...new Set((spec.decor?.objects ?? []).map((object) => object.src))].sort()) {
+    try {
+      const raw = await readObject(src, orgId, artifacts);
+      if (!raw) throw new Error('not found');
+      const bytes = await unpackGlb(raw);
+      if (total + bytes.length > MAX_TOTAL_BYTES) throw new Error('over the size limit for one page');
+      total += bytes.length;
+      out[src] = bytes;
+    } catch (error) {
+      log({ event: 'object.skipped', src, reason: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  return out;
+}

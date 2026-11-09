@@ -2,10 +2,10 @@
  * The tour's rules, with no browser or three.js in them, so tests can exercise them directly.
  * All positions are plan metres: +x east, +y north. A yaw of 0 faces north and turns counter-clockwise.
  */
-import type { Material } from '@project/assets';
-import { pointInPolygon } from '@project/compiler-2d';
-import { doorBox, type ColliderBox, type Colliders, type DoorCollider } from '@project/compiler-3d/colliders';
-import type { JsonPatchOp, Point, RoomType } from '@project/spec';
+import type { Material } from '@openarch3d/assets';
+import { pointInPolygon } from '@openarch3d/compiler-2d';
+import { doorBox, type ColliderBox, type Colliders, type DoorCollider } from '@openarch3d/compiler-3d/colliders';
+import type { JsonPatchOp, Point, RoomType } from '@openarch3d/spec';
 
 export interface TourRoom {
   roomId: string;
@@ -48,6 +48,17 @@ export interface TourData {
   colliders: Colliders;
   materials: Record<string, Material>;
   swatches: { floor: readonly string[]; ceiling: readonly string[] };
+  /** Things placed in the home in the 3D editor. Their files travel beside this data. */
+  objects?: TourObject[];
+}
+
+export interface TourObject {
+  src: string;
+  levelId: string;
+  position: [number, number, number];
+  rotation: [number, number, number];
+  scale: [number, number, number];
+  model: { offset: [number, number, number]; rotation: [number, number, number]; scale: [number, number, number] };
 }
 
 export const PLAYER_RADIUS = 0.25;

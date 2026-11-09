@@ -1,6 +1,6 @@
-import { compilePlan, renderLevelSVG } from '@project/compiler-2d';
+import { compilePlan, renderLevelSVG } from '@openarch3d/compiler-2d';
 import { describe, expect, it } from 'vitest';
-import { buildClientDeck, buildDrawingSet, buildSpecBook, doorSchedule, PRICING_TABLES, windowSchedule, type DrawingSetOptions } from '../src/index.js';
+import { buildClientDeck, buildDrawingSet, buildSpecBook, doorSchedule, drawingSetPaper, PRICING_TABLES, windowSchedule, type DrawingSetOptions } from '../src/index.js';
 import { fixtureNames, load, open, pageContent, pageText, PT_PER_MM, taggedPoints } from './helpers.js';
 
 const titleBlock = { projectId: 'demo', title: 'Demo project', date: '2026-01-15', revision: 'A' };
@@ -92,6 +92,47 @@ describe('F-030 drawing set', () => {
     spec.program.rooms[0]!.label = 'बैठक ≥ room';
     const pdf = await open(await buildDrawingSet(compilePlan(spec), a3));
     expect(pdf.getPageCount()).toBe(3);
+  });
+});
+
+describe('a large home', () => {
+  /** The 12 m wide office fixture, stretched to a given width. */
+  const stretched = (width: number) => {
+    const spec = load('05-small-office-120m2');
+    for (const wall of spec.levels[0]!.walls) {
+      for (const p of [wall.start, wall.end]) if (p[0] === 12) p[0] = width;
+    }
+    return spec;
+  };
+
+  it('keeps an ordinary plan on A3', () => {
+    expect(drawingSetPaper(compilePlan(load('03-2br-90m2')))).toBe('A3');
+  });
+
+  it('moves a drawing set to A1 and keeps it at 1:100', async () => {
+    const layouts = compilePlan(stretched(35));
+    const paperSize = drawingSetPaper(layouts);
+    expect(paperSize).toBe('A1');
+    const pdf = await open(await buildDrawingSet(layouts, { ...a3, paperSize }));
+    expect(pdf.getPage(1).getSize().width / PT_PER_MM).toBeCloseTo(841, 0);
+    expect(pageText(pageContent(pdf.getPage(1)))).toContain('1:100 at A1');
+  });
+
+  it.each([
+    [20, 'Scale 1:100 on A4'],
+    [30, 'Scale 1:150 on A4'],
+    [60, 'Scale 1:250 on A4'],
+  ])('a client deck %d m wide states the scale it fits at', async (width, label) => {
+    const spec = stretched(width);
+    const pdf = await open(await buildClientDeck(spec, compilePlan(spec), deckOpts));
+    expect(pageText(pageContent(pdf.getPage(2)))).toContain(label);
+    expect(pageText(pageContent(pdf.getPage(3)))).toContain(label);
+  });
+
+  it('an ordinary client deck stays at 1:100', async () => {
+    const spec = load('03-2br-90m2');
+    const pdf = await open(await buildClientDeck(spec, compilePlan(spec), deckOpts));
+    expect(pageText(pageContent(pdf.getPage(2)))).toContain('Scale 1:100 on A4');
   });
 });
 

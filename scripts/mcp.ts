@@ -1,12 +1,12 @@
 /**
  * Start the MCP router.
  *   pnpm mcp          stdio, for a local client. Also serves signed artifact links on loopback.
- *   pnpm mcp --http   HTTP at /mcp, which requires PROJECT_API_TOKEN.
+ *   pnpm mcp --http   HTTP at /mcp, which requires OPENARCH3D_API_TOKEN.
  * Settings are in .env.example.
  */
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { createHttp, createMcpServer, loadConfig, routerOptions, stderrLog } from '@project/mcp-router';
-import { SpecError } from '@project/spec';
+import { createHttp, createMcpServer, loadConfig, routerOptions, stderrLog } from '@openarch3d/mcp-router';
+import { SpecError } from '@openarch3d/spec';
 import { buildBundle } from './build-tour.js';
 
 let bundle: Promise<string> | undefined;

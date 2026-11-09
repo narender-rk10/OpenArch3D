@@ -1,5 +1,5 @@
-import type { Layout2D } from '@project/compiler-2d';
-import type { BuildingSpec } from '@project/spec';
+import type { Layout2D } from '@openarch3d/compiler-2d';
+import type { BuildingSpec } from '@openarch3d/spec';
 import { Doc, drawTable, MUTED, needsDevanagari, RULE, type Column, type Sheet } from './draw.js';
 import {
   doorSchedule,

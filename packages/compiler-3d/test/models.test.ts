@@ -1,10 +1,10 @@
-import { localItem, search } from '@project/assets';
+import { localItem, search } from '@openarch3d/assets';
 import { describe, expect, it } from 'vitest';
 import { addFurniture, buildBuilding, extractColliders, exportGLB, FURNITURE_MATERIALS, furnitureModel, readGLB } from '../src/index.js';
-import { compilePlan } from '@project/compiler-2d';
+import { compilePlan } from '@openarch3d/compiler-2d';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseSpec } from '@project/spec';
+import { parseSpec } from '@openarch3d/spec';
 
 const spec = parseSpec(JSON.parse(readFileSync(join('examples', '03-2br-90m2', 'spec.json'), 'utf8')));
 const place = (itemId: string, x = 2, y = 2) => {

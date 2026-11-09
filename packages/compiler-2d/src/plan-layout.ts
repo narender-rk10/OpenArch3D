@@ -1,4 +1,4 @@
-import type { Point } from '@project/spec';
+import type { Point } from '@openarch3d/spec';
 import { resolveRef } from './dimensions.js';
 import { centroid } from './geometry.js';
 import type { Dim, Layout2D, Ref } from './types.js';

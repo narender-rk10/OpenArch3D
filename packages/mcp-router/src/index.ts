@@ -4,4 +4,7 @@ export * from './llm.js';
 export * from './server.js';
 export * from './store.js';
 export * from './tools.js';
+export * from './objects.js';
+export * from './model-gen.js';
 export * from './marketing.js';
+export * from './metrics.js';

@@ -1,6 +1,6 @@
-import { compilePlan, openingSides, pointInPolygon } from '@project/compiler-2d';
-import { SpecError, validateSpec, type BuildingSpec, type Level, type Opening, type Point, type Wall } from '@project/spec';
-import { lintPlan, type LintResult } from '@project/validate';
+import { compilePlan, openingSides, pointInPolygon } from '@openarch3d/compiler-2d';
+import { SpecError, validateSpec, type BuildingSpec, type Level, type Opening, type Point, type Wall } from '@openarch3d/spec';
+import { lintPlan, type LintResult } from '@openarch3d/validate';
 
 /** One change made by hand. Coordinates are never sent: only which thing moved, and how far. */
 export type PlanEdit =

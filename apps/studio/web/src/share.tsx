@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api, type Project } from './api.js';
+import { useConfirm } from './confirm.js';
 import { Brand } from './main.js';
+import { ThemeSwitch } from './theme-switch.js';
 
 const SQFT_PER_M2 = 10.7639;
 
@@ -9,6 +11,7 @@ export function ShareCard({ project }: { project: Project }) {
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
   const [link, setLink] = useState('');
   const [error, setError] = useState('');
+  const [confirm, confirmDialog] = useConfirm();
   useEffect(() => {
     api(`/projects/${project.id}/share`)
       .then((result) => setExpiresAt(result.share?.expiresAt ?? null))
@@ -26,13 +29,21 @@ export function ShareCard({ project }: { project: Project }) {
     }
   };
   const withdraw = async () => {
-    await api(`/projects/${project.id}/share`, undefined, 'DELETE');
-    setExpiresAt(null);
-    setLink('');
+    const yes = await confirm({ title: 'Withdraw the share link?', message: 'The link stops working at once for everyone you sent it to. You can make a new link later, but you will have to send it again.', action: 'Withdraw link', danger: true });
+    if (!yes) return;
+    setError('');
+    try {
+      await api(`/projects/${project.id}/share`, undefined, 'DELETE');
+      setExpiresAt(null);
+      setLink('');
+    } catch (failure) {
+      setError((failure as Error).message);
+    }
   };
 
   return (
     <div className="card">
+      {confirmDialog}
       <h2>Share with an architect or builder</h2>
       <p className="muted small">A private link to view the plans and walkthrough, and download the drawings, with no account. It does not show your chat or marketing details. A licensed professional must review any plan before construction.</p>
       {link && (
@@ -90,7 +101,9 @@ export function SharedPage({ token, go }: { token: string; go: (to: string) => v
     <>
       <header className="topbar">
         <Brand go={go} />
-        <span className="muted small">Shared project, view only</span>
+        <span className="muted small topbar-text">Shared project, view only</span>
+        <span className="spacer" />
+        <ThemeSwitch />
       </header>
       <main className="shared">
         <h1>{data.title}</h1>

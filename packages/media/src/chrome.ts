@@ -71,8 +71,9 @@ export async function withChrome<T>(chromePath: string, work: (page: ChromePage)
     chromePath,
     [
       '--headless=new',
-      '--use-angle=swiftshader',
+      // The graphics card if there is one, which is many times faster. Otherwise software graphics.
       '--enable-unsafe-swiftshader',
+      '--ignore-gpu-blocklist',
       '--no-first-run',
       '--disable-extensions',
       '--mute-audio',

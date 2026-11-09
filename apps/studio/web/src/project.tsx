@@ -1,9 +1,12 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, sendMessage, TOOL_LABELS, type Message, type Project, type Status } from './api.js';
+import { parseChatText, type ChatInline } from './chat-text.js';
+import { useConfirm } from './confirm.js';
 import { EditTab } from './editor.js';
 import { Brand } from './main.js';
 import { MarketingTab } from './marketing.js';
 import { ShareCard } from './share.js';
+import { ThemeSwitch } from './theme-switch.js';
 
 const Viewer3D = lazy(() => import('./viewer.js'));
 
@@ -40,6 +43,44 @@ function Steps({ steps }: { steps: Step[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+function Inline({ parts }: { parts: ChatInline[] }) {
+  return (
+    <>
+      {parts.map((part, i) => (part.bold ? <strong key={i}>{part.text}</strong> : part.italic ? <em key={i}>{part.text}</em> : <Fragment key={i}>{part.text}</Fragment>))}
+    </>
+  );
+}
+
+function AssistantText({ text }: { text: string }) {
+  return (
+    <div className="chat-text">
+      {parseChatText(text).map((block, i) => {
+        if (block.kind === 'list') {
+          const List = block.ordered ? 'ol' : 'ul';
+          return (
+            <List key={i}>
+              {block.items.map((item, j) => (
+                <li key={j}>
+                  <Inline parts={item} />
+                </li>
+              ))}
+            </List>
+          );
+        }
+        return block.kind === 'heading' ? (
+          <p key={i} className="chat-heading">
+            <Inline parts={block.parts} />
+          </p>
+        ) : (
+          <p key={i}>
+            <Inline parts={block.parts} />
+          </p>
+        );
+      })}
+    </div>
   );
 }
 
@@ -114,11 +155,11 @@ function Chat({ project, onPlanChanged, onProject }: { project: Project; onPlanC
   return (
     <section className="chat" aria-label="Conversation">
       <div className="messages">
-        {messages?.length === 0 && !busy && <p className="muted">Describe the building you want, or ask for a change to this plan.</p>}
+        {messages?.length === 0 && !busy && <p className="muted">Tell me about the home you have in mind, or ask me anything about it.</p>}
         {messages?.map((message) => (
           <Fragment key={message.id}>
             {message.content.tools && message.content.tools.length > 0 && <Steps steps={message.content.tools.map((tool) => ({ name: tool.name, state: tool.ok ? 'ok' : 'failed' }))} />}
-            <div className={`message ${message.role}`}>{message.content.text}</div>
+            <div className={`message ${message.role}`}>{message.role === 'assistant' ? <AssistantText text={message.content.text} /> : message.content.text}</div>
           </Fragment>
         ))}
         {steps.length > 0 && <Steps steps={steps} />}
@@ -140,7 +181,7 @@ function Chat({ project, onPlanChanged, onProject }: { project: Project; onPlanC
           aria-label="Your message"
           rows={1}
           value={text}
-          placeholder="Ask for a change, a tour, a PDF…"
+          placeholder="Ask a question or request a change…"
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) submit(e);
@@ -318,7 +359,12 @@ function TourTab({ project, version }: { project: Project; version: number }) {
   // The tour runs sandboxed and cannot reach the server, so this page saves its material choices.
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      if (event.source !== frame.current?.contentWindow || event.data?.type !== 'tour-patch') return;
+      if (event.source !== frame.current?.contentWindow) return;
+      if (event.data?.type === 'tour-ready') {
+        api('/metrics/tour', { seconds: event.data.seconds, preset: event.data.preset }).catch(() => undefined);
+        return;
+      }
+      if (event.data?.type !== 'tour-patch') return;
       api(`/projects/${project.id}/finish`, { op: event.data.op })
         .then(() => setSaved('Material saved to your project.'))
         .catch((error: Error) => setSaved(error.message));
@@ -332,7 +378,7 @@ function TourTab({ project, version }: { project: Project; version: number }) {
   if (tour.error) return <div className="placeholder">{tour.error}</div>;
   return (
     <>
-      <iframe ref={frame} className="frame" title="Walkthrough" src={tour.url} sandbox="allow-scripts allow-pointer-lock" />
+      <iframe ref={frame} className="frame" title="Walkthrough" src={tour.url} sandbox="allow-scripts allow-pointer-lock" onLoad={() => frame.current?.focus()} />
       <div className="frame-bar">
         <button className={`button ${mode === 'free' ? 'primary' : ''}`} onClick={() => setMode('free')}>
           Walk
@@ -353,7 +399,7 @@ function TourTab({ project, version }: { project: Project; version: number }) {
 const money = (value: number, currency: string) => `${currency} ${value.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 
 const EXPORTS = [
-  ['drawing', 'Drawing set', 'A3 sheets at 1:100, with dimensions, for a contractor.'],
+  ['drawing', 'Drawing set', 'Sheets at 1:100 with dimensions, for a contractor. A3, or A1 for a large home.'],
   ['deck', 'Client deck', 'Plans, materials, areas and cost, for a client.'],
   ['spec', 'Spec book', 'Door, window, finish and service schedules.'],
 ] as const;
@@ -468,6 +514,8 @@ export function ProjectPage({ id, tab, go, status }: { id: string; tab: string; 
   const [project, setProject] = useState<Project | null>(null);
   const [missing, setMissing] = useState(false);
   const [version, setVersion] = useState(0);
+  const [deleteError, setDeleteError] = useState('');
+  const [confirm, confirmDialog] = useConfirm();
 
   const load = useCallback(() => {
     api<{ project: Project }>(`/projects/${id}`)
@@ -492,9 +540,19 @@ export function ProjectPage({ id, tab, go, status }: { id: string; tab: string; 
   if (!project) return <div className="placeholder">Loading…</div>;
 
   const remove = async () => {
-    if (!confirm(`Delete "${project.title}"? This cannot be undone.`)) return;
-    await api(`/projects/${project.id}`, undefined, 'DELETE');
-    go('/');
+    const yes = await confirm({
+      title: 'Delete this project?',
+      message: `"${project.title}" and its chat will be deleted, and its share link will stop working. You cannot undo this.`,
+      action: 'Delete project',
+      danger: true,
+    });
+    if (!yes) return;
+    try {
+      await api(`/projects/${project.id}`, undefined, 'DELETE');
+      go('/');
+    } catch (failure) {
+      setDeleteError(`The project could not be deleted: ${(failure as Error).message}`);
+    }
   };
   const full = tab === '3d' || tab === 'tour';
 
@@ -502,14 +560,19 @@ export function ProjectPage({ id, tab, go, status }: { id: string; tab: string; 
     <div className="project">
       <header className="topbar">
         <Brand go={go} />
-        <span className="muted small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {project.title}
-        </span>
+        <span className="muted small topbar-text">{project.title}</span>
         <span className="spacer" />
-        <button className="button quiet" onClick={remove}>
+        <ThemeSwitch />
+        <button className="button quiet" onClick={() => void remove()}>
           Delete
         </button>
+        {confirmDialog}
       </header>
+      {deleteError && (
+        <p className="notice bad" role="alert" style={{ margin: 0, borderRadius: 0 }}>
+          {deleteError}
+        </p>
+      )}
       <div className="workspace">
         <Chat project={project} onPlanChanged={onPlanChanged} onProject={load} />
         <section className="panel" aria-label="Results">

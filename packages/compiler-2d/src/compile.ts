@@ -1,4 +1,4 @@
-import type { BuildingSpec, Issue, Level } from '@project/spec';
+import type { BuildingSpec, Issue, Level } from '@openarch3d/spec';
 import { placeOpenings } from './openings.js';
 import { deriveRooms, traceFaces } from './rooms.js';
 import type { Layout2D } from './types.js';

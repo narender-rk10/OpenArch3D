@@ -4,11 +4,12 @@ import { join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import type { MediaEngine } from '@project/media';
-import { ENV_PREFIX, newId, PACKAGE_NAME, SpecError } from '@project/spec';
+import type { MediaEngine } from '@openarch3d/media';
+import { ENV_PREFIX, newId, PACKAGE_NAME, SpecError } from '@openarch3d/spec';
 import { z } from 'zod';
 import { loadSigningKey } from './handoff.js';
 import { llmFromEnv, SamplingLlm, type Llm } from './llm.js';
+import { createBlenderProvider, createRenderClient, type RenderClient } from '@openarch3d/render-client';
 import { ArtifactStore, FileSpecStore, JobQueue, type SpecStore } from './store.js';
 import { callTool, TOOLS, type OutputRecord, type ToolContext } from './tools.js';
 
@@ -21,6 +22,7 @@ export interface RouterOptions {
   specs: SpecStore;
   artifacts: ArtifactStore;
   jobs: JobQueue;
+  render?: RenderClient | null;
   signingKey: string;
   editorUrl: string;
   tourBundle: () => Promise<string>;
@@ -56,6 +58,7 @@ export function createMcpServer(options: RouterOptions): Server {
       specs: options.specs,
       artifacts: options.artifacts,
       jobs: options.jobs,
+      render: options.render,
       signingKey: options.signingKey,
       editorUrl: options.editorUrl,
       tourBundle: options.tourBundle,
@@ -180,6 +183,7 @@ export function routerOptions(config: BootConfig, tourBundle: () => Promise<stri
     specs: new FileSpecStore(config.dataDir),
     artifacts: new ArtifactStore(join(config.dataDir, 'artifacts'), config.publicUrl, config.signingKey),
     jobs: new JobQueue(),
+    render: env[`${ENV_PREFIX}BLENDER_PATH`] ? createRenderClient(createBlenderProvider({ blenderPath: env[`${ENV_PREFIX}BLENDER_PATH`]!, workDir: join(config.dataDir, 'renders') })) : null,
     signingKey: config.signingKey,
     editorUrl: config.editorUrl,
     tourBundle,

@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { decode, encode } from '@msgpack/msgpack';
-import { ENV_PREFIX, SpecError, validateSpec, type BuildingSpec } from '@project/spec';
+import { ENV_PREFIX, SpecError, validateSpec, type BuildingSpec } from '@openarch3d/spec';
 
 /** F-081's budget for a link that fits in a URL fragment. */
 export const FRAGMENT_BUDGET = 2000;

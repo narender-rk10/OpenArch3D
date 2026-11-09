@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { area, compilePlan, pointInPolygon } from '@project/compiler-2d';
-import { canonicalJson, validateSpec, type BuildingSpec, type RoomProgram } from '@project/spec';
-import { lintPlan } from '@project/validate';
+import { area, compilePlan, pointInPolygon } from '@openarch3d/compiler-2d';
+import { canonicalJson, validateSpec, type BuildingSpec, type RoomProgram } from '@openarch3d/spec';
+import { lintPlan } from '@openarch3d/validate';
 import { describe, expect, it } from 'vitest';
 import { solveLayout } from '../src/index.js';
 

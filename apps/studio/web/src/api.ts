@@ -93,6 +93,7 @@ export const TOOL_LABELS: Record<string, string> = {
   get_render: 'Checking on a job',
   compose_video: 'Starting the video',
   create_marketing: 'Making the marketing file',
+  create_pictures: 'Making realistic pictures',
   get_spec: 'Reading the current plan',
   update_spec: 'Updating the plan',
 };

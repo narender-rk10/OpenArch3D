@@ -1,4 +1,4 @@
-import { SpecError } from '@project/spec';
+import { SpecError } from '@openarch3d/spec';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultFurnishing, localBackend, localItem, materialFor, resolve, roomDefaults, search, setCatalogBackend } from '../src/index.js';
 

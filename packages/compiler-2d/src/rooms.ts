@@ -1,4 +1,4 @@
-import { isEndpoint, relateSegments, segmentLength, type Issue, type Level, type Point, type Room, type RoomProgram, type Wall } from '@project/spec';
+import { isEndpoint, relateSegments, segmentLength, type Issue, type Level, type Point, type Room, type RoomProgram, type Wall } from '@openarch3d/spec';
 import { area, minWidth, normalizePolygon, pointInPolygon, sharedLength, signedArea } from './geometry.js';
 import type { Polygon, WallPoly } from './types.js';
 

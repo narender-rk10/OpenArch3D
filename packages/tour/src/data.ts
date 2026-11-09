@@ -1,8 +1,8 @@
-import { materialFor, SWATCHES, type Material } from '@project/assets';
-import { centroid, dimension, openingSides, pointInPolygon, resolveRef, type Layout2D } from '@project/compiler-2d';
-import { extractColliders } from '@project/compiler-3d/colliders';
-import type { SceneGraph } from '@project/compiler-3d';
-import type { BuildingSpec, Point } from '@project/spec';
+import { materialFor, SWATCHES, type Material } from '@openarch3d/assets';
+import { centroid, dimension, openingSides, pointInPolygon, resolveRef, type Layout2D } from '@openarch3d/compiler-2d';
+import { extractColliders } from '@openarch3d/compiler-3d/colliders';
+import type { SceneGraph } from '@openarch3d/compiler-3d';
+import type { BuildingSpec, Point } from '@openarch3d/spec';
 import type { TourData, TourLevel, TourLink } from './core.js';
 
 const LABEL_FALLBACK_MATERIAL = 'oak-floor';
@@ -85,5 +85,8 @@ export function buildTourData(spec: BuildingSpec, scene: SceneGraph): TourData {
     colliders: extractColliders(scene),
     materials,
     swatches: { floor: SWATCHES.floor, ceiling: SWATCHES.ceiling },
+    ...(spec.decor?.objects?.length
+      ? { objects: spec.decor.objects.map(({ src, levelId, position, rotation, scale, model }) => ({ src, levelId, position, rotation, scale, model })) }
+      : {}),
   };
 }

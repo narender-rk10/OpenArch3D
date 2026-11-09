@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canonicalJson } from '@project/spec';
+import { canonicalJson } from '@openarch3d/spec';
 import { describe, expect, it } from 'vitest';
 import { compilePlan, renderLevelSVG, toDXF } from '../src/index.js';
 import { fixtureNames, load } from './helpers.js';

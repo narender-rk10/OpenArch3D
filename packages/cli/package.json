@@ -1,0 +1,25 @@
+{
+  "name": "@openarch3d/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "openarch3d": "./bin/project.mjs"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@openarch3d/assets": "workspace:*",
+    "@openarch3d/compiler-2d": "workspace:*",
+    "@openarch3d/compiler-3d": "workspace:*",
+    "@openarch3d/compiler-pdf": "workspace:*",
+    "@openarch3d/solver": "workspace:*",
+    "@openarch3d/spec": "workspace:*",
+    "@openarch3d/tour": "workspace:*",
+    "@openarch3d/validate": "workspace:*",
+    "esbuild": "0.28.2",
+    "tsx": "4.23.15",
+    "zod": "4.6.7"
+  }
+}

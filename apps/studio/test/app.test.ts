@@ -1,8 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Database } from '@project/db';
-import { ArtifactStore, GatewayLlm, NoLlm, type ChatLlm, type ChatMessage, type ChatReply, type Llm } from '@project/mcp-router';
+import { Accounts, Database, PgSpecStore, Projects } from '@openarch3d/db';
+import { ArtifactStore, GatewayLlm, handoffLink, NoLlm, type ChatLlm, type ChatMessage, type ChatReply, type Llm } from '@openarch3d/mcp-router';
+import { newId, parseSpec, type BuildingSpec } from '@openarch3d/spec';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp, hashPassword, verifyPassword, type StudioDeps } from '../server/index.js';
 
@@ -62,6 +64,25 @@ afterAll(async () => {
 beforeEach(() => {
   model = new StubModel();
   app = createApp(deps());
+});
+
+describe('the address the app is opened on', () => {
+  const open = (publicUrl: string | undefined, host: string, method = 'GET') =>
+    createApp(deps({ publicUrl })).request('/projects/1?tab=tour', { method, headers: { host } });
+
+  it('moves localhost to the address generated files use, so tours are not blocked', async () => {
+    const response = await open('http://127.0.0.1:3200', 'localhost:3200');
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe('http://127.0.0.1:3200/projects/1?tab=tour');
+  });
+
+  it('leaves everything else where it is', async () => {
+    expect((await open('http://127.0.0.1:3200', '127.0.0.1:3200')).status).not.toBe(302);
+    expect((await open('http://127.0.0.1:3200', 'localhost:5173')).status).not.toBe(302);
+    expect((await open('http://127.0.0.1:3200', 'localhost:3200', 'POST')).status).not.toBe(302);
+    expect((await open('https://example.com', 'localhost:3200')).status).not.toBe(302);
+    expect((await open(undefined, 'localhost:3200')).status).not.toBe(302);
+  });
 });
 
 /** A browser's cookie jar, for one user. */
@@ -397,6 +418,10 @@ describe('range requests on files', () => {
 describe('F-144 F-148 F-149 marketing, hand edits and sharing', () => {
   const FAKE_MEDIA: any = {
     video: async () => new Uint8Array([0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70]),
+    ad: async (_html: string, opts: unknown) => {
+      FAKE_MEDIA.lastAd = opts;
+      return new Uint8Array([0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70]);
+    },
     photos: async (_html: string, requests: { label: string }[]) => requests.map((request) => ({ label: request.label, jpeg: new Uint8Array([1]) })),
     pdf: async () => new TextEncoder().encode('%PDF-fake'),
     png: async () => new Uint8Array([1]),
@@ -465,6 +490,21 @@ describe('F-144 F-148 F-149 marketing, hand edits and sharing', () => {
     expect(outputs.filter((output: any) => output.format === 'flyer')).toHaveLength(1);
   });
 
+  it('makes a video advert with the facts of the plan and a call to action for the advertiser', async () => {
+    await mediaApp.request(`/api/projects/${projectId}/marketing`, json({ headline: 'A bright home', audience: 'builder', businessName: 'Acme Homes', phone: '+91 90000 00000' }, 'PUT'));
+    expect((await finish(await mediaApp.request(`/api/projects/${projectId}/video`, json({ aspect: '1:1', templateId: 'ad-15' })))).status).toBe('succeeded');
+    const ad = FAKE_MEDIA.lastAd;
+    expect(ad).toMatchObject({ aspect: '1:1', headline: 'A bright home', closing: { brand: 'Acme Homes', callToAction: 'Book a site visit', lines: ['+91 90000 00000'] } });
+    expect(ad.shots[0]).toMatchObject({ kind: 'title', shot: { kind: 'orbit' } });
+    expect(ad.facts).toContain('1 Bedroom');
+    const { outputs } = await (await mediaApp.request(`/api/projects/${projectId}/marketing`, get())).json();
+    expect(outputs.map((output: any) => output.format)).toContain('ad-15 1:1');
+    // Wording that contradicts the plan is refused before anything is recorded.
+    await mediaApp.request(`/api/projects/${projectId}/marketing`, json({ headline: 'A grand 4 BHK villa' }, 'PUT'));
+    expect((await mediaApp.request(`/api/projects/${projectId}/video`, json({ aspect: '1:1', templateId: 'ad-15' }))).status).toBe(400);
+    await mediaApp.request(`/api/projects/${projectId}/marketing`, json({}, 'PUT'));
+  });
+
   it('says what is missing when the server has no Chrome', async () => {
     const noChrome = createApp({ db, llm: model, llmConfigured: true, artifacts, signingKey: 'k'.repeat(32), tourBundle: async () => '', media: null, log: () => undefined });
     const { job } = await (await noChrome.request(`/api/projects/${projectId}/video`, json({ aspect: '16:9' }))).json();
@@ -531,5 +571,224 @@ describe('F-144 F-148 F-149 marketing, hand edits and sharing', () => {
 
   it('a made-up share token opens nothing', async () => {
     expect((await mediaApp.request('/api/shared/not-a-real-token')).status).toBe(404);
+  });
+});
+
+describe('F-132 metrics endpoint', () => {
+  const VALID = /^(# (HELP|TYPE) .+|[a-z_]+(\{.*\})? [0-9.e+-]+)$/;
+
+  it('returns Prometheus text on a local address', async () => {
+    const local = createApp(deps({ publicUrl: 'http://127.0.0.1:3200' }));
+    const response = await local.request('http://127.0.0.1:3200/metrics');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('text/plain; version=0.0.4');
+    const text = await response.text();
+    for (const line of text.trimEnd().split('\n')) expect(line).toMatch(VALID);
+    expect(text).toContain('# TYPE tour_load_seconds histogram');
+  });
+
+  it('looks absent on a public address with no token', async () => {
+    const hosted = createApp(deps({ publicUrl: 'https://studio.example.com' }));
+    expect((await hosted.request('https://studio.example.com/metrics')).status).toBe(404);
+  });
+
+  it('needs the token when one is set', async () => {
+    const hosted = createApp(deps({ publicUrl: 'https://studio.example.com', metricsToken: 'scrape-me' }));
+    const url = 'https://studio.example.com/metrics';
+    expect((await hosted.request(url)).status).toBe(404);
+    expect((await hosted.request(url, { headers: { authorization: 'Bearer wrong' } })).status).toBe(404);
+    expect((await hosted.request(url, { headers: { authorization: 'Bearer scrape-me' } })).status).toBe(200);
+  });
+
+  it('accepts a tour load time only from someone signed in, and only a sensible one', async () => {
+    const local = createApp(deps());
+    const send = (body: unknown, cookie?: string) => local.request('/api/metrics/tour', { method: 'POST', headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body) });
+    expect((await send({ seconds: 2, preset: 'desktop' })).status).toBe(401);
+    const signup = await local.request('/api/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'metrics@example.com', password: 'a-long-enough-password' }) });
+    const cookie = signup.headers.get('set-cookie')!.split(';')[0]!;
+    expect((await send({ seconds: 2, preset: 'desktop' }, cookie)).status).toBe(200);
+    expect((await send({ seconds: 2, preset: 'made-up' }, cookie)).status).toBe(400);
+    expect((await send({ seconds: 1e9, preset: 'desktop' }, cookie)).status).toBe(400);
+  });
+});
+
+describe('F-082 the Pascal editor routes', () => {
+  const json = (body: unknown, cookie: string) => ({ method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
+
+  async function setUp(email: string) {
+    const local = createApp(deps({ signingKey: 'key' }));
+    const signup = await local.request('/api/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'a-long-enough-password' }) });
+    const cookie = signup.headers.get('set-cookie')!.split(';')[0]!;
+    const { project } = (await (await local.request('/api/projects', json({ title: 'Home', region: 'generic' }, cookie))).json()) as { project: { id: string } };
+    const account = await new Accounts(db).findSession(createHash('sha256').update(cookie.split('=')[1]!).digest('hex'));
+    const spec = parseSpec(JSON.parse(readFileSync(join('examples', '03-2br-90m2', 'spec.json'), 'utf8')));
+    const specId = newId();
+    const owned = { ...spec, specId };
+    await new PgSpecStore(db).put(account!.orgId, { spec: owned, furniture: {} });
+    await new Projects(db).setSpec(account!.orgId, project.id, specId);
+    return { local, cookie, id: project.id, spec: owned, orgId: account!.orgId };
+  }
+
+  const windowIn = (spec: BuildingSpec) => spec.levels[0]!.openings.findIndex((opening) => opening.kind === 'window');
+  const widthPatch = (spec: BuildingSpec, width: number) => [{ op: 'replace', path: `/levels/0/openings/${windowIn(spec)}/width`, value: width }];
+
+  it('opens a plan as a scene', async () => {
+    const { local, cookie, id, spec } = await setUp('pascal-open@example.com');
+    const body = (await (await local.request(`/api/projects/${id}/pascal`, { headers: { cookie } })).json()) as any;
+    expect(body.spec.specId).toBe(spec.specId);
+    expect(body.scene.nodes[`wall_${spec.levels[0]!.walls[0]!.wallId}`]).toMatchObject({ type: 'wall' });
+  });
+
+  describe('models', () => {
+    const glb = () => {
+      const bytes = new Uint8Array(40);
+      bytes.set(new TextEncoder().encode('glTF'));
+      bytes[4] = 2;
+      return bytes;
+    };
+    const signUp = async (local: ReturnType<typeof createApp>, email: string) => {
+      const signup = await local.request('/api/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'a-long-enough-password' }) });
+      return signup.headers.get('set-cookie')!.split(';')[0]!;
+    };
+    const standIn = () => ({ start: async () => 'task-1', check: async () => ({ status: 'done' as const, glbUrl: 'https://cdn.test/a.glb' }), download: async () => glb() });
+
+    it('keeps an upload to its own organization, and refuses what is not a GLB', async () => {
+      const local = createApp(deps({ signingKey: 'key' }));
+      const [mine, theirs] = [await signUp(local, 'model-a@example.com'), await signUp(local, 'model-b@example.com')];
+      const refused = await local.request('/api/objects?name=x.glb', { method: 'POST', headers: { cookie: mine }, body: new Uint8Array(40) });
+      expect(refused.status).toBe(400);
+      const added = (await (await local.request('/api/objects?name=My%20Cat.glb', { method: 'POST', headers: { cookie: mine }, body: glb() })).json()) as { object: { url: string; name: string } };
+      expect(added.object.name).toBe('my cat');
+      expect((await local.request(added.object.url, { headers: { cookie: mine } })).status).toBe(200);
+      expect((await local.request(added.object.url, { headers: { cookie: theirs } })).status).toBe(404);
+      expect(((await (await local.request('/api/objects', { headers: { cookie: theirs } })).json()) as { objects: unknown[] }).objects).toEqual([]);
+    });
+
+    it('says AI models are not set up when there is no key', async () => {
+      const local = createApp(deps({ signingKey: 'key' }));
+      const cookie = await signUp(local, 'model-c@example.com');
+      expect(((await (await local.request('/api/objects', { headers: { cookie } })).json()) as { canGenerate: boolean }).canGenerate).toBe(false);
+      expect((await local.request('/api/objects/generate', json({ prompt: 'a cat' }, cookie))).status).toBe(503);
+    });
+
+    it('makes an AI model, only its owner can collect it, and the daily limit holds', async () => {
+      const local = createApp(deps({ signingKey: 'key', modelGenerator: standIn(), modelDailyLimit: 1 }));
+      const [mine, theirs] = [await signUp(local, 'model-d@example.com'), await signUp(local, 'model-e@example.com')];
+      expect((await local.request('/api/objects/generate', json({ prompt: 'x' }, mine))).status).toBe(400);
+      const task = (await (await local.request('/api/objects/generate', json({ prompt: 'A tabby cat!' }, mine))).json()) as { token: string; name: string };
+      expect(task.name).toBe('a-tabby-cat');
+      const query = `token=${encodeURIComponent(task.token)}&name=${task.name}`;
+      expect((await local.request(`/api/objects/generate/status?${query}`, { headers: { cookie: theirs } })).status).toBe(404);
+      const done = (await (await local.request(`/api/objects/generate/status?${query}`, { headers: { cookie: mine } })).json()) as { object: { name: string } };
+      expect(done.object.name).toBe('a tabby cat');
+      expect((await local.request('/api/objects/generate', json({ prompt: 'a second cat' }, mine))).status).toBe(429);
+    });
+
+    it('does not count a model the service refused to start', async () => {
+      const local = createApp(deps({ signingKey: 'key', modelDailyLimit: 1, modelGenerator: { ...standIn(), start: async () => { throw new Error('The AI model service account is out of credits.'); } } }));
+      const cookie = await signUp(local, 'model-f@example.com');
+      for (let i = 0; i < 2; i++) {
+        const response = await local.request('/api/objects/generate', json({ prompt: 'a cat' }, cookie));
+        expect(response.status).toBe(502);
+        expect(((await response.json()) as { error: { message: string } }).error.message).toMatch(/out of credits/);
+      }
+    });
+
+    it('keeps placed furniture when only the looks change', async () => {
+      const { local, cookie, id, spec, orgId } = await setUp('model-g@example.com');
+      const furniture = { 'room-a': { levelId: spec.levels[0]!.levelId, placed: [] } };
+      await new PgSpecStore(db).put(orgId, { spec, furniture });
+      const patch = [{ op: 'add', path: '/decor', value: { wallColors: { [spec.levels[0]!.walls[0]!.wallId]: { a: '#112233' } } } }];
+      expect((await local.request(`/api/projects/${id}/pascal`, json({ base: spec, patch }, cookie))).status).toBe(200);
+      const saved = await new PgSpecStore(db).get(orgId, spec.specId);
+      expect(saved!.spec.decor?.wallColors).toBeDefined();
+      expect(saved!.furniture).toEqual(furniture);
+    });
+  });
+
+  it('saves a good edit and recompiles it', async () => {
+    const { local, cookie, id, spec, orgId } = await setUp('pascal-save@example.com');
+    const width = spec.levels[0]!.openings[windowIn(spec)]!.width - 0.1;
+    const response = await local.request(`/api/projects/${id}/pascal`, json({ base: spec, patch: widthPatch(spec, width) }, cookie));
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as any).lint.passed).toBe(true);
+    const saved = await new PgSpecStore(db).get(orgId, spec.specId);
+    expect(saved!.spec.levels[0]!.openings[windowIn(spec)]!.width).toBeCloseTo(width);
+  });
+
+  it('refuses an edit that breaks the plan, and saves nothing', async () => {
+    const { local, cookie, id, spec, orgId } = await setUp('pascal-refuse@example.com');
+    const door = spec.levels[0]!.openings.findIndex((opening) => opening.kind === 'door');
+    const response = await local.request(`/api/projects/${id}/pascal`, json({ base: spec, patch: [{ op: 'replace', path: `/levels/0/openings/${door}/width`, value: 0.3 }] }, cookie));
+    expect(response.status).toBe(422);
+    const saved = await new PgSpecStore(db).get(orgId, spec.specId);
+    expect(saved!.spec.levels[0]!.openings[door]!.width).toBe(spec.levels[0]!.openings[door]!.width);
+  });
+
+  it('asks about a clash with a change made elsewhere, and saves only when told to', async () => {
+    const { local, cookie, id, spec, orgId } = await setUp('pascal-clash@example.com');
+    const index = windowIn(spec);
+    const original = spec.levels[0]!.openings[index]!.width;
+    const elsewhere = structuredClone(spec);
+    elsewhere.levels[0]!.openings[index]!.width = original - 0.2;
+    await new PgSpecStore(db).put(orgId, { spec: elsewhere, furniture: {} });
+
+    const first = await local.request(`/api/projects/${id}/pascal`, json({ base: spec, patch: widthPatch(spec, original - 0.1) }, cookie));
+    expect(first.status).toBe(409);
+    expect(((await first.json()) as any).conflicts[0].path).toContain('width');
+    expect((await new PgSpecStore(db).get(orgId, spec.specId))!.spec.levels[0]!.openings[index]!.width).toBeCloseTo(original - 0.2);
+
+    const forced = await local.request(`/api/projects/${id}/pascal`, json({ base: spec, patch: widthPatch(spec, original - 0.1), force: true }, cookie));
+    expect(forced.status).toBe(200);
+    expect((await new PgSpecStore(db).get(orgId, spec.specId))!.spec.levels[0]!.openings[index]!.width).toBeCloseTo(original - 0.1);
+  });
+
+  it('merges a change elsewhere that does not clash', async () => {
+    const { local, cookie, id, spec, orgId } = await setUp('pascal-merge@example.com');
+    const windows = spec.levels[0]!.openings.flatMap((opening, index) => (opening.kind === 'window' ? [index] : []));
+    const elsewhere = structuredClone(spec);
+    elsewhere.levels[0]!.openings[windows[0]!]!.width -= 0.1;
+    await new PgSpecStore(db).put(orgId, { spec: elsewhere, furniture: {} });
+    const mineWidth = spec.levels[0]!.openings[windows[1]!]!.width - 0.1;
+    const response = await local.request(`/api/projects/${id}/pascal`, json({ base: spec, patch: [{ op: 'replace', path: `/levels/0/openings/${windows[1]}/width`, value: mineWidth }] }, cookie));
+    expect(response.status).toBe(200);
+    const saved = (await new PgSpecStore(db).get(orgId, spec.specId))!.spec.levels[0]!.openings;
+    expect(saved[windows[0]!]!.width).toBeCloseTo(elsewhere.levels[0]!.openings[windows[0]!]!.width);
+    expect(saved[windows[1]!]!.width).toBeCloseTo(mineWidth);
+  });
+
+  it('refuses a base from another plan, and another account cannot open this one', async () => {
+    const { local, cookie, id, spec } = await setUp('pascal-owner@example.com');
+    const other = { ...spec, specId: newId() };
+    expect((await local.request(`/api/projects/${id}/pascal`, json({ base: other, patch: [] }, cookie))).status).toBe(400);
+    const stranger = await setUp('pascal-stranger@example.com');
+    expect((await local.request(`/api/projects/${id}/pascal`, { headers: { cookie: stranger.cookie } })).status).toBe(404);
+    expect((await local.request(`/api/projects/${id}/pascal`)).status).toBe(401);
+  });
+
+  it('F-101: a signed link finds the project, and only for its owner', async () => {
+    const { local, cookie, id, spec } = await setUp('pascal-link@example.com');
+    const { url } = handoffLink('http://x/editor/', spec, 'key');
+    const fragment = url.slice(url.indexOf('#') + 1);
+    const opened = await local.request('/api/pascal/open', json({ fragment }, cookie));
+    expect(((await opened.json()) as any).projectId).toBe(id);
+    expect((await local.request('/api/pascal/open', json({ fragment: `${fragment}x` }, cookie))).status).toBe(404);
+    const stranger = await setUp('pascal-link2@example.com');
+    expect((await local.request('/api/pascal/open', json({ fragment }, stranger.cookie))).status).toBe(404);
+  });
+
+  it('serves the page under its own security rules, and refuses paths outside its folder', async () => {
+    const page = join(dir, 'pascal-page');
+    mkdirSync(join(page, 'icons'), { recursive: true });
+    writeFileSync(join(page, 'index.html'), '<title>3D editor</title>');
+    writeFileSync(join(page, 'icons', 'a.svg'), '<svg/>');
+    writeFileSync(join(dir, 'secret.txt'), 'secret');
+    const local = createApp(deps({ editorDir: page }));
+    const html = await local.request('/editor/some-project');
+    expect(await html.text()).toContain('3D editor');
+    expect(html.headers.get('content-security-policy')).toContain("'wasm-unsafe-eval'");
+    expect((await local.request('/icons/a.svg')).headers.get('content-type')).toBe('image/svg+xml');
+    expect(await (await local.request('/editor/..%2Fsecret.txt')).text()).not.toContain('secret');
+    expect((await createApp(deps()).request('/editor/x')).status).toBe(404);
   });
 });

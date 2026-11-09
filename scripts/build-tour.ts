@@ -4,12 +4,12 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resolve as resolvePath } from 'node:path';
-import { defaultFurnishing, localItem } from '@project/assets';
-import { compilePlan } from '@project/compiler-2d';
-import { addFurniture, buildBuilding, exportGLB, placeFurniture } from '@project/compiler-3d';
-import { parseSpec, type BuildingSpec } from '@project/spec';
-import { buildTourData } from '@project/tour/data';
-import { standaloneHtml } from '@project/tour/standalone';
+import { defaultFurnishing, localItem } from '@openarch3d/assets';
+import { compilePlan } from '@openarch3d/compiler-2d';
+import { addFurniture, buildBuilding, exportGLB, placeFurniture } from '@openarch3d/compiler-3d';
+import { parseSpec, type BuildingSpec } from '@openarch3d/spec';
+import { buildTourData } from '@openarch3d/tour/data';
+import { standaloneHtml } from '@openarch3d/tour/standalone';
 import { build } from 'esbuild';
 
 export async function buildBundle(): Promise<string> {

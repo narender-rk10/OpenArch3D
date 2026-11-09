@@ -1,4 +1,4 @@
-import type { Level, Opening, Point, RoomProgram, RoomType, Wall } from '@project/spec';
+import type { Level, Opening, Point, RoomProgram, RoomType, Wall } from '@openarch3d/spec';
 import { EXTERIOR_THICKNESS, INTERIOR_THICKNESS, type Cell, type LevelPlan } from './candidates.js';
 
 const round = (value: number) => Math.round(value * 1000) / 1000;

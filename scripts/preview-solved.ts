@@ -2,9 +2,9 @@
 //   tsx --conditions=workspace-source scripts/preview-solved.ts <fixture> <outDir>
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { areaSchedule, compilePlan, renderLevelSVG } from '@project/compiler-2d';
-import type { BuildingSpec } from '@project/spec';
-import { solveLayout } from '@project/solver';
+import { areaSchedule, compilePlan, renderLevelSVG } from '@openarch3d/compiler-2d';
+import type { BuildingSpec } from '@openarch3d/spec';
+import { solveLayout } from '@openarch3d/solver';
 
 const [fixture, outDir] = process.argv.slice(2);
 if (!fixture || !outDir) {

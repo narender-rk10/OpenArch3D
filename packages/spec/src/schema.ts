@@ -93,6 +93,41 @@ export const LevelSchema = z.strictObject({
   openings: z.array(OpeningSchema),
 });
 
+const HexColorSchema = z.string().regex(/^#[0-9a-f]{6}$/i, 'must be a colour such as #a1b2c3');
+const Vector3Schema = z.tuple([finite, finite, finite]);
+/** An object file is an address on this site, or in the editor's own furniture library. */
+const OBJECT_SRC = /^(https:\/\/byrpxoiotywskoojsrzd\.supabase\.co\/storage\/v1\/object\/public\/items\/|https?:\/\/[^/]+\/api\/objects\/)/;
+const MAX_EDITOR_LAYER_CHARS = 2_000_000;
+
+/** One thing standing in the home, such as a sofa, a person or a pet. Coordinates: +x east, +y up, +z south, from the level's floor. */
+export const DecorObjectSchema = z.strictObject({
+  objectId: z.string().min(1),
+  name: z.string(),
+  levelId: SlugSchema,
+  src: z.string().regex(OBJECT_SRC, 'must be a model from the library or uploaded to this site'),
+  position: Vector3Schema,
+  rotation: Vector3Schema,
+  scale: Vector3Schema,
+  /** Corrections that seat the model on the floor at its real size. */
+  model: z.strictObject({ offset: Vector3Schema, rotation: Vector3Schema, scale: Vector3Schema }),
+});
+
+/** How the home looks. It changes nothing about the building, its checks or its drawings. */
+export const DecorSchema = z.strictObject({
+  /** Paint per wall, by face as the 3D editor names them. For a wall running east, face a looks south and face b north. */
+  wallColors: z.record(z.string(), z.strictObject({ a: HexColorSchema.optional(), b: HexColorSchema.optional() })).optional(),
+  objects: z.array(DecorObjectSchema).optional(),
+  /** Everything else the 3D editor needs to reopen as it was left. Only the editor reads it. */
+  editor: z
+    .strictObject({
+      nodes: z.record(z.string(), z.unknown()),
+      paint: z.record(z.string(), z.record(z.string(), z.unknown())),
+      materials: z.record(z.string(), z.unknown()).optional(),
+    })
+    .refine((layer) => JSON.stringify(layer).length <= MAX_EDITOR_LAYER_CHARS, 'has too many objects to save')
+    .optional(),
+});
+
 export const BuildingSpecSchema = z.strictObject({
   version: z.literal(SPEC_VERSION),
   specId: UlidSchema,
@@ -118,6 +153,9 @@ export const BuildingSpecSchema = z.strictObject({
     assumptions: z.array(z.string()),
     unresolved: z.array(z.string()),
   }),
+  /** Settings for photo-real renders (F-063). They change nothing about the building. */
+  render: z.strictObject({ sunIntensity: positive.max(20) }).optional(),
+  decor: DecorSchema.optional(),
 });
 
 export type Point = z.infer<typeof PointSchema>;
@@ -127,4 +165,6 @@ export type Wall = z.infer<typeof WallSchema>;
 export type Room = z.infer<typeof RoomSchema>;
 export type Opening = z.infer<typeof OpeningSchema>;
 export type Level = z.infer<typeof LevelSchema>;
+export type Decor = z.infer<typeof DecorSchema>;
+export type DecorObject = z.infer<typeof DecorObjectSchema>;
 export type BuildingSpec = z.infer<typeof BuildingSpecSchema>;

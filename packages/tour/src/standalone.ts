@@ -9,10 +9,11 @@ const safeInline = (text: string) => text.replace(/<\/(script)/gi, '<\\/$1').rep
  * so the file needs no Draco decoder.
  * @deterministic
  */
-export function standaloneHtml(opts: { title: string; bundleJs: string; glb: Uint8Array; data: TourData; mode?: 'free' | 'guided' }): string {
+export function standaloneHtml(opts: { title: string; bundleJs: string; glb: Uint8Array; data: TourData; mode?: 'free' | 'guided'; objects?: Record<string, Uint8Array> }): string {
   // Labels are user text. With every "<" escaped, nothing in the JSON can read as markup.
   const payload = JSON.stringify({ data: opts.data, mode: opts.mode ?? 'free' }).replace(/</g, '\\u003c');
   const glb = Buffer.from(opts.glb).toString('base64');
+  const objects = Object.fromEntries(Object.entries(opts.objects ?? {}).map(([src, bytes]) => [src, Buffer.from(bytes).toString('base64')]));
   return [
     '<!doctype html>',
     '<html lang="en">',
@@ -26,6 +27,7 @@ export function standaloneHtml(opts: { title: string; bundleJs: string; glb: Uin
     '<canvas id="tour" tabindex="0" aria-label="3D walkthrough. Use W, A, S and D to walk and the arrow keys to look."></canvas>',
     `<script id="tour-payload" type="application/json">${payload}</script>`,
     `<script id="tour-glb" type="text/plain">${glb}</script>`,
+    ...(Object.keys(objects).length > 0 ? [`<script id="tour-objects" type="application/json">${JSON.stringify(objects).replace(/</g, '\\u003c')}</script>`] : []),
     `<script>${safeInline(opts.bundleJs)}</script>`,
     '</body>',
     '</html>',

@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
-import type { BuildingSpec } from '@project/spec';
+import type { BuildingSpec } from '@openarch3d/spec';
 import { PDFArray, PDFDocument, PDFRawStream, type PDFPage } from 'pdf-lib';
 
 const EXAMPLES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples');

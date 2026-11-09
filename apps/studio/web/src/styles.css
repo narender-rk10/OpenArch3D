@@ -40,6 +40,30 @@
   }
 }
 
+/* The same colours as above, for someone who chose dark while their system is light. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #141917;
+  --surface: #1c2220;
+  --sunken: #101412;
+  --ink: #e9ece9;
+  --muted: #9ba6a1;
+  --line: #2f3734;
+  --accent: #7cc4b5;
+  --accent-ink: #0f1a18;
+  --accent-soft: #21332f;
+  --warn: #e5b869;
+  --warn-soft: #33290f;
+  --bad: #ef9188;
+  --bad-soft: #3a1f1c;
+  --good: #7fd0a8;
+  --shadow: 0 1px 2px rgb(0 0 0 / 40%);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -162,6 +186,71 @@ select.plain {
 
 .spacer {
   flex: 1;
+}
+
+.topbar-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.theme-switch {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--sunken);
+}
+
+.theme-switch button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.theme-switch button:hover {
+  color: var(--ink);
+}
+
+.theme-switch button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.theme-switch svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.auth-theme {
+  position: fixed;
+  top: 12px;
+  right: 16px;
+  left: 16px;
+  display: flex;
+  align-items: center;
+}
+
+@media (max-width: 480px) {
+  .topbar-email {
+    display: none;
+  }
 }
 
 .muted {
@@ -331,6 +420,7 @@ select.plain {
 /* Project */
 .project {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto 1fr;
   height: 100%;
 }
@@ -373,6 +463,26 @@ select.plain {
 .message.assistant {
   align-self: flex-start;
   background: var(--sunken);
+}
+
+.chat-text {
+  display: grid;
+  gap: 8px;
+}
+
+.chat-text p,
+.chat-text ul,
+.chat-text ol {
+  margin: 0;
+}
+
+.chat-text ul,
+.chat-text ol {
+  padding-left: 20px;
+}
+
+.chat-heading {
+  font-weight: 600;
 }
 
 .steps {
@@ -683,7 +793,13 @@ tfoot td {
   }
 
   .topbar {
+    gap: 8px;
     padding: 8px 16px;
+  }
+
+  .topbar .button.quiet {
+    padding: 8px;
+    white-space: nowrap;
   }
 
   .home {
@@ -700,7 +816,7 @@ tfoot td {
 .pe-area { font: .2px system-ui, sans-serif; fill: #55616b; pointer-events: none; }
 .pe-wall { stroke: #1b2228; stroke-linecap: square; }
 .pe-wall.interior { stroke: #55616b; }
-.pe-wall.selected { stroke: var(--accent, #1f6f5c); }
+.pe-wall.selected { stroke: #1f6f5c; }
 .pe-grab { stroke: transparent; }
 .pe-grab.ns { cursor: ns-resize; }
 .pe-grab.ew { cursor: ew-resize; }
@@ -709,7 +825,7 @@ tfoot td {
 .pe-opening { stroke-width: .07; }
 .pe-opening.door { stroke: #a4642b; }
 .pe-opening.window { stroke: #2b7ea4; }
-.pe-opening.selected { stroke: var(--accent, #1f6f5c); stroke-width: .12; }
+.pe-opening.selected { stroke: #1f6f5c; stroke-width: .12; }
 .pe-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .field-inline { display: flex; align-items: center; gap: 8px; }
 .field-inline input { min-height: 40px; }
@@ -719,7 +835,7 @@ tfoot td {
 .form-grid .field { min-width: 0; }
 .form-grid input:not([type='color']), .form-grid select { width: 100%; min-width: 0; }
 .form-grid .wide { grid-column: 1 / -1; }
-.form-grid textarea { width: 100%; }
+.form-grid textarea { width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-weight: 400; }
 .logo-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .logo-row img { max-height: 44px; max-width: 120px; background: #fff; border: 1px solid var(--line, #d8dde1); border-radius: 4px; padding: 2px; }
 .outputs { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; margin-top: 10px; }
@@ -730,3 +846,128 @@ tfoot td {
 .shared { max-width: 980px; margin: 0 auto; padding: 20px 16px 48px; display: flex; flex-direction: column; gap: 14px; }
 .shared h1 { font-size: 1.6rem; overflow-wrap: anywhere; }
 .shared-tour { width: 100%; height: 62vh; min-height: 360px; border: 0; border-radius: 8px; background: #101418; }
+
+.pictures {
+  display: grid;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.picture {
+  margin: 0;
+}
+
+.picture-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 8px;
+}
+
+.picture-pair img {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 8px;
+  display: block;
+}
+
+.picture figcaption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+/* Confirmation dialog */
+.confirm {
+  width: min(420px, calc(100% - 32px));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 24px 64px -12px rgb(0 0 0 / 35%);
+}
+
+.confirm[open] {
+  animation: confirm-in 0.16s ease-out;
+}
+
+.confirm::backdrop {
+  background: rgb(10 14 13 / 45%);
+  backdrop-filter: blur(2px);
+}
+
+.confirm-body {
+  padding: 24px 24px 8px;
+}
+
+.confirm-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.confirm-icon.danger {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.confirm-icon svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.confirm h2 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: -0.01em;
+}
+
+.confirm p {
+  margin: 8px 0 0;
+  color: var(--muted);
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 20px 24px 24px;
+}
+
+.button.danger {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: var(--surface);
+}
+
+@media (max-width: 480px) {
+  .confirm-actions {
+    flex-direction: column-reverse;
+  }
+}
+
+@keyframes confirm-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .confirm[open] {
+    animation: none;
+  }
+}

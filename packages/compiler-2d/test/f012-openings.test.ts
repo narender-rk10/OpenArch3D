@@ -1,4 +1,4 @@
-import type { Opening } from '@project/spec';
+import type { Opening } from '@openarch3d/spec';
 import { describe, expect, it } from 'vitest';
 import { compilePlan, doorGeometry, placeOpenings } from '../src/index.js';
 import { fixtureNames, load, synthetic, wall } from './helpers.js';

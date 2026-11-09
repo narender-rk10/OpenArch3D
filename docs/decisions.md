@@ -116,7 +116,7 @@ F-017, F-140 and F-141 are in `features-proposed.md`.
 | Tour link | F-098 encodes state in the URL | The studio that would read it is not built, so the tour page is generated and served from a signed link. |
 | Render and video | No provider exists yet | `queue_render` and `compose_video` return a failed job saying so, rather than pretending. |
 | Storage | Postgres and S3 are decided, but not built | Local files behind `SpecStore` and `ArtifactStore`, and an in-process `JobQueue`. **Jobs do not survive a restart.** |
-| Login | F-140 is not built | MCP over HTTP requires one shared `PROJECT_API_TOKEN`, and all requests are one organization. The router refuses a public address without it. **This is not yet safe for outside customers.** |
+| Login | F-140 is not built | MCP over HTTP requires one shared `OPENARCH3D_API_TOKEN`, and all requests are one organization. The router refuses a public address without it. **This is not yet safe for outside customers.** |
 | JSON Schema draft | Not specified | Draft-07. The default draft writes coordinate pairs in a form MCP validators reject. |
 | Condition name | Our `source` export condition collided with one in `eventsource-parser` | Renamed `workspace-source`. |
 
@@ -177,12 +177,17 @@ Areas and room counts are computed from the plan and cannot be overridden by cop
 to invent a price, contact details or a registration number, and the "artist's impression" line cannot be
 turned off. That line, and the reminder about RERA numbers, are not legal advice for any market.
 
-## Our own hand editor, not the Pascal editor
+## Two editors: the plan editor and Pascal
 
-The hand editor moves walls and openings in the spec itself and runs each edit through the real compiler and
-lint, so a plan can never be saved in a broken state by hand. Pascal is a full 3D editor with its own data
-model, and adopting it means translating both ways and keeping those in step. It remains an option for free
-3D editing later. Adding or removing rooms stays with the assistant in this version.
+The plan editor moves walls and openings in the spec itself. It stays, because it works on any browser and needs no WebGPU.
+
+Pascal (F-080, F-082) is a full 3D editor with its own data model. F-080 calls for a fork, but its published packages are enough, so nothing is forked and updates are a version change. It is a separate page at `/editor` with its own build, because it needs three.js 0.186 while the rest of the app uses 0.187, and it adds 15 MB that nobody else should download. Next.js is replaced by two small stand-ins, for `next/image` and `next/link`.
+
+- The spec stays the source of truth. Walls, doors and windows travel back as the building, and rooms come from the walls when the plan compiles. Paint and placed objects travel back as `decor` (see Decor below).
+- F-082 mentions SQLite for the editor's working copy. There is no separate copy: the scene is rebuilt from the spec on open.
+- Merging is by wall and opening id rather than by array position, so a change elsewhere cannot shift an edit onto the wrong wall. Where both sides changed one field the save wins, but only after the person confirms it, which is F-082's merge UI.
+- Pascal's icons and sounds are copied into `apps/pascal-editor/public` under its MIT licence. Decoders come from our three.js. **Material textures still load from editor.pascal.app, furniture models and their pictures from Pascal's Supabase storage, and some icons from Iconify, so those companies see that someone asked for them, and the editor loses them if those sites go down. The licence of Pascal's furniture models is not stated in what we checked, and some are named after brands, so check before commercial launch.** Hosting them ourselves adds about 23 MB, and their licence should be checked first.
+- That page's security rules allow `unsafe-eval`, which the Basis texture decoder needs. No outside script is allowed to load there.
 
 ## Hand edits replace furniture
 
@@ -198,3 +203,87 @@ city need data and a professional review, which we do not have.
 
 A kitchen open to the living room merges with it: one polygon with the combined area, and `includes` for
 furniture. So schedules show one line for it, and rule checks treat the whole space as a living room.
+
+## AI pictures start from the 3D model
+
+Generating a home from words alone shows a home that does not exist. Starting from a view of the model keeps the room, camera and furniture close to the plan. Testing showed the model still changes things: a rug came out larger, and a loose instruction brought in plants, ceiling mouldings and a garden view. So the instruction forbids additions, each picture sits beside its source, and every advert says its images are AI-generated. Gemini's lightest image model made 5 pictures in about 50 s on a free key, through LiteLLM, so another provider needs only a config change.
+
+## Customers are builders, architects and homeowners
+
+The owner chose all three on 2026-11-06. They share one plan, one tool list and one brief, and differ in the design and the tone of the words.
+
+## Real-time realism, not ray tracing
+
+The tour runs in a browser on ordinary laptops, so light is a sun with shadow maps plus soft ambient light, not global illumination. Rooms that get no direct sun look flatter than a render. Baked light would look better but stops doors casting shadows, and needs a render step for each plan.
+
+## Tools looked at for realism and motion
+
+- OpenToonz (Modified BSD) is a desktop program for 2D cel animation. It does not suit a 3D walkthrough, and its README describes no way to run it as a service. Not used.
+- SculptForge (GPL-3.0) is a desktop 3D sculpting program with a command line. It could help an artist make furniture models outside the product. Not built in, because of its licence and purpose.
+- StableGen (GPL-3.0) is a Blender add-on that paints AI textures onto models through ComfyUI, and asks for about 8 GB of graphics memory or more. It is the closest match for lasting realism, but needs a GPU server. We borrow its idea of starting from camera views of the model. Worth another look if the product gets a render server. Some of its models are for non-commercial use only.
+- Motion graphics with Claude: the search found Claude Code writing Remotion scenes, and a third-party page describing a Claude Motion product for Team and Enterprise plans, which we did not verify. Both make animation while building, not inside a customer's running app. Videos here stay recorded from the tour.
+
+## F-062 without Remotion
+
+The build sheet names Remotion. Its licence requires a paid company licence above a small team size, and it would add a second way of making video, since it renders in Chrome as the recorder already does. So F-062's behaviour (template registry, safe margins, asynchronous MP4, segment manifest) is built on the existing recorder, and `RenderEngine` keeps the name only for the contract. Choosing Remotion later would be another provider. Check the licence terms before relying on this summary of them.
+
+## F-060 without pg-boss
+
+An earlier decision named pg-boss. Work is still run in the server process, and records are saved in Postgres. A restart cannot resume running work, so such a job reads as failed and retryable. This suits one server. Running several servers, or separate workers, is when pg-boss becomes worth it: today a second server would mark the first server's running jobs as failed.
+
+## F-061 runs Blender as a program
+
+No render service has been chosen, so the provider starts Blender on the same machine. On a GPU server this is the production path too. A hosted service would be another `RenderProvider`. Settings go through a JSON file, so nothing a user wrote is pasted into Python. Blender is not installed on the development laptop, so the script itself has never run, and F-061's "preview under 15 s" acceptance is **not yet met or measured**. Only stills are made. `final` makes no MP4 yet.
+
+GPU limits are per request. The per-organization budget in F-141 is not built.
+
+## F-063 judges pixels
+
+A verdict reads the picture: mean brightness for lighting, share of pure black or white for exposure, and how many parts of an 8 x 8 grid have detail for composition. It is a cheap and repeatable check, and cannot tell a good view from a dull one.
+
+## CLI runs from this checkout
+
+`pnpm cli` and the `openarch3d` bin run from source, and `tour` and `serve` use files in this repository. It is not a package someone can install on their own, which can wait until there is a name and a registry to publish to.
+
+## Metrics access
+
+`/metrics` answers with no token only when the app's public address is local. Set `OPENARCH3D_METRICS_TOKEN` to read it elsewhere. Without one, it looks absent. Counts reset on restart, as is normal for Prometheus.
+
+
+## Decor
+
+`spec.decor` holds how the home looks: wall colours per wall face, objects placed in it, and the editor's own layer so it reopens as it was left. It changes no check or drawing. Saves are last-write-wins, because looks cannot make a plan invalid. Rooms that Pascal works out from walls (`zone` nodes) are not saved, as they would go stale.
+
+The walkthrough and videos show wall colours and objects, and each tour page carries its object files so it still makes no outside requests. Textured finishes show there as their nearest flat colour, and you can walk through objects, because they have no collision. The GLB export, CLI tour, PDFs and photo-real renders do not show objects yet.
+
+Uploaded models are GLB files of up to 40 MB, kept per organization. The server downloads only from Pascal's library address, so a spec cannot make it fetch anything else.
+
+## AI 3D models
+
+The editor can make a model from a sentence through Tripo, chosen because it charges per model from a $1 top-up, with no monthly plan, and does not charge for failures. `ModelGenerator` keeps the service swappable. Set `OPENARCH3D_MODEL_GEN_API_KEY` to turn it on. Each organization is limited to 20 models a day by default, counted in memory, so a restart resets the count.
+
+**Before offering this to customers, get Tripo's written consent or check it with them.** Its terms (updated 11 July 2025, section 3.2) bar making its model service available to third parties, including end users, without it. Those terms give ownership of outputs to paid users, but do not define "paid user", so it is unclear whether buying API credits counts. Result: fine for the owner's own testing; not cleared for sale.
+
+## Video adverts are cut, not walked
+
+A walkthrough at walking pace suits a website, but an advert has to say what it is in the first seconds. So `ad-15` and `ad-30` set every camera themselves, with the tour opened without a guided route, and cut between short shots with a 0.3 s blend. They reuse the same recorder, encoder and fonts as the walkthrough, so nothing new needs installing. The rooms are chosen by type and size, not by a model, so the same plan always gives the same advert.
+
+The call to action is the user's, or a plain suggestion for the audience (builder: "Book a site visit"). The Hindi and Marathi suggestions should be checked by a native speaker before a real campaign. In the app's chat the model cannot write one, because it is a promise from the business, so it comes from the Marketing tab.
+
+## Photo-real films through openhouse-3d
+
+The owner chose [openhouse-3d](https://github.com/yunfanye/openhouse-3d) (MIT) on 2026-11-09 for photo-real walkthrough films. It is a Python library on Blender 5.2 and Cycles. It normally rebuilds a house from listing photos. Here, `@openarch3d/openhouse` gives it the house straight from the spec instead.
+
+| Topic | Decision |
+| --- | --- |
+| Not vendored | `pnpm setup:openhouse` clones it into `.tools/openhouse-3d` (ignored by git) at the pinned commit `OPENHOUSE_COMMIT`, with its own venv. Its house contract has no version, so update the pin deliberately and re-render a fixture. |
+| No user text in Python | The house package is a fixed set of Python files in `packages/openhouse/python`. They read `house.json`. Room labels and titles exist only in that JSON, as F-061 already requires for Blender. |
+| Geometry | Walls are compiler-2d's trimmed wall polygons, cut into pieces around each opening and extruded, so the joints match the plan and 3D exactly. openhouse-3d's own `wall()` only handles walls along x or y. |
+| Doors | Modelled standing open, so the camera can see and pass through them. |
+| Furniture | Placed by `placeFurniture`, as in the tour, then drawn with openhouse-3d's sofa, bed, table and cabinet models. Decor objects (GLB models) are not imported yet. |
+| Camera | Outside approach, then up to 6 rooms (largest first, filmed in viewing order: living, kitchen, bedrooms, bathrooms, level by level), then outside pull-away. Each room's camera stands clear of furniture and dollies toward the room's middle. |
+| Sun | 35 degrees up from the south-west of true north, using `site.orientation`. `render.sunIntensity` scales it. |
+| Captions | openhouse-3d's title cards use a system Latin font. **Hindi room labels print as boxes until `ARCHVIZ_FONT` points at a Devanagari font.** |
+| Wall colours | One colour per wall: face a, else face b. Two-tone walls show one colour. |
+
+A 30 s film is about 720 frames. Rendering time depends on the GPU, so the `draft` quality (960×540, 24 samples, every second frame) is the default.

@@ -1,5 +1,5 @@
 {
-  "name": "@project/db",
+  "name": "@openarch3d/db",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -18,8 +18,8 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "0.5.15",
-    "@project/mcp-router": "workspace:*",
-    "@project/spec": "workspace:*",
+    "@openarch3d/mcp-router": "workspace:*",
+    "@openarch3d/spec": "workspace:*",
     "pg": "8.23.1"
   },
   "devDependencies": {

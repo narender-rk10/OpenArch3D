@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compilePlan, pointInPolygon } from '@project/compiler-2d';
-import { buildBuilding, doorBox } from '@project/compiler-3d';
-import { applyOps, validateSpec, type BuildingSpec, type Point } from '@project/spec';
+import { compilePlan, pointInPolygon } from '@openarch3d/compiler-2d';
+import { buildBuilding, doorBox } from '@openarch3d/compiler-3d';
+import { applyOps, validateSpec, type BuildingSpec, type Point } from '@openarch3d/spec';
 import { describe, expect, it } from 'vitest';
 import {
   defaultStops,

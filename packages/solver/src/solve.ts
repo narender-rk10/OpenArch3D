@@ -1,6 +1,6 @@
-import { area, compilePlan, pointInPolygon } from '@project/compiler-2d';
-import { validateSpec, type BuildingSpec, type Issue, type Level, type Point, type RoomProgram } from '@project/spec';
-import { lintPlan } from '@project/validate';
+import { area, compilePlan, pointInPolygon } from '@openarch3d/compiler-2d';
+import { validateSpec, type BuildingSpec, type Issue, type Level, type Point, type RoomProgram } from '@openarch3d/spec';
+import { lintPlan } from '@openarch3d/validate';
 import { anchorOf, buildLevel, hasExitRoom } from './build.js';
 import { makeRng, meetsFacing, searchLevel, targetOf, type LevelPlan } from './candidates.js';
 

@@ -11,10 +11,10 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { serve } from '@hono/node-server';
-import { Database } from '@project/db';
-import { createMediaEngine } from '@project/media';
-import { ArtifactStore, GatewayLlm } from '@project/mcp-router';
-import { createApp } from '@project/studio';
+import { Database } from '@openarch3d/db';
+import { createMediaEngine } from '@openarch3d/media';
+import { ArtifactStore, GatewayLlm } from '@openarch3d/mcp-router';
+import { createApp } from '@openarch3d/studio';
 import { buildBundle, buildRecorderBundle } from './build-tour.js';
 
 const chrome = [
@@ -214,7 +214,30 @@ try {
 
   console.log('Sign up');
   await page.go('/');
-  check('a new visitor sees the sign-up form', await page.waitFor(has('Create your account')));
+  check('a new visitor sees the homepage', await page.waitFor(has('Write what you want to build.')));
+  await sleep(2600);
+  await page.shot('00-homepage');
+  for (const section of ['how', 'features', 'who']) {
+    await page.eval(`document.getElementById('${section}').scrollIntoView({ behavior: 'instant' })`);
+    await sleep(150);
+    await page.shot(`00-homepage-${section}`);
+  }
+  await page.eval(`scrollTo({ top: document.body.scrollHeight, behavior: 'instant' })`);
+  await sleep(150);
+  await page.shot('00-homepage-end');
+  await page.eval(`scrollTo({ top: 0, behavior: 'instant' })`);
+  await page.eval(`document.documentElement.dataset.theme = 'dark'`);
+  await sleep(200);
+  await page.shot('00-homepage-dark');
+  await page.eval(`delete document.documentElement.dataset.theme`);
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await sleep(300);
+  const homeOverflow = await page.eval<number>('document.documentElement.scrollWidth - innerWidth');
+  check('the homepage has no sideways scrolling at phone width', homeOverflow <= 0, homeOverflow);
+  await page.shot('00-homepage-phone');
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1360, height: 860, deviceScaleFactor: 1, mobile: false });
+  await page.clickText('Get started');
+  check('Get started opens the sign-up form', await page.waitFor(has('Create your account')));
   await page.shot('01-signup');
   await page.fill('input[name=email]', 'owner@example.com');
   await page.fill('input[name=password]', 'correct horse battery');
@@ -353,12 +376,17 @@ try {
   console.log('Marketing');
   await page.clickText('Marketing');
   check('the marketing tab opens', await page.waitFor(has('Your details'), 15000));
-  await page.fill('.form-grid input', 'A bright home');
+  check('the business brief is there, with a choice of pictures', (await text(page)).includes('Your business') && (await text(page)).includes('Upload your own'));
   await page.eval(`(() => {
-    const field = [...document.querySelectorAll('.form-grid .field')].find((el) => el.textContent.startsWith('Price'));
-    const input = field.querySelector('input');
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'INR 1.25 Cr');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    const type = (label, value) => {
+      const field = [...document.querySelectorAll('.form-grid .field')].find((el) => el.textContent.startsWith(label));
+      const input = field.querySelector('input');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    type('Business or family name', 'Sample Homes');
+    type('Headline', 'A bright home');
+    type('Price', 'INR 1.25 Cr');
   })()`);
   check('India is reminded about registration numbers', (await text(page)).includes('RERA'));
   await page.clickText('Save details');
@@ -368,7 +396,7 @@ try {
   check('a square post gets made, and is listed', await page.waitFor(has('Made so far'), 120000));
   check('its picture loads', await page.waitFor("document.querySelector('img.output-media')?.naturalWidth === 1080", 15000));
   const remembered = await page.eval<any>(`fetch('/api/projects/${projectId}/marketing').then((r) => r.json())`);
-  check('saved details survive', remembered.copy.headline === 'A bright home' && remembered.copy.price === 'INR 1.25 Cr', remembered.copy);
+  check('saved details survive', remembered.copy.headline === 'A bright home' && remembered.copy.price === 'INR 1.25 Cr' && remembered.copy.businessName === 'Sample Homes', remembered.copy);
   await sleep(300);
   await page.shot('13-marketing-made');
 
@@ -407,6 +435,11 @@ try {
   await shared.shot('15-shared');
   await shared.send('Network.setCookie', { name: 'session', value: session.value, url: publicUrl, httpOnly: true, sameSite: 'Lax' });
   await page.clickText('Withdraw link');
+  check('withdrawing asks first', await page.waitFor(`document.querySelector('dialog[open]')?.innerText.includes('stops working at once')`));
+  await sleep(200);
+  await page.shot('15-withdraw-dialog');
+  await page.eval(`document.querySelector('dialog[open] .confirm-yes').click()`);
+  check('the dialog closes', await page.waitFor(`!document.querySelector('dialog[open]')`));
   await sleep(500);
   await shared.send('Page.navigate', { url: shareLink });
   // Withdrawn links must fail straight away, even though the page was just served from a short cache.
@@ -436,11 +469,33 @@ try {
   await sleep(500);
   check('reloading did not call the model again', toolCalls.length === callsBefore);
 
+  console.log('Deleting asks first');
+  await page.clickText('Delete');
+  check('deleting a project opens a dialog that names it', await page.waitFor(`document.querySelector('dialog[open]')?.innerText.includes('Delete this project?')`));
+  check('Cancel has the focus, so Enter does not delete', await page.eval<boolean>(`document.activeElement?.textContent.trim() === 'Cancel'`));
+  await sleep(200);
+  await page.shot('17-delete-dialog');
+  await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  check('Escape closes it and keeps the project', await page.waitFor(`!document.querySelector('dialog[open]') && location.pathname.startsWith('/s/')`));
+
   console.log('Isolation in the browser');
   await page.go('/');
   await page.waitFor(has('Sign out'));
   await page.clickText('Sign out');
-  check('signing out returns to the form', await page.waitFor(has('Create your account')));
+  check('signing out asks first', await page.waitFor(`document.querySelector('dialog[open]')?.innerText.includes('Sign out?')`));
+  await page.eval(`[...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === 'Cancel').click()`);
+  check('Cancel keeps you signed in', await page.waitFor(`!document.querySelector('dialog[open]') && document.body.innerText.includes('Your projects')`));
+  await page.clickText('Sign out');
+  await page.waitFor(`Boolean(document.querySelector('dialog[open]'))`);
+  await sleep(200);
+  await page.shot('18-signout-dialog');
+  // Clicked after the evaluation returns: a direct click here left Chrome's reply pending for good,
+  // although the page itself carried on and signed out.
+  await page.eval(`setTimeout(() => document.querySelector('dialog[open] .confirm-yes').click(), 50)`);
+  check('signing out returns to the homepage', await page.waitFor(has('Write what you want to build.')));
+  await page.clickText('Get started');
+  await page.waitFor(has('Create your account'));
   await page.fill('input[name=email]', 'other@example.com');
   await page.fill('input[name=password]', 'another long password');
   await page.clickText('Create account');

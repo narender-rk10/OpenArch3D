@@ -1,7 +1,7 @@
-import { areaSchedule, type Layout2D } from '@project/compiler-2d';
-import type { BuildingSpec } from '@project/spec';
+import { areaSchedule, type Layout2D } from '@openarch3d/compiler-2d';
+import type { BuildingSpec } from '@openarch3d/spec';
 import { costSummary, type PricingTable } from './cost.js';
-import { Doc, drawPlan, drawTable, INK, money, MUTED, needsDevanagari, RULE, type Sheet } from './draw.js';
+import { Doc, drawPlan, drawTable, fitPlanScale, INK, money, MUTED, needsDevanagari, RULE, type Sheet } from './draw.js';
 import { materialFor, roomFinishSchedule } from './schedules.js';
 
 export interface ClientDeckOptions {
@@ -57,7 +57,8 @@ export async function buildClientDeck(spec: BuildingSpec, layouts: Layout2D[], o
   cover.text('Design proposal', 14, coverY, { size: 4.2, color: white });
   cover.text(opts.date, 14, H - 16, { size: 3.2, color: white });
   if (layouts[0]) {
-    drawPlan(cover, layouts[0], { area: { x: W * 0.42 + 8, y: 10, w: W * 0.58 - 16, h: H - 20 }, scale: 100, dims: false, labels: false });
+    const area = { x: W * 0.42 + 8, y: 10, w: W * 0.58 - 16, h: H - 20 };
+    drawPlan(cover, layouts[0], { area, scale: fitPlanScale(layouts.slice(0, 1), area, false), dims: false, labels: false });
   }
 
   // Concept
@@ -76,11 +77,17 @@ export async function buildClientDeck(spec: BuildingSpec, layouts: Layout2D[], o
   }
 
   // Plans
+  // One scale for every plan page, stated on the page, so a large home fits and levels compare directly.
+  const planArea = { x: X, y: 30, w: CONTENT_W, h: H - 45 };
+  const scale = fitPlanScale(layouts, planArea, true);
+  const planPage = (title: string): Sheet => {
+    const sheet = page(title);
+    sheet.text(`Scale 1:${scale} on A4`, W - X, 22, { size: 3, color: MUTED, align: 'right' });
+    return sheet;
+  };
   for (const layout of layouts) {
-    const clean = page(`Plan: ${layout.level.name}`);
-    drawPlan(clean, layout, { area: { x: X, y: 30, w: CONTENT_W, h: H - 45 }, scale: 100, dims: false });
-    const dimensioned = page(`Dimensions: ${layout.level.name}`);
-    drawPlan(dimensioned, layout, { area: { x: X, y: 30, w: CONTENT_W, h: H - 45 }, scale: 100, dims: true });
+    drawPlan(planPage(`Plan: ${layout.level.name}`), layout, { area: planArea, scale, dims: false });
+    drawPlan(planPage(`Dimensions: ${layout.level.name}`), layout, { area: planArea, scale, dims: true });
   }
 
   // Material board

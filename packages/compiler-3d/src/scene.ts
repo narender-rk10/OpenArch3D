@@ -1,8 +1,8 @@
-import { finishesFor, materialFor, type Material } from '@project/assets';
-import type { Layout2D } from '@project/compiler-2d';
-import { SpecError, segmentLength, type BuildingSpec, type Opening, type Point, type Wall } from '@project/spec';
+import { finishesFor, materialFor, type Material } from '@openarch3d/assets';
+import type { Layout2D } from '@openarch3d/compiler-2d';
+import { SpecError, segmentLength, type BuildingSpec, type Opening, type Point, type Wall } from '@openarch3d/spec';
 import Module from 'manifold-3d';
-import { doorGeometry } from '@project/compiler-2d';
+import { doorGeometry } from '@openarch3d/compiler-2d';
 
 const wasm = await Module();
 wasm.setup();
@@ -74,6 +74,29 @@ function extractMesh(solid: InstanceType<typeof Manifold>, elevation: number): M
     positions.push(...toWorld(vertProperties[i]!, vertProperties[i + 1]!, vertProperties[i + 2]! + elevation));
   }
   return { positions, indices: Array.from(triVerts) };
+}
+
+/** Part a wall's mesh by face, so each side can have its own paint. Ends and tops go with face a. */
+function splitWallFaces(mesh: MeshData, wall: Wall): { a: MeshData; b: MeshData } {
+  const length = segmentLength(wall.start, wall.end);
+  // Face a looks along the wall frame's +z: south for a wall running east. These are glTF axes, where plan y runs along -z.
+  const dx = (wall.end[0] - wall.start[0]) / length;
+  const dy = (wall.end[1] - wall.start[1]) / length;
+  const faceA = [dy, 0, dx] as const;
+  const a: number[] = [];
+  const b: number[] = [];
+  const at = (i: number) => [mesh.positions[i * 3]!, mesh.positions[i * 3 + 1]!, mesh.positions[i * 3 + 2]!] as const;
+  for (let t = 0; t < mesh.indices.length; t += 3) {
+    const [i, j, k] = [mesh.indices[t]!, mesh.indices[t + 1]!, mesh.indices[t + 2]!];
+    const [p, q, r] = [at(i), at(j), at(k)];
+    const u = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+    const v = [r[0] - p[0], r[1] - p[1], r[2] - p[2]];
+    const normal = [u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!];
+    const size = Math.hypot(normal[0]!, normal[1]!, normal[2]!) || 1;
+    const facing = (normal[0]! * faceA[0] + normal[2]! * faceA[2]) / size;
+    (facing < -0.5 ? b : a).push(i, j, k);
+  }
+  return { a: { positions: mesh.positions, indices: a }, b: { positions: mesh.positions, indices: b } };
 }
 
 /** Every edge must border exactly two triangles, traversed once in each direction. */
@@ -177,7 +200,15 @@ export function buildScene(spec: BuildingSpec, layout: Layout2D): SceneGraph {
     if (!check.ok) {
       throw new SpecError('EXPORT_FAILED', `Wall "${wallId}" is not manifold: ${check.badEdges} bad edges.`, { retryable: false });
     }
-    add({ id: `wall:${wallId}`, group: 'walls', material: 'paint-white', mesh, specRef: `wall:${wallId}`, stats });
+    const colors = spec.decor?.wallColors?.[wallId];
+    const paintOf = (color: string | undefined) => (color ? `paint-${color.toLowerCase()}` : 'paint-white');
+    if ((colors?.a ?? '').toLowerCase() === (colors?.b ?? '').toLowerCase()) {
+      add({ id: `wall:${wallId}`, group: 'walls', material: paintOf(colors?.a), mesh, specRef: `wall:${wallId}`, stats });
+    } else {
+      const parts = splitWallFaces(mesh, wall);
+      add({ id: `wall:${wallId}`, group: 'walls', material: paintOf(colors?.a), mesh: parts.a, specRef: `wall:${wallId}`, stats });
+      add({ id: `wall:${wallId}:b`, group: 'walls', material: paintOf(colors?.b), mesh: parts.b, specRef: `wall:${wallId}` });
+    }
   }
 
   for (const opening of layout.openings) {

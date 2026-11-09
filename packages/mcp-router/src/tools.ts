@@ -1,9 +1,10 @@
-import { defaultFurnishing, localItem, search, type CatalogItem } from '@project/assets';
-import { areaSchedule, compilePlan, dimension, renderLevelSVG, toDXF } from '@project/compiler-2d';
-import { addFurniture, buildBuilding, exportGLB, extractColliders, placeFurniture, sceneStats, type SceneGraph } from '@project/compiler-3d';
-import { buildClientDeck, buildDrawingSet, buildSpecBook, costSummary, PRICING_TABLES } from '@project/compiler-pdf';
-import type { MarketingCopy, MediaEngine, VideoAspect } from '@project/media';
-import { solveLayout } from '@project/solver';
+import { defaultFurnishing, localItem, search, type CatalogItem } from '@openarch3d/assets';
+import { areaSchedule, compilePlan as compileLayouts, dimension, renderLevelSVG, toDXF, type Layout2D } from '@openarch3d/compiler-2d';
+import { addFurniture, buildBuilding, exportGLB, extractColliders, placeFurniture, sceneStats, type SceneGraph } from '@openarch3d/compiler-3d';
+import { buildClientDeck, buildDrawingSet, buildSpecBook, costSummary, drawingSetPaper, PRICING_TABLES } from '@openarch3d/compiler-pdf';
+import { buildVideoManifest, copyProblems, isAdTemplate, planAd, VIDEO_TEMPLATES, type MarketingCopy, type MediaEngine, type VideoAspect, type VideoSegment } from '@openarch3d/media';
+import { failedVerdict, judgePreview, PRESET_GPU_SECONDS, type RenderCamera, type RenderClient, type Verdict } from '@openarch3d/render-client';
+import { solveLayout } from '@openarch3d/solver';
 import {
   applyOps,
   BuildingSpecSchema,
@@ -18,14 +19,17 @@ import {
   type Issue,
   type JsonPatchOp,
   type RoomProgram,
-} from '@project/spec';
-import { buildTourData } from '@project/tour/data';
-import { standaloneHtml } from '@project/tour/standalone';
-import { lintPlan, type LintResult } from '@project/validate';
+} from '@openarch3d/spec';
+import { buildTourData } from '@openarch3d/tour/data';
+import { gatherObjects } from './objects.js';
+import { standaloneHtml } from '@openarch3d/tour/standalone';
+import { lintPlan as lintLayouts, type LintResult } from '@openarch3d/validate';
 import { z } from 'zod';
 import { handoffLink } from './handoff.js';
 import { completeJson, type Llm } from './llm.js';
-import { drawingBounds, renderMarketing, videoText, withDefaultFurniture } from './marketing.js';
+import { adLevels, adText, drawingBounds, makePictures, marketingFacts, renderMarketing, videoText, withDefaultFurniture, type StoredPicture } from './marketing.js';
+import { canMakeImages } from './llm.js';
+import { metrics } from './metrics.js';
 import type { ArtifactStore, JobQueue, SpecRecord, SpecStore } from './store.js';
 
 export interface ToolContext {
@@ -41,6 +45,10 @@ export interface ToolContext {
   tourBundle: () => Promise<string>;
   /** Headless Chrome for videos and marketing. Absent where Chrome is not installed. */
   media?: MediaEngine | null | undefined;
+  /** A photo-real renderer. Absent until one is set up. */
+  render?: RenderClient | null | undefined;
+  /** Pictures the user kept for adverts, for a plan. */
+  pictures?: ((orgId: string, specId: string) => Promise<StoredPicture[]>) | undefined;
   /** Told about each finished video or marketing file, so an app can keep a list of them. */
   onOutput?: ((output: OutputRecord) => Promise<void>) | undefined;
   now: () => Date;
@@ -50,7 +58,7 @@ export interface ToolContext {
 export interface OutputRecord {
   orgId: string;
   specId: string;
-  kind: 'video' | 'marketing';
+  kind: 'video' | 'marketing' | 'picture';
   format: string;
   relative: string;
 }
@@ -86,6 +94,14 @@ const JobSchema = z.looseObject({
   updatedAt: z.string(),
   meta: z.record(z.string(), z.string()),
 });
+
+/** Compile and lint, recording time and issues for F-132. */
+const compilePlan = (spec: BuildingSpec) => metrics.timed('2d', () => compileLayouts(spec));
+function lintPlan(layouts: Layout2D[], spec: BuildingSpec): LintResult {
+  const result = metrics.timed('lint', () => lintLayouts(layouts, spec));
+  for (const issue of result.issues) metrics.count('lint_issues_total', { rule: issue.code, severity: issue.severity ?? 'error' });
+  return result;
+}
 
 /** Load the spec a call refers to. A spec passed in full is validated and saved first. */
 async function record(ctx: ToolContext, ref: z.infer<typeof SpecRef>): Promise<SpecRecord> {
@@ -125,12 +141,14 @@ async function ensureSolved(ctx: ToolContext, current: SpecRecord): Promise<Spec
 
 function scene(current: SpecRecord): SceneGraph {
   const layouts = compilePlan(current.spec);
-  let built = buildBuilding(current.spec, layouts);
-  for (const roomId of Object.keys(current.furniture).sort()) {
-    const { levelId, placed } = current.furniture[roomId]!;
-    built = addFurniture(built, roomId, levelId, placed, placed.map((p) => localItem(p.itemId)));
-  }
-  return built;
+  return metrics.timed('3d', () => {
+    let built = buildBuilding(current.spec, layouts);
+    for (const roomId of Object.keys(current.furniture).sort()) {
+      const { levelId, placed } = current.furniture[roomId]!;
+      built = addFurniture(built, roomId, levelId, placed, placed.map((p) => localItem(p.itemId)));
+    }
+    return built;
+  });
 }
 
 const errorsOf = (lint: LintResult) => lint.issues.filter((issue) => issue.severity === 'error');
@@ -187,6 +205,8 @@ For an open-plan or open kitchen, keep it as its own room and set openTo to the 
 Set facing only on rooms the brief says should face a direction. Never guess a setback or FSI limit.
 Record every guess in assumptions. Put only a blocking question in unresolved, at most one.`;
 
+/** A 10-storey office brief of 92 rooms took about 6,900 tokens from Gemini, so this leaves room for larger ones. */
+const BRIEF_MAX_TOKENS = 32000;
 const STATES_AREA = /\d\s*(m2|m²|sq|square|sqm|sqft|ft2|ft²|meter|metre)/i;
 const LEVEL_HEIGHT = 2.7;
 const SETBACK = 1;
@@ -194,7 +214,7 @@ const NET_TO_GROSS = 0.8;
 const DEFAULT_ROOM_AREA = 12;
 
 async function parseBrief(input: { brief: string; units?: 'metric' | 'imperial' | undefined; constraints?: Record<string, unknown> | undefined }, ctx: ToolContext) {
-  const answer = await completeJson(ctx.llm, BriefSchema, { system: BRIEF_SYSTEM, user: input.brief });
+  const answer = await completeJson(ctx.llm, BriefSchema, { system: BRIEF_SYSTEM, user: input.brief, maxTokens: BRIEF_MAX_TOKENS });
 
   const assumptions = [...answer.assumptions];
   const unresolved = [...answer.unresolved];
@@ -359,9 +379,16 @@ const CopySchema = z.object({
   email: z.string().max(120).optional().describe('Only details the user gave.'),
   website: z.string().max(120).optional().describe('Only details the user gave.'),
   registrationNo: z.string().max(80).optional().describe('A registration such as a RERA number. Only one the user gave.'),
+  callToAction: z.string().max(60).optional().describe('What the viewer should do next, such as "Book a site visit". Adverts suggest one for the audience if empty.'),
   language: z.enum(['en', 'hi', 'mr']).optional().describe('en English, hi Hindi, mr Marathi. Write the text fields in this language too.'),
   accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   logoDataUrl: z.string().max(2_800_000).optional(),
+  audience: z.enum(['builder', 'architect', 'homeowner']).optional(),
+  style: z.enum(['modern', 'warm', 'luxury', 'minimal']).optional(),
+  businessName: z.string().max(100).optional(),
+  location: z.string().max(100).optional(),
+  targetBuyer: z.string().max(200).optional(),
+  goal: z.string().max(200).optional(),
 });
 
 const NO_CHROME = 'Videos and marketing files need Google Chrome on the server, and it was not found.';
@@ -380,11 +407,28 @@ const LONG_LINK_SECONDS = 7 * 24 * 3600;
 async function tourPage(ctx: ToolContext, current: SpecRecord, mode: 'free' | 'guided'): Promise<string> {
   const built = scene(withDefaultFurniture(current));
   const glb = await exportGLB(built, { draco: false, embedTextures: 'auto' });
-  return standaloneHtml({ title: titleOf(current.spec), bundleJs: await ctx.tourBundle(), glb: glb.bytes, data: buildTourData(current.spec, built), mode });
+  const objects = await gatherObjects(current.spec, ctx.orgId, ctx.artifacts, ctx.log);
+  return standaloneHtml({ title: titleOf(current.spec), bundleJs: await ctx.tourBundle(), glb: glb.bytes, data: buildTourData(current.spec, built), mode, objects });
 }
 
-const noProvider = (ctx: ToolContext, type: 'render', spec: BuildingSpec, what: string) =>
-  ctx.jobs.failed(ctx.orgId, type, meta(ctx, spec), { code: 'RENDER_FAILED', message: `No ${what} provider is set up on this server.`, retryable: false });
+const noProvider = (ctx: ToolContext, type: 'render', spec: BuildingSpec, what: string, result?: unknown) =>
+  ctx.jobs.failed(ctx.orgId, type, meta(ctx, spec), { code: 'RENDER_FAILED', message: `No ${what} provider is set up on this server.`, retryable: false }, result);
+
+const EYE_HEIGHT = 1.5;
+const CORNER_INSET = 0.4;
+
+/** Stand in a corner of the largest room on the lowest level and look across it. */
+export function renderCamera(layouts: Layout2D[]): RenderCamera {
+  const layout = layouts[0]!;
+  const bounds = layout.rooms.map((room) => {
+    const xs = room.polygon.map(([x]) => x);
+    const ys = room.polygon.map(([, y]) => y);
+    return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+  });
+  const largest = bounds.sort((a, b) => (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0))[0]!;
+  const z = layout.level.elevation + EYE_HEIGHT;
+  return { eye: [largest.x0 + CORNER_INSET, largest.y0 + CORNER_INSET, z], target: [largest.x1 - CORNER_INSET, largest.y1 - CORNER_INSET, z] };
+}
 
 /** F-090: the final list, plus create_marketing (F-144). Do not add a tool without a design doc. */
 export const TOOLS: Record<string, ToolDefinition> = {
@@ -476,11 +520,11 @@ export const TOOLS: Record<string, ToolDefinition> = {
   },
   build_3d: {
     description: 'Build the 3D scene: a GLB, the colliders for walkthroughs, and scene stats.',
-    input: SpecRef.extend({ draco: z.boolean().default(true) }),
+    input: SpecRef.extend({ draco: z.boolean().default(true), furnish: z.boolean().default(false).describe('Show default furniture in rooms no one has furnished. It is not saved.') }),
     output: z.object({ glbUrl: z.string(), collidersUrl: z.string(), stats: z.object({ nodes: z.number(), triangles: z.number(), materials: z.number() }) }),
     async run(input, ctx) {
       const current = await ensureSolved(ctx, await record(ctx, input));
-      const built = scene(current);
+      const built = scene(input.furnish ? withDefaultFurniture(current) : current);
       const glb = await exportGLB(built, { draco: input.draco, embedTextures: 'auto' });
       const specId = current.spec.specId;
       return {
@@ -512,16 +556,18 @@ export const TOOLS: Record<string, ToolDefinition> = {
       if (!pricing) throw new SpecError('SPEC_INVALID', `No pricing table "${input.pricingTableId}".`, { hint: `Use one of: ${Object.keys(PRICING_TABLES).join(', ')}.` });
       const type = input.type as 'drawing' | 'deck' | 'spec';
       const job = ctx.jobs.enqueue(ctx.orgId, 'export', meta(ctx, spec), async () => {
+        const started = performance.now();
         const bytes =
           type === 'drawing'
             ? await buildDrawingSet(layouts, {
-                paperSize: 'A3',
+                paperSize: drawingSetPaper(layouts),
                 scale: 100,
                 titleBlock: { projectId: spec.specId, title, date, revision: 'A', orientation: spec.site.orientation },
               })
             : type === 'deck'
               ? await buildClientDeck(spec, layouts, { title, date, pricing })
               : await buildSpecBook(spec, layouts, { title, date });
+        metrics.observe('spec_compile_seconds', { phase: 'pdf' }, (performance.now() - started) / 1000);
         return ctx.artifacts.put(ctx.orgId, spec.specId, `${type}.pdf`, bytes);
       });
       // The drawing set answers in the same call when it can, as F-097 asks.
@@ -543,11 +589,48 @@ export const TOOLS: Record<string, ToolDefinition> = {
     },
   },
   queue_render: {
-    description: 'Queue a photo-real render. Returns a job. No render provider is set up yet, so the job currently fails with a clear message.',
-    input: SpecRef.extend({ preset: z.enum(['preview', 'final']).default('preview') }),
+    description: 'Photo-real render of the largest room. "preview" answers in seconds with a verdict whose hints may carry a patch for update_spec. "final" takes minutes. Returns a job.',
+    input: SpecRef.extend({
+      preset: z.enum(['preview', 'final']).default('preview'),
+      maxGpuSeconds: z.number().positive().max(3600).optional().describe('Over this is refused at no cost.'),
+    }),
     output: z.object({ job: JobSchema }),
     async run(input, ctx) {
-      return { job: noProvider(ctx, 'render', (await record(ctx, input)).spec, 'render') };
+      const preset = input.preset as 'preview' | 'final';
+      const client = ctx.render;
+      if (!client) {
+        const { spec } = await record(ctx, input);
+        return { job: noProvider(ctx, 'render', spec, 'render', preset === 'preview' ? { verdict: failedVerdict('No render provider is set up on this server.') } : undefined) };
+      }
+      const current = await ensureSolved(ctx, await record(ctx, input));
+      const layouts = compilePlan(current.spec);
+      if (!lintPlan(layouts, current.spec).passed) throw new SpecError('LINT_FAIL', 'Fix the plan\'s lint errors first.', { hint: 'Call fix_plan.' });
+      const { spec } = current;
+      const glb = await exportGLB(scene(withDefaultFurniture(current)), { draco: false, embedTextures: 'auto' });
+      const model = ctx.artifacts.put(ctx.orgId, spec.specId, 'render-source.glb', glb.bytes);
+      const path = ctx.artifacts.localPath(ctx.orgId, model.relative)!;
+      const job = ctx.jobs.enqueue(ctx.orgId, 'render', { ...meta(ctx, spec), provider: client.providerId, preset }, async (report) => {
+        const queued = await client.enqueue({
+          source: { kind: 'glb', path },
+          preset,
+          camera: renderCamera(layouts),
+          ...(spec.render ? { sunIntensity: spec.render.sunIntensity } : {}),
+          maxGpuSeconds: input.maxGpuSeconds ?? PRESET_GPU_SECONDS[preset],
+        });
+        const done = await client.wait(queued.jobId, report);
+        metrics.count('render_jobs_total', { provider: client.providerId, status: done.status });
+        if (done.status !== 'succeeded' || !done.result?.image) {
+          const message = done.error?.message ?? 'The render ended without a picture.';
+          const failed = new SpecError(done.error?.code ?? 'RENDER_FAILED', message, { retryable: done.error?.retryable ?? false });
+          throw preset === 'preview' ? Object.assign(failed, { result: { verdict: failedVerdict(message) } }) : failed;
+        }
+        const stored = ctx.artifacts.put(ctx.orgId, spec.specId, `render-${preset}.png`, done.result.image, LONG_LINK_SECONDS);
+        const verdict: Verdict | undefined = preset === 'preview' ? judgePreview(done.result.image, spec) : undefined;
+        return { ...stored, imageUrl: stored.url, ...(verdict ? { verdict } : {}) };
+      });
+      // A preview promises an answer within seconds, so wait for it here when it can.
+      if (preset === 'preview') await ctx.jobs.settle(job.jobId, (input.maxGpuSeconds ?? PRESET_GPU_SECONDS.preview) * 1000 + 2000);
+      return { job };
     },
   },
   get_render: {
@@ -555,17 +638,17 @@ export const TOOLS: Record<string, ToolDefinition> = {
     input: z.object({ jobId: z.string() }),
     output: z.object({ job: JobSchema }),
     async run(input, ctx) {
-      const job = ctx.jobs.get(ctx.orgId, input.jobId);
+      const job = await ctx.jobs.find(ctx.orgId, input.jobId);
       if (!job) throw new SpecError('SPEC_INVALID', `No job "${input.jobId}".`, { hint: 'Use the jobId a tool returned.' });
       return { job };
     },
   },
   compose_video: {
-    description: 'Make an MP4 walkthrough of the home, moving room to room with captions, a title and a closing card. It shows the real-time 3D model and is not photo-real. Takes minutes, so it returns a job; the finished video appears in the Marketing tab.',
+    description: 'An MP4 of the real-time 3D model: a captioned walkthrough, or an advert (ad-15, ad-30). Returns a job.',
     input: SpecRef.merge(CopySchema).extend({
-      templateId: z.string().optional().describe('Reserved. There is one template.'),
+      templateId: z.enum(Object.keys(VIDEO_TEMPLATES) as [string, ...string[]]).default('walkthrough').describe('highlights: 15 s.'),
       aspect: z.enum(['9:16', '16:9', '1:1']).default('16:9').describe('16:9 for YouTube and websites, 9:16 for Reels and Stories, 1:1 for feeds.'),
-      durationS: z.number().positive().max(300).optional().describe('Roughly how long, in seconds. Walking pace limits how far this can stretch.'),
+      durationS: z.number().positive().max(300).optional().describe('Roughly how long, in seconds.'),
     }),
     output: z.object({ job: JobSchema }),
     async run(input, ctx) {
@@ -576,23 +659,53 @@ export const TOOLS: Record<string, ToolDefinition> = {
       if (!lintPlan(layouts, current.spec).passed) throw new SpecError('LINT_FAIL', 'Fix the plan\'s lint errors first.', { hint: 'Call fix_plan.' });
       const specId = current.spec.specId;
       const aspect = input.aspect as VideoAspect;
-      const durationS = input.durationS as number | undefined;
+      const template = VIDEO_TEMPLATES[input.templateId as keyof typeof VIDEO_TEMPLATES] as { durationS?: number };
+      const durationS = (input.durationS as number | undefined) ?? template.durationS;
+      const ad = isAdTemplate(input.templateId);
+      const copy = input as MarketingCopy;
+      // An advert prints the plan's numbers, so wording that contradicts them is refused before any recording.
+      const facts = ad ? marketingFacts(current.spec, layouts, titleOf(current.spec)) : undefined;
+      const problems = facts ? copyProblems(copy, facts) : [];
+      if (problems.length > 0) throw new SpecError('SPEC_INVALID', problems.join(' '), { hint: 'Correct the wording in the Marketing tab, so the advert matches the plan.' });
       const job = ctx.jobs.enqueue(ctx.orgId, 'video', meta(ctx, current.spec), async (report) => {
-        const html = await tourPage(ctx, current, 'guided');
-        const bytes = await media.video(
-          html,
-          { aspect, ...(durationS ? { walkSeconds: Math.max(5, durationS - 6.5) } : {}), ...videoText(input as MarketingCopy, titleOf(current.spec)) },
-          report,
-        );
-        const stored = ctx.artifacts.put(ctx.orgId, specId, `walkthrough-${aspect.replace(':', 'x')}.mp4`, bytes, LONG_LINK_SECONDS);
-        await ctx.onOutput?.({ orgId: ctx.orgId, specId, kind: 'video', format: aspect, relative: stored.relative });
-        return stored;
+        const html = await tourPage(ctx, current, ad ? 'free' : 'guided');
+        let segments: VideoSegment[] = [];
+        const onSegments = (found: VideoSegment[]) => {
+          segments = found;
+        };
+        let bytes: Uint8Array;
+        try {
+          if (facts) {
+            const plan = planAd(adLevels(layouts), durationS ?? 15);
+            bytes = await media.ad(html, { aspect, shots: plan.shots, closingSeconds: plan.closingSeconds, ...adText(copy, facts, titleOf(current.spec)), onSegments }, report);
+          } else {
+            bytes = await media.video(
+              html,
+              {
+                aspect,
+                ...(durationS ? { walkSeconds: Math.max(5, durationS - 6.5) } : {}),
+                ...videoText(copy, titleOf(current.spec)),
+                onSegments,
+              },
+              report,
+            );
+          }
+        } catch (error) {
+          metrics.count('render_jobs_total', { provider: 'chrome', status: 'failed' });
+          throw error;
+        }
+        metrics.count('render_jobs_total', { provider: 'chrome', status: 'succeeded' });
+        const name = `${input.templateId}-${aspect.replace(':', 'x')}`;
+        const stored = ctx.artifacts.put(ctx.orgId, specId, `${name}.mp4`, bytes, LONG_LINK_SECONDS);
+        const manifest = ctx.artifacts.put(ctx.orgId, specId, `${name}.manifest.json`, canonicalJson(buildVideoManifest(segments, current.spec, input.templateId, aspect)), LONG_LINK_SECONDS);
+        await ctx.onOutput?.({ orgId: ctx.orgId, specId, kind: 'video', format: ad ? `${input.templateId} ${aspect}` : aspect, relative: stored.relative });
+        return { ...stored, videoUrl: stored.url, manifestUrl: manifest.url };
       });
       return { job };
     },
   },
   create_marketing: {
-    description: 'Make advertising material from the plan: "flyer" (one A4 page), "brochure" (several A4 pages), "social-square" (1080 x 1080 image) or "social-story" (1080 x 1920 image). Facts such as areas and room counts always come from the plan. Returns a job; the finished file appears in the Marketing tab.',
+    description: 'Make advertising material from the plan: "flyer" (one A4 page), "brochure" (several A4 pages), "social-square" (1080 x 1080 image) or "social-story" (1080 x 1920 image). Areas and room counts come from the plan. Returns a job.',
     input: SpecRef.merge(CopySchema).extend({ format: z.enum(['flyer', 'brochure', 'social-square', 'social-story']) }),
     output: z.object({ job: JobSchema }),
     async run(input, ctx) {
@@ -601,10 +714,36 @@ export const TOOLS: Record<string, ToolDefinition> = {
       const { current, layouts, tourHtml } = await mediaInput(ctx, input);
       const specId = current.spec.specId;
       const job = ctx.jobs.enqueue(ctx.orgId, 'export', meta(ctx, current.spec), async () => {
-        const { name, bytes } = await renderMarketing(media, { format: input.format, copy: input as MarketingCopy, spec: current.spec, layouts, title: titleOf(current.spec), tourHtml });
+        const pictures = (await ctx.pictures?.(ctx.orgId, specId)) ?? [];
+        const { name, bytes } = await renderMarketing(media, { format: input.format, copy: input as MarketingCopy, spec: current.spec, layouts, title: titleOf(current.spec), tourHtml, pictures });
         const stored = ctx.artifacts.put(ctx.orgId, specId, name, bytes, LONG_LINK_SECONDS);
         await ctx.onOutput?.({ orgId: ctx.orgId, specId, kind: 'marketing', format: input.format, relative: stored.relative });
         return stored;
+      });
+      return { job };
+    },
+  },
+  create_pictures: {
+    description: 'Make realistic AI pictures of the main rooms from the 3D model, for adverts. Returns a job.',
+    input: SpecRef.extend({ style: CopySchema.shape.style, location: CopySchema.shape.location }),
+    output: z.object({ job: JobSchema }),
+    async run(input, ctx) {
+      const media = ctx.media;
+      const images = ctx.llm;
+      if (!media) return { job: ctx.jobs.failed(ctx.orgId, 'render', meta(ctx, (await record(ctx, input)).spec), { code: 'RENDER_FAILED', message: NO_CHROME, retryable: false }) };
+      if (!canMakeImages(images)) return { job: noProvider(ctx, 'render', (await record(ctx, input)).spec, 'image') };
+      const { current, layouts, tourHtml } = await mediaInput(ctx, input);
+      const specId = current.spec.specId;
+      const job = ctx.jobs.enqueue(ctx.orgId, 'render', meta(ctx, current.spec), async (report) => {
+        const { made, failed } = await makePictures(media, images, { layouts, tourHtml, copy: { style: input.style, location: input.location }, onProgress: report });
+        let last;
+        for (const item of made) {
+          const base = ctx.artifacts.put(ctx.orgId, specId, 'view.jpg', item.source, LONG_LINK_SECONDS);
+          await ctx.onOutput?.({ orgId: ctx.orgId, specId, kind: 'picture', format: `base|${item.label}`, relative: base.relative });
+          last = ctx.artifacts.put(ctx.orgId, specId, item.mime === 'image/png' ? 'picture.png' : 'picture.jpg', item.picture, LONG_LINK_SECONDS);
+          await ctx.onOutput?.({ orgId: ctx.orgId, specId, kind: 'picture', format: `ai|${item.label}`, relative: last.relative });
+        }
+        return { ...last, failed };
       });
       return { job };
     },
@@ -626,7 +765,7 @@ export const TOOLS: Record<string, ToolDefinition> = {
     },
   },
   update_spec: {
-    description: 'Change a spec with RFC 6902 JSON Patch operations. The result is validated before it is saved, and comes back with a plain-language diff.',
+    description: 'Change a spec with RFC 6902 JSON Patch, validated before saving. Wall paint: /decor/wallColors/<wallId> = {a,b} hex; add /decor first if absent.',
     input: z.object({ specId: z.string(), patch: z.array(PatchOpSchema) }),
     output: z.object({ spec: BuildingSpecSchema, semantic: z.string() }),
     async run(input, ctx) {

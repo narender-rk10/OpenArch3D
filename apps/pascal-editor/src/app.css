@@ -1,0 +1,107 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@source "../node_modules/@pascal-app/editor/src";
+@source "../node_modules/@pascal-app/nodes/dist";
+@source "./";
+
+@custom-variant dark (&:is(.dark *));
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+.notice-page {
+  display: grid;
+  place-content: center;
+  gap: 12px;
+  height: 100%;
+  padding: 16px;
+  text-align: center;
+  font: 16px/1.5 system-ui, sans-serif;
+}
+
+.notice-page a {
+  color: #1f6f5c;
+}
+
+.save-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  z-index: 60;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 32px);
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: #14191e;
+  color: #fff;
+  font: 14px/1.4 system-ui, sans-serif;
+}
+
+.merge-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgb(0 0 0 / 0.5);
+  font: 14px/1.5 system-ui, sans-serif;
+}
+
+.merge-card {
+  width: min(560px, 100%);
+  max-height: 80vh;
+  overflow: auto;
+  padding: 20px;
+  border-radius: 10px;
+  background: #fff;
+  color: #14191e;
+}
+
+.merge-card h1 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+
+.merge-card li {
+  overflow-wrap: anywhere;
+}
+
+.merge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.merge-actions button {
+  padding: 8px 14px;
+  border: 1px solid #14191e;
+  border-radius: 6px;
+  background: #fff;
+  color: #14191e;
+  cursor: pointer;
+}
+
+.merge-actions button.primary {
+  background: #1f6f5c;
+  border-color: #1f6f5c;
+  color: #fff;
+}
+
+.decor-panel { display: flex; flex-direction: column; gap: 10px; padding: 12px; font: 14px/1.4 system-ui, sans-serif; }
+.decor-panel h2 { margin: 8px 0 0; font-size: 14px; font-weight: 600; }
+.decor-panel p { margin: 0; opacity: 0.8; }
+.decor-panel label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.decor-panel input[type='number'] { width: 76px; padding: 4px 6px; border: 1px solid currentColor; border-radius: 6px; background: transparent; }
+.decor-panel button { padding: 6px 10px; border: 1px solid currentColor; border-radius: 6px; background: transparent; cursor: pointer; }
+.decor-panel .decor-swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.decor-panel .decor-swatches button { height: 32px; padding: 0; }
+.decor-panel ul { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.decor-panel li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.decor-panel textarea { width: 100%; padding: 6px 8px; border: 1px solid currentColor; border-radius: 6px; background: transparent; font: inherit; resize: vertical; }
+.decor-panel button:disabled { opacity: 0.5; cursor: default; }

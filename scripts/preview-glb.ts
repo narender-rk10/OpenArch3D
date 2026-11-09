@@ -2,10 +2,10 @@
 //   tsx --conditions=workspace-source scripts/preview-glb.ts <fixture> <outFile>
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { defaultFurnishing, localItem } from '@project/assets';
-import { compilePlan } from '@project/compiler-2d';
-import { addFurniture, buildBuilding, exportGLB, placeFurniture } from '@project/compiler-3d';
-import { parseSpec } from '@project/spec';
+import { defaultFurnishing, localItem } from '@openarch3d/assets';
+import { compilePlan } from '@openarch3d/compiler-2d';
+import { addFurniture, buildBuilding, exportGLB, placeFurniture } from '@openarch3d/compiler-3d';
+import { parseSpec } from '@openarch3d/spec';
 
 const [fixture, outFile] = process.argv.slice(2);
 if (!fixture || !outFile) {

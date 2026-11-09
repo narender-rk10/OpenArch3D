@@ -1,5 +1,5 @@
-import type { Layout2D } from '@project/compiler-2d';
-import { SpecError, type BuildingSpec, type Issue } from '@project/spec';
+import type { Layout2D } from '@openarch3d/compiler-2d';
+import { SpecError, type BuildingSpec, type Issue } from '@openarch3d/spec';
 import { BASE_PARAMS, type RuleParams } from './params.js';
 import IBC2021 from './profiles/IBC2021.json' with { type: 'json' };
 import IRC2021 from './profiles/IRC2021.json' with { type: 'json' };

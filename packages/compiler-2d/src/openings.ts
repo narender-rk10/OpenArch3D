@@ -1,4 +1,4 @@
-import { segmentLength, type Issue, type Level, type Opening, type Wall } from '@project/spec';
+import { segmentLength, type Issue, type Level, type Opening, type Wall } from '@openarch3d/spec';
 import type { Joint } from './types.js';
 import { solveWalls } from './walls.js';
 

@@ -2,8 +2,8 @@
 //   tsx --conditions=workspace-source scripts/preview-svg.ts <fixture> <outDir> [blueprint|presentation]
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { compilePlan, renderLevelSVG } from '@project/compiler-2d';
-import { parseSpec } from '@project/spec';
+import { compilePlan, renderLevelSVG } from '@openarch3d/compiler-2d';
+import { parseSpec } from '@openarch3d/spec';
 
 const [fixture, outDir, theme = 'presentation'] = process.argv.slice(2);
 if (!fixture || !outDir) {

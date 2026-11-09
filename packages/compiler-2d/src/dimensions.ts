@@ -1,4 +1,4 @@
-import { segmentLength, type Level, type Point } from '@project/spec';
+import { segmentLength, type Level, type Point } from '@openarch3d/spec';
 import { snap } from './geometry.js';
 import type { Dim, Layout2D, Ref } from './types.js';
 

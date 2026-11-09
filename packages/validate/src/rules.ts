@@ -9,8 +9,8 @@ import {
   sharedLength,
   type Layout2D,
   type Polygon,
-} from '@project/compiler-2d';
-import type { BuildingSpec, Issue, Level, Point, RoomProgram } from '@project/spec';
+} from '@openarch3d/compiler-2d';
+import type { BuildingSpec, Issue, Level, Point, RoomProgram } from '@openarch3d/spec';
 import { BASE_PARAMS, HABITABLE_TYPES, WIDTH_EXEMPT_TYPES, type RuleParams } from './params.js';
 
 export interface Rule {

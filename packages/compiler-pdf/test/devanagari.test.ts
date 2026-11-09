@@ -1,5 +1,5 @@
-import { compilePlan } from '@project/compiler-2d';
-import type { BuildingSpec } from '@project/spec';
+import { compilePlan } from '@openarch3d/compiler-2d';
+import type { BuildingSpec } from '@openarch3d/spec';
 import { PDFDocument } from 'pdf-lib';
 import { describe, expect, it } from 'vitest';
 import { buildClientDeck, buildDrawingSet, buildSpecBook, PRICING_TABLES } from '../src/index.js';

@@ -1,6 +1,6 @@
-import { compilePlan, pointInPolygon } from '@project/compiler-2d';
-import { newId, type BuildingSpec, type RoomProgram } from '@project/spec';
-import { lintPlan } from '@project/validate';
+import { compilePlan, pointInPolygon } from '@openarch3d/compiler-2d';
+import { newId, type BuildingSpec, type RoomProgram } from '@openarch3d/spec';
+import { lintPlan } from '@openarch3d/validate';
 import { describe, expect, it } from 'vitest';
 import { editPlan, solveLayout } from '../src/index.js';
 

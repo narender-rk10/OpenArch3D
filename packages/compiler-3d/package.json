@@ -1,5 +1,5 @@
 {
-    "name":  "@project/compiler-3d",
+    "name":  "@openarch3d/compiler-3d",
     "version":  "0.0.0",
     "private":  true,
     "type":  "module",
@@ -24,9 +24,9 @@
     "dependencies":  {
                          "@gltf-transform/core":  "4.5.1",
                          "@gltf-transform/extensions":  "4.5.1",
-                         "@project/assets":  "workspace:*",
-                         "@project/compiler-2d":  "workspace:*",
-                         "@project/spec":  "workspace:*",
+                         "@openarch3d/assets":  "workspace:*",
+                         "@openarch3d/compiler-2d":  "workspace:*",
+                         "@openarch3d/spec":  "workspace:*",
                          "draco3dgltf":  "1.5.9",
                          "manifold-3d":  "3.5.4"
                      },

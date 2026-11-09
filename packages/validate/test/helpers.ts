@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compilePlan } from '@project/compiler-2d';
-import type { BuildingSpec, Wall } from '@project/spec';
+import { compilePlan } from '@openarch3d/compiler-2d';
+import type { BuildingSpec, Wall } from '@openarch3d/spec';
 
 const EXAMPLES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples');
 

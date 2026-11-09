@@ -1,4 +1,4 @@
-import type { RoomProgram, RoomType } from '@project/spec';
+import type { RoomProgram, RoomType } from '@openarch3d/spec';
 
 export const EXTERIOR_THICKNESS = 0.2;
 export const INTERIOR_THICKNESS = 0.1;

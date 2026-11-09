@@ -50,9 +50,9 @@
 - F-096: `furnish_room`, limited to real catalog items.
 - F-097: `export_pdf` as jobs.
 - F-098: `create_tour` with an expiring signed link.
-- F-099: `queue_render` and `get_render`; no render provider is set up yet.
-- F-100: `compose_video`; no video provider is set up yet.
-- F-101: `open_in_editor`; no editor is connected yet.
+- F-099: `queue_render` and `get_render`, through a renderer when one is set up.
+- F-100: `compose_video`, recorded in Chrome (F-145).
+- F-101: `open_in_editor`, whose signed link opens the plan in the Pascal editor.
 - F-120: web app with a home page, projects, chat, and Plan, 3D, Tour and Exports tabs.
 - F-130: `pnpm rename` codemod for the scope, bin, env prefix and doc links.
 - F-131: trace ids and structured logs for tool calls; the compilers and providers are not traced yet.
@@ -68,3 +68,33 @@
 - F-148: hand editor for walls, doors, windows and room names, with every edit checked and undo
 - F-149: read-only share links for an architect or builder, which can be withdrawn
 - Guided tours visit every level. Devanagari prints in all PDFs. Ceilings under another level no longer show the floor above. Files support range requests, which Safari needs for video.
+- Tested with real Gemini through LiteLLM. Some replies from it are empty, so the assistant now asks again, then reports only what tools returned, and never says done when a step failed.
+- `pnpm studio` and `pnpm mcp` read `.env`, as the docs always said.
+- 3D tab shows default furniture, fits the whole building in view, and explains graphics failures. The tour takes the keyboard when it opens, dragging looks around if the browser refuses pointer lock, and walking starts with a view across the room.
+- The assistant holds a conversation: it answers questions without building, asks when a new request lacks size or rooms, follows up on earlier messages, and replies in the language the user writes in. Chat shows formatted text rather than raw Markdown. The tour explains a browser with no 3D graphics.
+- F-150: business brief in the Marketing tab, with three designs for builders, architects and homeowners, four looks, and AI writing from the brief. Text that contradicts the plan is refused.
+- F-151: pictures for adverts, either realistic AI pictures made from the 3D model and shown beside it, or the user's own, used as they are. Adverts say which they used.
+- F-152: 3D tab, tour and videos have sunlight and shadows, contact shading, surface textures, a sky with moving clouds, trees that sway, curtains that stir, ceiling fans that turn and drifting dust. On a slow machine contact shading turns itself off.
+- Fixed: opening the app on `localhost` blocked the tour, pictures and videos, because their addresses use `127.0.0.1`. A local visit to `localhost` now moves to the public address.
+- Added: light and dark themes for the studio, with a switch in the header. It follows the system setting until someone chooses, and remembers the choice. Plan drawings stay on white paper, and the 3D view and tour stay in daylight.
+- Fixed: large homes failed to export with "does not fit the drawing area". The drawing set now moves from A3 to A1 and stays at 1:100. The client deck uses the largest standard scale that fits A4 and states it on the page.
+- F-051: asset cache on disk, named by URL hash, least recently used out first, with one download for concurrent requests.
+- F-060: render contract with polling backoff and cancel. Job records survive a restart, and a job cut off by one reads as failed and can be retried.
+- F-061: Blender provider for local or server Blender, with GPU limits checked before anything runs. Tested against a stand-in program, not real Blender yet.
+- F-062: video templates, safe margins per platform, and a manifest mapping each segment to the spec. Built on the Chrome recorder rather than Remotion.
+- F-063: verdict on each preview, with scores and hints that can carry a validated spec patch. New optional `render.sunIntensity` in the spec.
+- F-080: Pascal editor embedded as its own page at `/editor`, with a bridge between scenes and specs.
+- F-082: saves from Pascal merge with changes made elsewhere and pass every plan check. A clash asks the user.
+- F-110: command line with init, build, export, tour, serve and lint, exit codes and `--json`.
+- F-132: Prometheus metrics at `/metrics`.
+- Decor: wall colours and placed objects now save with the plan and show in the walkthrough and videos. The 3D editor now has Items, Colours and models, Site and Settings tabs, and takes uploaded GLB models.
+- Fixed: the 3D editor's page rules blocked Pascal's furniture library.
+- AI 3D models: describe an object in the editor and place the result, once a Tripo API key is set. Daily limit per organization.
+- Public homepage for visitors, with drawn illustrations that follow light and dark mode; sign-up and sign-in moved to `/signup` and `/login`.
+- The chat gets the plan's real area, floors and saved furniture, and says plainly that it cannot place a requested number of items.
+- Reading a brief allows 32,000 tokens, and an answer cut off at the limit gets a plain message instead of a JSON error.
+- Confirmation dialogs before signing out, deleting a project, removing a picture and withdrawing a share link.
+- F-153: 15 and 30 second video adverts: a view from above under the headline, quick room shots, the plan's facts, and a closing card with the logo, call to action and contact details. A call-to-action field in the Marketing tab.
+- Videos keep the "artist's impression" notice above the strip Reels, Shorts and Stories cover, on a dark band so it reads on light floors.
+- Fixed: pictures from above of a lower floor no longer show the floor above it, its curtains and fans, or a tree in front of the camera.
+- Photo-real walkthrough films through openhouse-3d and Blender: `@openarch3d/openhouse` turns a spec into an openhouse-3d house (walls cut around openings, open doors, furniture, room lights, a camera route through the main rooms) and renders it to MP4. `pnpm setup:openhouse` and `pnpm video:openhouse`.

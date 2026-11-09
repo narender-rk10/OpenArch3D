@@ -1,5 +1,5 @@
 {
-  "name": "@project/studio",
+  "name": "@openarch3d/studio",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -16,16 +16,19 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@project/assets": "workspace:*",
-    "@project/compiler-2d": "workspace:*",
-    "@project/compiler-pdf": "workspace:*",
-    "@project/db": "workspace:*",
-    "@project/mcp-router": "workspace:*",
-    "@project/media": "workspace:*",
-    "@project/solver": "workspace:*",
-    "@project/spec": "workspace:*",
+    "@openarch3d/assets": "workspace:*",
+    "@openarch3d/compiler-2d": "workspace:*",
+    "@openarch3d/compiler-pdf": "workspace:*",
+    "@openarch3d/db": "workspace:*",
+    "@openarch3d/mcp-router": "workspace:*",
+    "@openarch3d/media": "workspace:*",
+    "@openarch3d/solver": "workspace:*",
+    "@openarch3d/spec": "workspace:*",
+    "@openarch3d/tour": "workspace:*",
     "hono": "4.13.16",
-    "zod": "4.6.7"
+    "zod": "4.6.7",
+    "@openarch3d/pascal-bridge": "workspace:*",
+    "@openarch3d/render-client": "workspace:*"
   },
   "devDependencies": {
     "@types/react": "19.3.0",

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, type Project } from './api.js';
+import { useConfirm } from './confirm.js';
 
 interface Copy {
   headline?: string;
@@ -12,9 +13,22 @@ interface Copy {
   email?: string;
   website?: string;
   registrationNo?: string;
+  callToAction?: string;
   language?: 'en' | 'hi' | 'mr';
   accent?: string;
   logoDataUrl?: string;
+  audience?: 'builder' | 'architect' | 'homeowner';
+  style?: 'modern' | 'warm' | 'luxury' | 'minimal';
+  businessName?: string;
+  location?: string;
+  targetBuyer?: string;
+  goal?: string;
+}
+interface Picture {
+  id: string;
+  source: 'ai' | 'upload' | 'base';
+  label: string;
+  url: string;
 }
 interface Output {
   id: string;
@@ -35,8 +49,127 @@ const VIDEOS = [
   ['9:16', 'Tall video', 'For Reels, Shorts and Stories.'],
   ['1:1', 'Square video', 'For feeds.'],
 ] as const;
-const NAMES: Record<string, string> = { flyer: 'Flyer', brochure: 'Brochure', 'social-square': 'Square post', 'social-story': 'Story', '16:9': 'Wide video', '9:16': 'Tall video', '1:1': 'Square video' };
+const ADS = [
+  ['ad-15', '9:16', '15-second advert, tall', 'For Reels, Shorts and Stories.'],
+  ['ad-15', '1:1', '15-second advert, square', 'For Instagram and Facebook feeds.'],
+  ['ad-30', '16:9', '30-second advert, wide', 'For YouTube and websites.'],
+] as const;
+const NAMES: Record<string, string> = {
+  flyer: 'Flyer',
+  brochure: 'Brochure',
+  'social-square': 'Square post',
+  'social-story': 'Story',
+  '16:9': 'Wide video',
+  '9:16': 'Tall video',
+  '1:1': 'Square video',
+  ...Object.fromEntries(ADS.map(([templateId, aspect, title]) => [`${templateId} ${aspect}`, title])),
+};
 const MAX_LOGO_BYTES = 2_000_000;
+const MAX_PICTURE_BYTES = 8_000_000;
+
+/** Pictures for adverts: realistic ones made from the 3D model, or the user's own, used exactly as they are. */
+function Pictures({ project, pictures, canMake, onChange }: { project: Project; pictures: Picture[]; canMake: boolean; onChange: () => void }) {
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [confirm, confirmDialog] = useConfirm();
+  const views = new Map(pictures.filter((picture) => picture.source === 'base').map((picture) => [picture.label, picture.url]));
+  const kept = pictures.filter((picture) => picture.source !== 'base');
+
+  const makeAi = async () => {
+    setError('');
+    setBusy('Making pictures…');
+    try {
+      let { job } = await api<any>(`/projects/${project.id}/pictures`, {});
+      if (job.status === 'failed') throw new Error(job.error?.message ?? 'The pictures could not be made.');
+      const { jobId } = job;
+      for (let i = 0; i < 400 && job.status !== 'succeeded' && job.status !== 'failed'; i++) {
+        await new Promise((done) => setTimeout(done, 1500));
+        ({ job } = await api<any>(`/jobs/${jobId}`));
+        setBusy(`Making pictures… ${Math.round((job.progress ?? 0) * 100)}%`);
+      }
+      if (job.status !== 'succeeded') throw new Error(job.error?.message ?? 'The pictures did not finish.');
+      if (job.result?.failed?.length) setError(`These could not be made: ${job.result.failed.join(', ')}.`);
+      onChange();
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      setBusy('');
+    }
+  };
+  const upload = async (files: FileList | null) => {
+    setError('');
+    for (const file of Array.from(files ?? [])) {
+      if (!['image/png', 'image/jpeg'].includes(file.type) || file.size > MAX_PICTURE_BYTES) {
+        setError('A picture must be a PNG or JPEG of at most 8 MB.');
+        continue;
+      }
+      setBusy(`Uploading ${file.name}…`);
+      const dataUrl = await new Promise<string>((done, fail) => {
+        const reader = new FileReader();
+        reader.onload = () => done(String(reader.result));
+        reader.onerror = () => fail(new Error('That file could not be read.'));
+        reader.readAsDataURL(file);
+      });
+      await api(`/projects/${project.id}/pictures/upload`, { label: file.name.replace(/\.[^.]+$/, '').slice(0, 80), dataUrl }).catch((failure: Error) => setError(failure.message));
+    }
+    setBusy('');
+    onChange();
+  };
+  const remove = async (id: string, label: string) => {
+    const yes = await confirm({ title: 'Remove this picture?', message: `"${label}" will be deleted from this project, and new adverts will not use it. You cannot undo this.`, action: 'Remove picture', danger: true });
+    if (!yes) return;
+    await api(`/projects/${project.id}/pictures/${id}`, undefined, 'DELETE').catch((failure: Error) => setError(failure.message));
+    onChange();
+  };
+
+  return (
+    <div className="card">
+      {confirmDialog}
+      <h2>Pictures</h2>
+      <p className="muted small">Use realistic pictures made by AI from your 3D model, or upload your own photos, which are used exactly as they are. Adverts use what you keep here, and use the 3D model if you keep none.</p>
+      <div className="toolbar">
+        <button className="button primary" type="button" disabled={Boolean(busy) || !canMake} onClick={makeAi}>
+          Create with AI
+        </button>
+        <label className="button">
+          Upload your own
+          <input type="file" accept="image/png,image/jpeg" multiple hidden disabled={Boolean(busy)} onChange={(event) => void upload(event.target.files)} />
+        </label>
+        <span className="muted small" role="status">
+          {busy}
+        </span>
+      </div>
+      {error && (
+        <p className="notice bad" role="alert">
+          {error}
+        </p>
+      )}
+      {kept.some((picture) => picture.source === 'ai') && (
+        <p className="notice">AI can add things that are not in your plan, such as plants, extra windows or a view. Compare each picture with its 3D view and remove any that could mislead a buyer.</p>
+      )}
+      {kept.length > 0 && (
+        <div className="pictures">
+          {kept.map((picture) => (
+            <figure className="picture" key={picture.id}>
+              <div className="picture-pair">
+                <img src={picture.url} alt={`${picture.label}, ${picture.source === 'ai' ? 'made by AI' : 'your upload'}`} />
+                {picture.source === 'ai' && views.get(picture.label) && <img src={views.get(picture.label)} alt={`${picture.label}, 3D view it was made from`} />}
+              </div>
+              <figcaption>
+                <span>
+                  {picture.label} <span className="muted small">{picture.source === 'ai' ? 'AI, beside its 3D view' : 'Your upload'}</span>
+                </span>
+                <button className="button quiet" type="button" onClick={() => void remove(picture.id, picture.label)}>
+                  Remove
+                </button>
+              </figcaption>
+            </figure>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function Field({ label, value, onChange, hint, type = 'text', maxLength }: { label: string; value: string | undefined; onChange: (next: string) => void; hint?: string; type?: string; maxLength: number }) {
   return (
@@ -89,6 +222,8 @@ function MakeButton({ project, path, body, label, prepare, onDone, slow }: { pro
 export function MarketingTab({ project, version }: { project: Project; version: number }) {
   const [copy, setCopy] = useState<Copy | null>(null);
   const [outputs, setOutputs] = useState<Output[]>([]);
+  const [pictures, setPictures] = useState<Picture[]>([]);
+  const [drafting, setDrafting] = useState(false);
   const [available, setAvailable] = useState(true);
   const [region, setRegion] = useState('');
   const [note, setNote] = useState('');
@@ -102,6 +237,7 @@ export function MarketingTab({ project, version }: { project: Project; version: 
         loaded.current = true;
       }
       setOutputs(result.outputs);
+      setPictures(result.pictures ?? []);
       setAvailable(result.available);
       setRegion(result.region);
     });
@@ -141,6 +277,21 @@ export function MarketingTab({ project, version }: { project: Project; version: 
   const saveThenRefresh = () => {
     void refresh();
   };
+  const writeWords = async () => {
+    setError('');
+    setNote('');
+    setDrafting(true);
+    try {
+      await save();
+      const { draft } = await api<{ draft: Pick<Copy, 'headline' | 'tagline' | 'description' | 'highlights'> }>(`/projects/${project.id}/marketing/draft`, {});
+      setCopy({ ...copy, ...draft });
+      setNote('Written from your brief. Read it through, change anything, and save.');
+    } catch (failure) {
+      setError((failure as Error).message);
+    } finally {
+      setDrafting(false);
+    }
+  };
 
   return (
     <div className="stack">
@@ -150,8 +301,38 @@ export function MarketingTab({ project, version }: { project: Project; version: 
         </p>
       )}
       <form className="card" onSubmit={submit}>
-        <h2>Your details</h2>
-        <p className="muted small">The assistant can write the headline and highlights if you ask it to in the chat. It will never make up a price, contact details or a registration number, so add those here.</p>
+        <h2>Your business</h2>
+        <p className="muted small">This chooses the design and guides the words and pictures.</p>
+        <div className="form-grid">
+          <label className="field">
+            Who is this for?
+            <select value={copy.audience ?? 'builder'} onChange={(event) => setCopy({ ...copy, audience: event.target.value as Copy['audience'] })}>
+              <option value="builder">Builder or seller: an advert to sell</option>
+              <option value="architect">Architect: a client presentation</option>
+              <option value="homeowner">Homeowner: to share with family</option>
+            </select>
+          </label>
+          <label className="field">
+            Look
+            <select value={copy.style ?? 'modern'} onChange={(event) => setCopy({ ...copy, style: event.target.value as Copy['style'] })}>
+              <option value="modern">Modern</option>
+              <option value="warm">Warm and natural</option>
+              <option value="luxury">Luxury</option>
+              <option value="minimal">Minimal</option>
+            </select>
+          </label>
+          <Field label="Business or family name" value={copy.businessName} onChange={set('businessName')} maxLength={100} />
+          <Field label="Location" value={copy.location} onChange={set('location')} maxLength={100} hint="Printed as you write it." />
+          <Field label="Who are you trying to reach?" value={copy.targetBuyer} onChange={set('targetBuyer')} maxLength={200} hint="Such as first-time buyers, or a client family of five." />
+          <Field label="What should this achieve?" value={copy.goal} onChange={set('goal')} maxLength={200} hint="Such as bookings for a site visit." />
+        </div>
+        <div className="toolbar" style={{ marginTop: 12 }}>
+          <button className="button" type="button" disabled={drafting} onClick={() => void writeWords()}>
+            {drafting ? 'Writing…' : 'Write the words with AI'}
+          </button>
+        </div>
+        <h2 style={{ marginTop: 20 }}>Your details</h2>
+        <p className="muted small">The assistant will never make up a price, contact details or a registration number, so add those here. Text that disagrees with the plan, such as the wrong number of bedrooms, is refused.</p>
         <div className="form-grid">
           <Field label="Headline" value={copy.headline} onChange={set('headline')} maxLength={120} />
           <Field label="Tagline" value={copy.tagline} onChange={set('tagline')} maxLength={200} />
@@ -163,6 +344,7 @@ export function MarketingTab({ project, version }: { project: Project; version: 
             Highlights, one per line
             <textarea rows={3} value={(copy.highlights ?? []).join('\n')} onChange={(event) => setCopy({ ...copy, highlights: event.target.value.split('\n').slice(0, 6) })} />
           </label>
+          <Field label="Call to action" value={copy.callToAction} onChange={set('callToAction')} maxLength={60} hint="Ends a video advert, such as Book a site visit. Left empty, one is suggested for who is advertising." />
           <Field label="Price" value={copy.price} onChange={set('price')} maxLength={60} />
           <Field label="Registration number" value={copy.registrationNo} onChange={set('registrationNo')} maxLength={80} hint={region === 'in' ? 'RERA projects in India must show this in adverts. Check the rules for your state.' : 'If your market requires one in adverts.'} />
           <Field label="Name" value={copy.contactName} onChange={set('contactName')} maxLength={100} />
@@ -208,6 +390,8 @@ export function MarketingTab({ project, version }: { project: Project; version: 
         )}
       </form>
 
+      <Pictures project={project} pictures={pictures} canMake={available} onChange={saveThenRefresh} />
+
       <div className="export-grid">
         {FORMATS.map(([format, title, text]) => (
           <div className="card" key={format}>
@@ -223,9 +407,16 @@ export function MarketingTab({ project, version }: { project: Project; version: 
             <MakeButton project={project} path="video" body={{ aspect }} label="Record" slow prepare={save} onDone={saveThenRefresh} />
           </div>
         ))}
+        {ADS.map(([templateId, aspect, title, text]) => (
+          <div className="card" key={`${templateId} ${aspect}`}>
+            <h2>{title}</h2>
+            <p className="muted small">{text} A view from above under your headline, quick shots of the best rooms, the plan's facts, and your logo, call to action and contact details. Takes a few minutes.</p>
+            <MakeButton project={project} path="video" body={{ aspect, templateId }} label="Record" slow prepare={save} onDone={saveThenRefresh} />
+          </div>
+        ))}
       </div>
       <p className="notice">
-        Pictures and videos show the real-time 3D model, not photo-real renders, and are labelled as an artist's impression. Advertising rules vary by market, so check yours before publishing.
+        Videos show the real-time 3D model, not photo-real footage. Every advert says how its pictures were made. Advertising rules vary by market, so check yours before publishing.
       </p>
 
       {outputs.length > 0 && (

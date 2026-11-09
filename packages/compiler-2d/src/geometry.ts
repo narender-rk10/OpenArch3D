@@ -1,4 +1,4 @@
-import type { Opening, Point, Wall } from '@project/spec';
+import type { Opening, Point, Wall } from '@openarch3d/spec';
 import type { Polygon } from './types.js';
 
 /** Snap to a micrometre grid so float noise never reaches an output file. */

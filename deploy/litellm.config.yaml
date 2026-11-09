@@ -11,3 +11,8 @@ model_list:
       # The `gemini/` prefix selects Google AI Studio. Without it, LiteLLM routes to Vertex AI.
       model: gemini/gemini-3.6-flash
       api_key: os.environ/GEMINI_API_KEY
+  # Makes pictures for adverts. Set OPENARCH3D_LLM_IMAGE_MODEL if you name it differently.
+  - model_name: image
+    litellm_params:
+      model: gemini/gemini-3.1-flash-lite-image
+      api_key: os.environ/GEMINI_API_KEY

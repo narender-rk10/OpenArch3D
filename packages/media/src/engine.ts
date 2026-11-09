@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { findChrome, withChrome, type ChromePage } from './chrome.js';
 import { FONT_FAMILY, fontFaces } from './fonts.js';
+import { SAFE_MARGINS, type AdShot, type VideoSegment } from './templates.js';
 
 export type VideoAspect = '16:9' | '9:16' | '1:1';
 
@@ -14,6 +15,22 @@ export interface VideoOptions {
   closingLines: string[];
   notice: string;
   fps?: number;
+  /** Told which stretch of the video shows what, once recording ends. */
+  onSegments?: (segments: VideoSegment[]) => void;
+}
+
+/** An advert: short shots with a headline, the plan's facts and a branded closing card. */
+export interface AdOptions {
+  aspect: VideoAspect;
+  shots: AdShot[];
+  closingSeconds: number;
+  headline: string;
+  subtitle?: string;
+  facts: string[];
+  closing: { brand?: string; logoDataUrl?: string; callToAction?: string; lines: string[]; accent: string };
+  notice: string;
+  fps?: number;
+  onSegments?: (segments: VideoSegment[]) => void;
 }
 
 export interface Photo {
@@ -29,6 +46,7 @@ export interface PhotoRequest {
 
 export interface MediaEngine {
   video(tourHtml: string, opts: VideoOptions, onProgress?: (fraction: number) => void): Promise<Uint8Array>;
+  ad(tourHtml: string, opts: AdOptions, onProgress?: (fraction: number) => void): Promise<Uint8Array>;
   photos(tourHtml: string, requests: PhotoRequest[], size?: { width: number; height: number }): Promise<Photo[]>;
   /** A self-contained page to PDF. Scripts and outside requests are off. */
   pdf(html: string): Promise<Uint8Array>;
@@ -120,42 +138,83 @@ export function createMediaEngine(opts: { chromePath?: string | undefined; recor
     await page.eval('document.fonts.ready.then(() => true)');
   };
 
+  /** Open the tour, load the recorder, and run one of its functions with these options until the file comes back. */
+  const record = (
+    tourHtml: string,
+    how: { mode: 'free' | 'guided'; aspect: VideoAspect; fn: 'recordTour' | 'recordAd'; options: Record<string, unknown>; fps?: number | undefined },
+    onSegments: ((segments: VideoSegment[]) => void) | undefined,
+    onProgress: ((fraction: number) => void) | undefined,
+  ) =>
+    inTurn(() =>
+      serveTour(tourHtml, ({ page: url, upload, received }) =>
+        withChrome(chromePath, async (page) => {
+          await openTour(page, url, how.mode, SIZES[how.aspect]);
+          await addFonts(page);
+          await page.eval(await opts.recorderBundle());
+          const options = { uploadUrl: upload, fps: how.fps ?? 24, bitrate: 5_000_000, fontFamily: FONT_FAMILY, safe: SAFE_MARGINS[how.aspect], ...how.options };
+          const started = page.eval<{ segments: VideoSegment[] }>(`window.${how.fn}(${JSON.stringify(options).replace(/</g, '\\u003c')})`);
+          let finished = false;
+          const settled = started.finally(() => {
+            finished = true;
+          });
+          const watch = (async () => {
+            while (!finished) {
+              await new Promise((done) => setTimeout(done, 1000));
+              if (!finished) onProgress?.((await page.eval<number | undefined>('window.recordProgress')) ?? 0);
+            }
+          })();
+          const { segments } = await settled;
+          await watch.catch(() => undefined);
+          onSegments?.(segments);
+          const bytes = received();
+          if (!bytes) throw new Error('The recording finished without a file.');
+          return bytes;
+        }),
+      ),
+    );
+
   return {
     video: (tourHtml, video, onProgress) =>
-      inTurn(() =>
-        serveTour(tourHtml, ({ page: url, upload, received }) =>
-          withChrome(chromePath, async (page) => {
-            await openTour(page, url, 'guided', SIZES[video.aspect]);
-            await addFonts(page);
-            await page.eval(await opts.recorderBundle());
-            const started = page.eval(`window.recordTour(${JSON.stringify({
-              uploadUrl: upload,
-              fps: video.fps ?? 24,
-              bitrate: 5_000_000,
-              fontFamily: FONT_FAMILY,
-              title: video.title,
-              ...(video.subtitle ? { subtitle: video.subtitle } : {}),
-              ...(video.walkSeconds ? { walkSeconds: video.walkSeconds } : {}),
-              closingLines: video.closingLines,
-              notice: video.notice,
-            }).replace(/</g, '\\u003c')})`);
-            let finished = false;
-            const settled = started.finally(() => {
-              finished = true;
-            });
-            const watch = (async () => {
-              while (!finished) {
-                await new Promise((done) => setTimeout(done, 1000));
-                if (!finished) onProgress?.((await page.eval<number | undefined>('window.recordProgress')) ?? 0);
-              }
-            })();
-            await settled;
-            await watch.catch(() => undefined);
-            const bytes = received();
-            if (!bytes) throw new Error('The recording finished without a file.');
-            return bytes;
-          }),
-        ),
+      record(
+        tourHtml,
+        {
+          mode: 'guided',
+          aspect: video.aspect,
+          fn: 'recordTour',
+          fps: video.fps,
+          options: {
+            title: video.title,
+            ...(video.subtitle ? { subtitle: video.subtitle } : {}),
+            ...(video.walkSeconds ? { walkSeconds: video.walkSeconds } : {}),
+            closingLines: video.closingLines,
+            notice: video.notice,
+          },
+        },
+        video.onSegments,
+        onProgress,
+      ),
+
+    // An advert sets every camera itself, so the tour opens without a guided route.
+    ad: (tourHtml, ad, onProgress) =>
+      record(
+        tourHtml,
+        {
+          mode: 'free',
+          aspect: ad.aspect,
+          fn: 'recordAd',
+          fps: ad.fps,
+          options: {
+            shots: ad.shots,
+            closingSeconds: ad.closingSeconds,
+            headline: ad.headline,
+            ...(ad.subtitle ? { subtitle: ad.subtitle } : {}),
+            facts: ad.facts,
+            closing: ad.closing,
+            notice: ad.notice,
+          },
+        },
+        ad.onSegments,
+        onProgress,
       ),
 
     photos: (tourHtml, requests, size = { width: 1600, height: 1000 }) =>

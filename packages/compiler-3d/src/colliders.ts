@@ -1,5 +1,5 @@
-import { doorGeometry, type Polygon } from '@project/compiler-2d';
-import { segmentLength, type Point } from '@project/spec';
+import { doorGeometry, type Polygon } from '@openarch3d/compiler-2d';
+import { segmentLength, type Point } from '@openarch3d/spec';
 import type { SceneGraph } from './scene.js';
 
 /** A solid box in plan coordinates, turned by `angle` radians about its centre. */

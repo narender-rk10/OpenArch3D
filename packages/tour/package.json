@@ -1,5 +1,5 @@
 {
-  "name": "@project/tour",
+  "name": "@openarch3d/tour",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -20,6 +20,11 @@
       "types": "./dist/core.d.ts",
       "default": "./dist/core.js"
     },
+    "./realism": {
+      "workspace-source": "./src/realism.ts",
+      "types": "./dist/realism.d.ts",
+      "default": "./dist/realism.js"
+    },
     "./standalone": {
       "workspace-source": "./src/standalone.ts",
       "types": "./dist/standalone.d.ts",
@@ -33,10 +38,10 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@project/assets": "workspace:*",
-    "@project/compiler-2d": "workspace:*",
-    "@project/compiler-3d": "workspace:*",
-    "@project/spec": "workspace:*",
+    "@openarch3d/assets": "workspace:*",
+    "@openarch3d/compiler-2d": "workspace:*",
+    "@openarch3d/compiler-3d": "workspace:*",
+    "@openarch3d/spec": "workspace:*",
     "three": "0.187.0"
   },
   "devDependencies": {

@@ -1,0 +1,695 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+
+/**
+ * Makes a compiled model look lived in: sunlight with shadows through the windows, soft contact
+ * shading, surface textures, a sky and garden, and things that move. It only dresses the picture.
+ * Walls, rooms and colliders still come from the compiler, and nothing here is saved to the spec.
+ *
+ * All motion is driven by `update(dt)`, so a recorded video stays smooth and repeatable.
+ */
+export interface RealismOptions {
+  quality: 'desktop' | 'mobile';
+  /** Pictures keep every effect, because a few slow frames cost nothing. */
+  stills?: boolean;
+  /** Where ceiling fans hang, in world coordinates. A cutaway view has none. */
+  fans?: THREE.Vector3[];
+  /** Specks of dust drifting around the camera, for walking views. */
+  dust?: boolean;
+}
+
+export interface Realism {
+  update(dt: number, camera: THREE.Camera): void;
+  render(camera: THREE.Camera): void;
+  resize(width: number, height: number): void;
+  /** Give a surface the texture of a material the user just picked. */
+  refreshSurface(mesh: THREE.Mesh, materialId: string): void;
+  /** Redraw shadows on the next frame, because something that casts one has moved. */
+  touchShadows(): void;
+  /** Whether contact shading is on. It turns off by itself on a machine too slow for it. */
+  shading(): boolean;
+  /** Leave out any tree in view and nearer than what the camera looks at, until the next call. With no arguments, show every tree. */
+  clearView(camera?: THREE.PerspectiveCamera, target?: THREE.Vector3): void;
+  /** Leave out curtains and fans above this height, for a level seen from above. With no argument, show them all. */
+  hideAbove(y?: number): void;
+  dispose(): void;
+}
+
+type Family = 'plank' | 'tile' | 'grain' | 'weave' | 'plaster' | 'speck';
+
+const SIZE: Record<Family, number> = { plank: 1.6, tile: 1.2, grain: 0.9, weave: 0.18, plaster: 1.5, speck: 0.5 };
+const BUMP: Record<Family, number> = { plank: 0.6, tile: 0.9, grain: 0.15, weave: 0.5, plaster: 0.25, speck: 0.1 };
+const SLOW_FRAME_SECONDS = 1 / 22;
+const SLOW_FRAME_WINDOW = 20;
+const SHADOW_REFRESH_SECONDS = 0.5;
+const SUN_ELEVATION = 0.72;
+
+/** The kind of surface a material id describes, or null for one that should stay plain. */
+export function surfaceFamily(id: string): Family | null {
+  if (id === 'glass' || /^furn-(mirror|metal|black|shade|ceramic|white|book)/.test(id)) return null;
+  if (/^furn-stone|worktop/.test(id)) return 'speck';
+  if (/rug|carpet|fabric|linen|cushion|throw|textile/.test(id)) return 'weave';
+  if (/^furn-|^door/.test(id)) return /oak|walnut|wood|timber|veneer|door/.test(id) ? 'grain' : null;
+  if (/oak|walnut|wood|timber|teak|bamboo|laminate|parquet/.test(id)) return 'plank';
+  if (/tile|porcelain|marble|granite|vitrified|kota|stone|terrazzo/.test(id)) return 'tile';
+  if (/paint|plaster|concrete|cement|screed/.test(id)) return 'plaster';
+  return null;
+}
+
+/** Graphics drawn by the processor, as on a server with no graphics card. */
+function isSoftwareRenderer(renderer: THREE.WebGLRenderer): boolean {
+  const gl = renderer.getContext();
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  return /swiftshader|llvmpipe|software|microsoft basic/i.test(String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
+}
+
+/** A small repeatable random source, so every run draws the same textures and garden. */
+function seeded(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state * 1664525 + 1013904223) >>> 0;
+    return state / 4294967296;
+  };
+}
+
+function paint(family: Family, size: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const random = seeded(family.length * 97 + family.charCodeAt(0));
+  const shade = (level: number, alpha = 1) => `rgba(${level},${level},${level},${alpha})`;
+  ctx.fillStyle = shade(246);
+  ctx.fillRect(0, 0, size, size);
+
+  if (family === 'plank' || family === 'grain') {
+    const rows = family === 'plank' ? 8 : 1;
+    const height = size / rows;
+    for (let row = 0; row < rows; row++) {
+      const base = 234 + Math.floor(random() * 18);
+      ctx.fillStyle = shade(base);
+      ctx.fillRect(0, row * height, size, height);
+      for (let streak = 0; streak < (family === 'plank' ? 26 : 150); streak++) {
+        ctx.strokeStyle = shade(base - 12 - Math.floor(random() * 22), 0.12 + random() * 0.2);
+        ctx.lineWidth = 0.6 + random() * 1.6;
+        const y = row * height + random() * height;
+        const wave = 1.5 + random() * 3;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.bezierCurveTo(size / 3, y + wave, (2 * size) / 3, y - wave, size, y);
+        ctx.stroke();
+      }
+      if (family === 'plank') {
+        ctx.fillStyle = shade(120, 0.9);
+        ctx.fillRect(0, row * height, size, Math.max(1, size / 512));
+        const joint = (random() * size) | 0;
+        ctx.fillRect(joint, row * height, Math.max(1, size / 512), height);
+      }
+    }
+  } else if (family === 'tile') {
+    const count = 2;
+    const step = size / count;
+    for (let x = 0; x < count; x++) {
+      for (let y = 0; y < count; y++) {
+        ctx.fillStyle = shade(236 + Math.floor(random() * 16));
+        ctx.fillRect(x * step, y * step, step, step);
+        for (let vein = 0; vein < 14; vein++) {
+          ctx.strokeStyle = shade(205, 0.1 + random() * 0.14);
+          ctx.lineWidth = 0.5 + random() * 1.5;
+          ctx.beginPath();
+          const [startX, startY] = [x * step + random() * step, y * step + random() * step];
+          ctx.moveTo(startX, startY);
+          ctx.lineTo(startX + (random() - 0.5) * step * 0.7, startY + (random() - 0.5) * step * 0.7);
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.fillStyle = shade(150);
+    const grout = Math.max(2, size / 256);
+    for (let line = 0; line < count; line++) {
+      ctx.fillRect(line * step, 0, grout, size);
+      ctx.fillRect(0, line * step, size, grout);
+    }
+  } else if (family === 'weave') {
+    const step = Math.max(2, size / 64);
+    for (let x = 0; x < size; x += step) {
+      for (let y = 0; y < size; y += step) {
+        const over = ((x + y) / step) % 2 === 0;
+        ctx.fillStyle = shade((over ? 240 : 212) + Math.floor(random() * 14));
+        ctx.fillRect(x, y, step, step);
+      }
+    }
+  } else {
+    // Plaster and stone: soft blotches with fine grain, so a large wall is not one flat colour.
+    for (let blotch = 0; blotch < 90; blotch++) {
+      const [x, y, radius] = [random() * size, random() * size, size * (0.03 + random() * 0.12)];
+      const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+      const level = random() > 0.5 ? 255 : 226;
+      gradient.addColorStop(0, shade(level, 0.1));
+      gradient.addColorStop(1, shade(level, 0));
+      ctx.fillStyle = gradient;
+      ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+    }
+    const specks = family === 'speck' ? 5000 : 2500;
+    for (let speck = 0; speck < specks; speck++) {
+      ctx.fillStyle = shade(random() > 0.5 ? 255 : 196, family === 'speck' ? 0.5 : 0.1);
+      ctx.fillRect(random() * size, random() * size, 1.2, 1.2);
+    }
+  }
+  return canvas;
+}
+
+function grassTexture(size: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const random = seeded(4242);
+  ctx.fillStyle = '#4f6f38';
+  ctx.fillRect(0, 0, size, size);
+  for (let blade = 0; blade < 7000; blade++) {
+    const green = 78 + Math.floor(random() * 62);
+    ctx.strokeStyle = `rgba(${Math.floor(green * 0.62)},${green},${Math.floor(green * 0.38)},0.65)`;
+    ctx.lineWidth = 1;
+    const [x, y] = [random() * size, random() * size];
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (random() - 0.5) * 5, y + (random() - 0.5) * 9);
+    ctx.stroke();
+  }
+  return canvas;
+}
+
+/** Texture coordinates in metres, projected along each face's main axis, so patterns stay to scale. */
+function worldUvs(mesh: THREE.Mesh): void {
+  const source = mesh.geometry;
+  const geometry = source.index ? source.toNonIndexed() : source.clone();
+  mesh.updateWorldMatrix(true, false);
+  const positions = geometry.getAttribute('position');
+  const uv = new Float32Array(positions.count * 2);
+  const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const normal = new THREE.Vector3();
+  for (let i = 0; i + 2 < positions.count; i += 3) {
+    a.fromBufferAttribute(positions, i).applyMatrix4(mesh.matrixWorld);
+    b.fromBufferAttribute(positions, i + 1).applyMatrix4(mesh.matrixWorld);
+    c.fromBufferAttribute(positions, i + 2).applyMatrix4(mesh.matrixWorld);
+    normal.copy(b).sub(a).cross(c.clone().sub(a));
+    const [nx, ny, nz] = [Math.abs(normal.x), Math.abs(normal.y), Math.abs(normal.z)];
+    [a, b, c].forEach((point, corner) => {
+      const at = (i + corner) * 2;
+      if (ny >= nx && ny >= nz) {
+        uv[at] = point.x;
+        uv[at + 1] = point.z;
+      } else if (nx >= nz) {
+        uv[at] = point.y;
+        uv[at + 1] = point.z;
+      } else {
+        uv[at] = point.y;
+        uv[at + 1] = point.x;
+      }
+    });
+  }
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  if (!geometry.getAttribute('normal')) geometry.computeVertexNormals();
+  mesh.geometry = geometry;
+}
+
+const SKY_VERTEX = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const SKY_FRAGMENT = `
+uniform float uTime; varying vec3 vDir;
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+  return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
+float clouds(vec2 p){ float v = 0.0, a = 0.5; for(int i = 0; i < 4; i++){ v += a*noise(p); p *= 2.03; a *= 0.5; } return v; }
+void main(){
+  vec3 dir = normalize(vDir);
+  float up = clamp(dir.y, 0.0, 1.0);
+  vec3 color = mix(vec3(0.86,0.91,0.95), vec3(0.32,0.56,0.86), pow(up, 0.55));
+  if (dir.y > 0.01) {
+    vec2 uv = dir.xz / (dir.y + 0.18) * 1.6 + vec2(uTime*0.012, uTime*0.004);
+    float c = smoothstep(0.5, 0.78, clouds(uv));
+    color = mix(color, vec3(1.0,0.99,0.97), c * smoothstep(0.01, 0.22, dir.y) * 0.92);
+  }
+  gl_FragColor = vec4(color, 1.0);
+  #include <colorspace_fragment>
+}`;
+
+/** Bend vertices over time from inside the material, so moving things cost almost nothing. */
+function withMotion(material: THREE.Material, time: { value: number }, code: string): void {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = time;
+    shader.vertexShader = `uniform float uTime;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `#include <begin_vertex>\n${code}`);
+  };
+}
+
+function buildSky(time: { value: number }): THREE.Mesh {
+  // With the depth test on and drawn last, it only fills what nothing else covers.
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(180, 32, 16),
+    new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { uTime: time }, vertexShader: SKY_VERTEX, fragmentShader: SKY_FRAGMENT }),
+  );
+  sky.name = 'realism-sky';
+  sky.frustumCulled = false;
+  return sky;
+}
+
+function buildGarden(box: THREE.Box3, time: { value: number }, textureSize: number, owned: { dispose(): void }[]): THREE.Group {
+  const garden = new THREE.Group();
+  garden.name = 'realism-garden';
+  const texture = new THREE.CanvasTexture(grassTexture(textureSize));
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(120, 120);
+  texture.anisotropy = 4;
+  const grass = new THREE.Mesh(new THREE.CircleGeometry(190, 48), new THREE.MeshStandardMaterial({ map: texture, roughness: 1 }));
+  grass.rotation.x = -Math.PI / 2;
+  grass.position.y = box.min.y - 0.09;
+  grass.receiveShadow = true;
+  garden.add(grass);
+
+  const random = seeded(77);
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  const reach = Math.max(size.x, size.z) / 2;
+  const trunk = new THREE.CylinderGeometry(0.1, 0.17, 2.4, 7).translate(0, 1.2, 0);
+  const crown = new THREE.IcosahedronGeometry(1.6, 12).translate(0, 3.6, 0);
+  const positions = crown.getAttribute('position');
+  for (let i = 0; i < positions.count; i++) {
+    const [x, y, z] = [positions.getX(i), positions.getY(i), positions.getZ(i)];
+    const wobble = 0.82 + 0.13 * Math.sin(x * 2.3 + y * 1.1) + 0.11 * Math.sin(z * 2.9 - y * 1.7) + 0.06 * Math.sin(x * 7.1 + z * 6.3 + y * 5.3);
+    positions.setXYZ(i, x * wobble, 3.6 + (y - 3.6) * wobble * 0.92, z * wobble);
+  }
+  // Merge the seams an icosahedron is built with, so that lighting runs smoothly over the crown.
+  const merged = mergeVertices(crown.clone().deleteAttribute('normal').deleteAttribute('uv'), 1e-3);
+  merged.computeVertexNormals();
+  const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x5a4332, roughness: 1 });
+  const crownMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
+  const sway = 'transformed.x += sin(uTime*1.1 + instanceMatrix[3][0]) * 0.022 * position.y * position.y * 0.3; transformed.z += cos(uTime*0.8 + instanceMatrix[3][2]) * 0.016 * position.y * position.y * 0.3;';
+  withMotion(crownMaterial, time, sway);
+  withMotion(trunkMaterial, time, sway);
+  const COUNT = 20;
+  const trunks = new THREE.InstancedMesh(trunk, trunkMaterial, COUNT);
+  const crowns = new THREE.InstancedMesh(merged, crownMaterial, COUNT);
+  const matrix = new THREE.Matrix4();
+  const color = new THREE.Color();
+  for (let i = 0; i < COUNT; i++) {
+    const angle = (i / COUNT) * Math.PI * 2 + random() * 0.25;
+    const distance = reach + 5 + random() * 15;
+    const scale = 0.9 + random() * 1.1;
+    matrix.makeScale(scale, scale * (0.9 + random() * 0.4), scale);
+    matrix.setPosition(center.x + Math.cos(angle) * distance, box.min.y - 0.09, center.z + Math.sin(angle) * distance);
+    trunks.setMatrixAt(i, matrix);
+    crowns.setMatrixAt(i, matrix);
+    crowns.setColorAt(i, color.setHSL(0.26 + random() * 0.06, 0.42, 0.13 + random() * 0.06));
+  }
+  garden.add(trunks, crowns);
+  garden.userData.trees = { trunks, crowns, matrices: Array.from({ length: COUNT }, (_, i) => { const m = new THREE.Matrix4(); trunks.getMatrixAt(i, m); return m; }) };
+  crown.dispose();
+  owned.push(texture, trunk, merged, trunkMaterial, crownMaterial);
+  return garden;
+}
+
+/** Curtains stirring at each large window, on the side facing into the building. */
+function buildCurtains(windows: THREE.Mesh[], center: THREE.Vector3, time: { value: number }, owned: { dispose(): void }[]): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'realism-curtains';
+  const fabric = new THREE.MeshStandardMaterial({ color: 0xeee6d6, roughness: 0.95, side: THREE.DoubleSide });
+  const rod = new THREE.MeshStandardMaterial({ color: 0x4a3b2e, roughness: 0.5, metalness: 0.4 });
+  withMotion(fabric, time, 'transformed.z += sin(uTime*0.9 + position.x*4.0 + position.y*1.3) * 0.028 * (1.0 - uv.y) + sin(uTime*1.7 + position.x*9.0) * 0.008 * (1.0 - uv.y);');
+  owned.push(fabric, rod);
+  for (const glass of windows) {
+    const bounds = (glass.geometry.boundingBox ??= (glass.geometry.computeBoundingBox(), glass.geometry.boundingBox!));
+    const width = bounds.max.x - bounds.min.x;
+    const height = bounds.max.y - bounds.min.y;
+    if (width < 0.9) continue;
+    const frame = new THREE.Group();
+    glass.updateWorldMatrix(true, false);
+    frame.applyMatrix4(glass.matrixWorld);
+    const facing = new THREE.Vector3(0, 0, 1).transformDirection(glass.matrixWorld);
+    const toCenter = center.clone().sub(new THREE.Vector3().setFromMatrixPosition(glass.matrixWorld));
+    toCenter.y = 0;
+    const inward = facing.dot(toCenter) >= 0 ? 1 : -1;
+    const depth = inward * 0.2;
+    const drop = height + 0.3;
+    const panel = Math.max(0.28, width * 0.22);
+    for (const [left, right] of [[-0.1, panel - 0.1], [width - panel + 0.1, width + 0.1]] as const) {
+      const geometry = new THREE.PlaneGeometry(right - left, drop, 56, 6);
+      const positions = geometry.getAttribute('position');
+      for (let i = 0; i < positions.count; i++) {
+        positions.setZ(i, Math.sin((positions.getX(i) / (right - left)) * Math.PI * 7) * 0.03);
+      }
+      geometry.computeVertexNormals();
+      const curtain = new THREE.Mesh(geometry, fabric);
+      curtain.position.set((left + right) / 2, height + 0.15 - drop / 2, depth);
+      frame.add(curtain);
+      owned.push(geometry);
+    }
+    const bar = new THREE.CylinderGeometry(0.012, 0.012, width + 0.3, 8).rotateZ(Math.PI / 2);
+    const rail = new THREE.Mesh(bar, rod);
+    rail.position.set(width / 2, height + 0.15, depth);
+    frame.add(rail);
+    owned.push(bar);
+    group.add(frame);
+  }
+  return group;
+}
+
+function buildFan(owned: { dispose(): void }[]): { node: THREE.Group; blades: THREE.Group } {
+  const node = new THREE.Group();
+  const body = new THREE.MeshStandardMaterial({ color: 0xe9e6df, roughness: 0.45, metalness: 0.1 });
+  const stem = new THREE.CylinderGeometry(0.012, 0.012, 0.28, 8).translate(0, 0.14, 0);
+  const hub = new THREE.CylinderGeometry(0.085, 0.1, 0.09, 16);
+  const blade = new THREE.BoxGeometry(0.56, 0.008, 0.11).translate(0.36, 0, 0);
+  node.add(new THREE.Mesh(stem, body));
+  const blades = new THREE.Group();
+  blades.add(new THREE.Mesh(hub, body));
+  for (let i = 0; i < 3; i++) {
+    const wing = new THREE.Mesh(blade, body);
+    wing.rotation.set(0.1, (i * Math.PI * 2) / 3, 0);
+    blades.add(wing);
+  }
+  node.add(blades);
+  owned.push(body, stem, hub, blade);
+  return { node, blades };
+}
+
+/** Choose the sun's side from the windows, so that sunlight actually falls into the rooms. */
+function pickSunAzimuth(windows: THREE.Mesh[], center: THREE.Vector3): number {
+  let best = 0.8;
+  let bestScore = -1;
+  for (let step = 0; step < 16; step++) {
+    const azimuth = (step / 16) * Math.PI * 2 + 0.2;
+    const toSun = new THREE.Vector3(Math.cos(azimuth), 0, Math.sin(azimuth));
+    let score = 0;
+    for (const glass of windows) {
+      const outward = new THREE.Vector3().setFromMatrixPosition(glass.matrixWorld).sub(center).setY(0).normalize();
+      const normal = new THREE.Vector3(0, 0, 1).transformDirection(glass.matrixWorld).setY(0).normalize();
+      const facing = normal.dot(outward) >= 0 ? normal : normal.negate();
+      // Sun at a slant reaches further into a room than sun from straight ahead.
+      const angle = facing.dot(toSun);
+      if (angle > 0.3) score += angle * (1.15 - angle);
+    }
+    if (score > bestScore + 1e-6) {
+      bestScore = score;
+      best = azimuth;
+    }
+  }
+  return best;
+}
+
+export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: THREE.Object3D, opts: RealismOptions): Realism {
+  const owned: { dispose(): void }[] = [];
+  const time = { value: 0 };
+  const software = isSoftwareRenderer(renderer);
+  // With no graphics card, moving pictures would crawl at about 2 frames a second with sun and shadows.
+  const lite = software && !opts.stills;
+  const desktop = opts.quality === 'desktop' && !software;
+  const textureSize = opts.quality === 'desktop' ? 1024 : 512;
+
+  // This curve keeps a white wall white, where a film curve would turn it grey.
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.shadowMap.enabled = !lite;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+
+  root.updateWorldMatrix(true, true);
+  const box = new THREE.Box3().setFromObject(root);
+  const center = box.getCenter(new THREE.Vector3());
+  const radius = box.getSize(new THREE.Vector3()).length() / 2;
+
+  const textures = new Map<Family, THREE.CanvasTexture>();
+  const textureOf = (family: Family) => {
+    let texture = textures.get(family);
+    if (!texture) {
+      texture = new THREE.CanvasTexture(paint(family, textureSize));
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+      texture.repeat.setScalar(1 / SIZE[family]);
+      texture.anisotropy = software ? 1 : desktop ? 8 : 2;
+      textures.set(family, texture);
+      owned.push(texture);
+    }
+    return texture;
+  };
+  const dress = (material: THREE.MeshStandardMaterial, id: string) => {
+    const family = surfaceFamily(id);
+    material.map = family ? textureOf(family) : null;
+    material.bumpMap = family && !software ? material.map : null;
+    material.bumpScale = family ? BUMP[family] : 1;
+    material.needsUpdate = true;
+  };
+
+  const windows: THREE.Mesh[] = [];
+  const dressed = new Set<THREE.Material>();
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const material = mesh.material as THREE.MeshStandardMaterial;
+    const id = material.name;
+    if (id === 'glass') {
+      windows.push(mesh);
+      material.transparent = true;
+      material.opacity = 0.14;
+      material.roughness = 0.04;
+      material.depthWrite = false;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      return;
+    }
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    if (surfaceFamily(id)) worldUvs(mesh);
+    if (dressed.has(material)) return;
+    dressed.add(material);
+    if (id === 'furn-shade') {
+      material.emissive = new THREE.Color(0xffd9a0);
+      material.emissiveIntensity = 0.7;
+    }
+    if (id === 'furn-mirror') {
+      material.metalness = 1;
+      material.roughness = 0.06;
+    }
+    dress(material, id);
+  });
+
+  // Daylight: the sky all around, and the sun coming in through the windows.
+  const environmentSource = new RoomEnvironment();
+  if (!lite) {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const environment = pmrem.fromScene(environmentSource, 0.04);
+    pmrem.dispose();
+    scene.environment = environment.texture;
+    scene.environmentIntensity = 0.3;
+    owned.push(environment);
+  }
+  scene.fog = new THREE.FogExp2(0xdfe8ee, 0.0045);
+
+  // Daylight bounces off pale floors, so light from below is nearly white. That is what lights a ceiling.
+  const hemisphere = new THREE.HemisphereLight(0xf4f8ff, 0xf1e8da, lite ? 2.5 : 2.0);
+  const sun = new THREE.DirectionalLight(0xfff0d8, lite ? 0.9 : 3.4);
+  const sunAzimuth = pickSunAzimuth(windows, center);
+  const placeSun = (azimuth: number) => {
+    sun.position.set(center.x + Math.cos(azimuth) * Math.cos(SUN_ELEVATION) * radius * 3, center.y + Math.sin(SUN_ELEVATION) * radius * 3, center.z + Math.sin(azimuth) * Math.cos(SUN_ELEVATION) * radius * 3);
+  };
+  placeSun(sunAzimuth);
+  sun.target.position.copy(center);
+  sun.castShadow = !lite;
+  sun.shadow.mapSize.setScalar(desktop ? 2048 : 1024);
+  sun.shadow.camera.left = sun.shadow.camera.bottom = -radius * 1.15;
+  sun.shadow.camera.right = sun.shadow.camera.top = radius * 1.15;
+  sun.shadow.camera.near = 0.5;
+  sun.shadow.camera.far = radius * 6;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.02;
+  sun.shadow.radius = 3;
+  const lights = new THREE.Group();
+  lights.name = 'realism-lights';
+  lights.add(hemisphere, sun, sun.target);
+  scene.add(lights);
+
+  // Things that move.
+  const sky = buildSky(time);
+  const garden = buildGarden(box, time, textureSize, owned);
+  const curtains = buildCurtains(windows, center, time, owned);
+  scene.add(sky, garden, curtains);
+  owned.push(sky.geometry, sky.material as THREE.Material);
+
+  const fans = (opts.fans ?? []).map((at) => {
+    const fan = buildFan(owned);
+    fan.node.position.copy(at);
+    scene.add(fan.node);
+    return fan;
+  });
+
+  let dust: THREE.Points | null = null;
+  const DUST = desktop ? 160 : 60;
+  const dustSeeds = new Float32Array(DUST * 3);
+  if (opts.dust) {
+    const random = seeded(99);
+    for (let i = 0; i < DUST * 3; i++) dustSeeds[i] = random();
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(DUST * 3), 3));
+    const material = new THREE.PointsMaterial({ color: 0xfff1d6, size: 0.012, transparent: true, opacity: 0.4, depthWrite: false, sizeAttenuation: true });
+    dust = new THREE.Points(geometry, material);
+    dust.frustumCulled = false;
+    scene.add(dust);
+    owned.push(geometry, material);
+  }
+
+  // Contact shading, which is what makes corners and furniture sit in a room. It is the first thing to go on a slow machine.
+  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+  let composer: EffectComposer | null = null;
+  let aoPass: GTAOPass | null = null;
+  let aoCamera: THREE.Camera | null = null;
+  const buildComposer = (camera: THREE.Camera) => {
+    const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+    // Contact shading is soft by nature, so a wide blur removes its grain without losing anything.
+    composer = new EffectComposer(renderer, target);
+    composer.addPass(new RenderPass(scene, camera));
+    aoPass = new GTAOPass(scene, camera, size.x, size.y);
+    aoPass.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.2, thickness: 1, scale: 1, samples: 16, distanceFallOff: 1, screenSpaceRadius: false });
+    aoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 3, normalPhi: 4, radius: 9, radiusExponent: 1, rings: 3, samples: 32 });
+    const hiddenFromShading: THREE.Object3D[] = [];
+    const pass = aoPass as unknown as { _overrideVisibility(): void; _restoreVisibility(): void };
+    pass._overrideVisibility = () => {
+      scene.traverse((object) => {
+        const candidate = object as THREE.Object3D & { isSprite?: boolean; isPoints?: boolean; isLine?: boolean; isLineSegments?: boolean };
+        const material = (object as THREE.Mesh).material as THREE.Material | undefined;
+        if (object.visible && (candidate.isSprite || candidate.isPoints || candidate.isLine || candidate.isLineSegments || object === sky || material?.transparent)) {
+          object.visible = false;
+          hiddenFromShading.push(object);
+        }
+      });
+    };
+    pass._restoreVisibility = () => {
+      for (const object of hiddenFromShading) object.visible = true;
+      hiddenFromShading.length = 0;
+    };
+    composer.addPass(aoPass);
+    composer.addPass(new OutputPass());
+    aoCamera = camera;
+  };
+  const dropComposer = () => {
+    composer?.dispose();
+    aoPass?.dispose();
+    composer = null;
+    aoPass = null;
+  };
+  let aoAllowed = desktop;
+
+  let shadowClock = 0;
+  let slowFrames = 0;
+  let countedFrames = 0;
+  renderer.shadowMap.needsUpdate = true;
+
+  return {
+    update(dt, camera) {
+      time.value += dt;
+      for (const fan of fans) fan.blades.rotation.y += dt * 5.5;
+      // The sun creeps, so light patches on the floor drift as they do in a real room.
+      shadowClock += dt;
+      if (!lite && shadowClock >= SHADOW_REFRESH_SECONDS) {
+        shadowClock = 0;
+        placeSun(sunAzimuth + Math.sin(time.value * 0.05) * 0.1);
+        renderer.shadowMap.needsUpdate = true;
+      }
+      if (dust) {
+        const positions = dust.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const [cx, cy, cz] = [camera.position.x, camera.position.y, camera.position.z];
+        const wrap = (value: number, around: number, span: number) => around - span / 2 + ((((value - around + span / 2) % span) + span) % span);
+        for (let i = 0; i < DUST; i++) {
+          const [a, b, c] = [dustSeeds[i * 3]!, dustSeeds[i * 3 + 1]!, dustSeeds[i * 3 + 2]!];
+          positions.setXYZ(
+            i,
+            wrap(a * 40 + Math.sin(time.value * 0.11 + a * 20) * 0.6 + time.value * 0.02, cx, 6),
+            wrap(b * 40 + Math.sin(time.value * 0.07 + b * 20) * 0.4, cy, 3),
+            wrap(c * 40 + Math.cos(time.value * 0.09 + c * 20) * 0.6, cz, 6),
+          );
+        }
+        positions.needsUpdate = true;
+      }
+      if (aoAllowed && dt > 0) {
+        countedFrames++;
+        if (dt > SLOW_FRAME_SECONDS) slowFrames++;
+        if (countedFrames >= SLOW_FRAME_WINDOW) {
+          if (slowFrames > SLOW_FRAME_WINDOW / 2) {
+            aoAllowed = false;
+            dropComposer();
+          }
+          countedFrames = slowFrames = 0;
+        }
+      }
+    },
+    render(camera) {
+      if (aoAllowed && (!composer || aoCamera !== camera)) {
+        dropComposer();
+        buildComposer(camera);
+      }
+      if (composer) composer.render();
+      else renderer.render(scene, camera);
+    },
+    resize(width, height) {
+      renderer.getDrawingBufferSize(size);
+      if (width > 0 && height > 0) composer?.setSize(width, height);
+    },
+    refreshSurface(mesh, materialId) {
+      const material = mesh.material as THREE.MeshStandardMaterial;
+      material.name = materialId;
+      if (surfaceFamily(materialId) && !mesh.geometry.getAttribute('uv')) worldUvs(mesh);
+      dress(material, materialId);
+    },
+    touchShadows() {
+      renderer.shadowMap.needsUpdate = true;
+    },
+    shading() {
+      return composer !== null;
+    },
+    hideAbove(y) {
+      const at = new THREE.Vector3();
+      for (const item of [...curtains.children, ...fans.map((fan) => fan.node)]) item.visible = y === undefined || new THREE.Box3().setFromObject(item).getCenter(at).y < y;
+    },
+    clearView(camera, target) {
+      const { trunks, crowns, matrices } = garden.userData.trees as { trunks: THREE.InstancedMesh; crowns: THREE.InstancedMesh; matrices: THREE.Matrix4[] };
+      let view: THREE.Frustum | undefined;
+      if (camera) {
+        camera.updateMatrixWorld();
+        view = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      }
+      const far = camera && target ? camera.position.distanceTo(target) : 0;
+      const crown = new THREE.Sphere();
+      const at = new THREE.Vector3();
+      const scale = new THREE.Vector3();
+      const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+      matrices.forEach((matrix, i) => {
+        matrix.decompose(at, new THREE.Quaternion(), scale);
+        // The crown sits about 3.6 m up, 1.6 m across, scaled with the tree.
+        at.y += 3.6 * scale.y;
+        const shown = !view || camera!.position.distanceTo(at) > far || !view.intersectsSphere(crown.set(at, 2 * scale.x));
+        trunks.setMatrixAt(i, shown ? matrix : hidden);
+        crowns.setMatrixAt(i, shown ? matrix : hidden);
+      });
+      trunks.instanceMatrix.needsUpdate = true;
+      crowns.instanceMatrix.needsUpdate = true;
+    },
+    dispose() {
+      dropComposer();
+      environmentSource.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.geometry.dispose();
+          (mesh.material as THREE.Material).dispose();
+        }
+      });
+      for (const item of owned) item.dispose();
+      scene.remove(sky, garden, curtains, lights);
+      for (const fan of fans) scene.remove(fan.node);
+      if (dust) scene.remove(dust);
+      scene.environment = null;
+      scene.fog = null;
+    },
+  };
+}

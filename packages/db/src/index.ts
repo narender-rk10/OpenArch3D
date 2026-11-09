@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
-import type { SpecRecord, SpecStore } from '@project/mcp-router';
-import { newId } from '@project/spec';
+import type { JobStore, SpecRecord, SpecStore } from '@openarch3d/mcp-router';
+import { newId, type Job } from '@openarch3d/spec';
 import pg from 'pg';
 
 /** One statement inside a transaction. Both Postgres drivers fit this. */
@@ -116,6 +116,19 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX shares_by_project ON shares (project_id);
   `,
+  `
+  CREATE TABLE jobs (
+    org_id text NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    job_id text NOT NULL,
+    job jsonb NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (org_id, job_id)
+  );
+  ALTER TABLE jobs ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE jobs FORCE ROW LEVEL SECURITY;
+  CREATE POLICY org_isolation ON jobs USING (org_id = current_setting('app.org_id', true)) WITH CHECK (org_id = current_setting('app.org_id', true));
+  GRANT SELECT, INSERT, UPDATE, DELETE ON jobs TO ${APP_ROLE};
+  `,
 ];
 
 interface Driver {
@@ -227,6 +240,26 @@ export class PgSpecStore implements SpecStore {
   }
 }
 
+/** Job records, so a job's result can still be read after a restart (F-060). */
+export class PgJobStore implements JobStore {
+  constructor(private readonly db: Database) {}
+
+  async save(orgId: string, job: Job<unknown>): Promise<void> {
+    await this.db.asOrg(orgId, (query) =>
+      query(
+        `INSERT INTO jobs (org_id, job_id, job) VALUES ($1, $2, $3::jsonb)
+         ON CONFLICT (org_id, job_id) DO UPDATE SET job = EXCLUDED.job, updated_at = now()`,
+        [orgId, job.jobId, JSON.stringify(job)],
+      ),
+    );
+  }
+
+  async load(orgId: string, jobId: string): Promise<Job<unknown> | undefined> {
+    const rows = await this.db.asOrg(orgId, (query) => query<{ job: Job<unknown> }>('SELECT job FROM jobs WHERE job_id = $1', [jobId]));
+    return rows[0]?.job;
+  }
+}
+
 export interface Project {
   id: string;
   title: string;
@@ -246,7 +279,7 @@ export interface StoredMessage {
 export interface StoredOutput {
   id: string;
   specId: string;
-  kind: 'video' | 'marketing';
+  kind: 'video' | 'marketing' | 'picture';
   format: string;
   relative: string;
   createdAt: string;
@@ -263,6 +296,12 @@ const toProject = (row: Record<string, any>): Project => ({
 
 export class Projects {
   constructor(private readonly db: Database) {}
+
+  /** The project a plan belongs to. */
+  async bySpec(orgId: string, specId: string): Promise<Project | undefined> {
+    const rows = await this.db.asOrg(orgId, (query) => query('SELECT * FROM projects WHERE spec_id = $1 ORDER BY updated_at DESC LIMIT 1', [specId]));
+    return rows[0] ? toProject(rows[0]) : undefined;
+  }
 
   list(orgId: string): Promise<Project[]> {
     return this.db.asOrg(orgId, async (query) => (await query('SELECT * FROM projects ORDER BY updated_at DESC, id DESC')).map(toProject));
@@ -345,6 +384,13 @@ export class Projects {
         createdAt: new Date(row.created_at).toISOString(),
       })),
     );
+  }
+
+  /** Remove one item from a plan's list. Its file stays, because an existing advert may have been made from it. */
+  deleteOutput(orgId: string, specId: string, id: string): Promise<void> {
+    return this.db.asOrg(orgId, async (query) => {
+      await query('DELETE FROM outputs WHERE spec_id = $1 AND id = $2', [specId, id]);
+    });
   }
 
   /** Replaces any earlier link for this project, so the old one stops working. */

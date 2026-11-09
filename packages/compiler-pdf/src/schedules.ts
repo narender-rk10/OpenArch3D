@@ -1,6 +1,6 @@
-import { finishesFor, materialFor, roomDefaults, type Material } from '@project/assets';
-import { openingSides, pointInPolygon, type Layout2D } from '@project/compiler-2d';
-import type { BuildingSpec, Point, RoomType } from '@project/spec';
+import { finishesFor, materialFor, roomDefaults, type Material } from '@openarch3d/assets';
+import { openingSides, pointInPolygon, type Layout2D } from '@openarch3d/compiler-2d';
+import type { BuildingSpec, Point, RoomType } from '@openarch3d/spec';
 
 export { materialFor, type Material };
 

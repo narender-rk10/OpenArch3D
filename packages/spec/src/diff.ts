@@ -14,7 +14,7 @@ export interface SpecDiff {
 }
 
 // Most specific first: an opening also names its wallId, and a program room its levelId.
-const ID_KEYS = ['openingId', 'roomId', 'wallId', 'levelId'];
+const ID_KEYS = ['objectId', 'openingId', 'roomId', 'wallId', 'levelId'];
 
 type Obj = Record<string, unknown>;
 

@@ -2,9 +2,9 @@
 //   tsx --conditions=workspace-source scripts/preview-pdf.ts <fixture> <outDir>
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { compilePlan } from '@project/compiler-2d';
-import { buildClientDeck, buildDrawingSet, buildSpecBook, PRICING_TABLES } from '@project/compiler-pdf';
-import { parseSpec } from '@project/spec';
+import { compilePlan } from '@openarch3d/compiler-2d';
+import { buildClientDeck, buildDrawingSet, buildSpecBook, PRICING_TABLES } from '@openarch3d/compiler-pdf';
+import { parseSpec } from '@openarch3d/spec';
 
 const [fixture, outDir] = process.argv.slice(2);
 if (!fixture || !outDir) {

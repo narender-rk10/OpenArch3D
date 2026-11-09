@@ -1,5 +1,5 @@
-import { PAPER_MM, type Layout2D } from '@project/compiler-2d';
-import { Doc, needsDevanagari, drawPlan, drawTable, INK, MUTED, PAPER, RULE, type Sheet } from './draw.js';
+import { PAPER_MM, type Layout2D } from '@openarch3d/compiler-2d';
+import { Doc, needsDevanagari, drawPlan, drawTable, INK, MUTED, PAPER, planFits, RULE, type Sheet } from './draw.js';
 
 export interface TitleBlock {
   projectId: string;
@@ -19,6 +19,16 @@ export interface DrawingSetOptions {
 
 const MARGIN = 10;
 const BLOCK_W = 80;
+
+const planArea = (paperSize: DrawingSetOptions['paperSize']) => {
+  const [paperW, paperH] = PAPER_MM[paperSize];
+  return { x: MARGIN, y: MARGIN, w: paperW - MARGIN * 3 - BLOCK_W, h: paperH - MARGIN * 2 };
+};
+
+/** The smallest sheet that holds every level at 1:100. A contractor measures from these, so the scale never changes. */
+export function drawingSetPaper(layouts: Layout2D[]): DrawingSetOptions['paperSize'] {
+  return layouts.every((layout) => planFits(layout, 100, planArea('A3'), true)) ? 'A3' : 'A1';
+}
 
 /** Sheet numbers follow the level's position, so regenerating a set never renumbers it. */
 export function sheetNumbers(layouts: Layout2D[]): { cover: string; levels: string[]; notes: string } {
@@ -129,7 +139,7 @@ export async function buildDrawingSet(layouts: Layout2D[], opts: DrawingSetOptio
   layouts.forEach((layout, i) => {
     const sheet = page();
     drawPlan(sheet, layout, {
-      area: { x: MARGIN, y: MARGIN, w: paperW - MARGIN * 3 - BLOCK_W, h: paperH - MARGIN * 2 },
+      area: planArea(opts.paperSize),
       scale: opts.scale,
       dims: true,
       tagWalls: true,

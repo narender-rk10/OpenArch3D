@@ -1,5 +1,5 @@
 {
-  "name": "@project/solver",
+  "name": "@openarch3d/solver",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -15,8 +15,8 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@project/compiler-2d": "workspace:*",
-    "@project/spec": "workspace:*",
-    "@project/validate": "workspace:*"
+    "@openarch3d/compiler-2d": "workspace:*",
+    "@openarch3d/spec": "workspace:*",
+    "@openarch3d/validate": "workspace:*"
   }
 }

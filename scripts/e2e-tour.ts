@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseSpec } from '@project/spec';
+import { parseSpec } from '@openarch3d/spec';
 import { buildBundle, tourHtml } from './build-tour.js';
 
 const CANDIDATES = [

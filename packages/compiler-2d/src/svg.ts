@@ -1,4 +1,4 @@
-import { SpecError, segmentLength, type Point } from '@project/spec';
+import { SpecError, segmentLength, type Point } from '@openarch3d/spec';
 import { dimension } from './dimensions.js';
 import { area, centroid, doorGeometry, snap } from './geometry.js';
 import { CHAIN_BASE_MM, DIM_TEXT_MM, placeDimensions, planFrame, refString } from './plan-layout.js';

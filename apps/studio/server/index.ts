@@ -3,25 +3,38 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { DEFAULT_REGION, REGIONS } from '@project/assets';
-import { PRICING_TABLES } from '@project/compiler-pdf';
-import { Accounts, PgSpecStore, Projects, type Account, type Database } from '@project/db';
+import { DEFAULT_REGION, REGIONS } from '@openarch3d/assets';
+import { PRICING_TABLES } from '@openarch3d/compiler-pdf';
+import { Accounts, PgJobStore, PgSpecStore, Projects, type Account, type Database } from '@openarch3d/db';
 import {
   callTool,
+  decodeState,
+  describePlan,
   createMcpServer,
+  draftCopy,
   JobQueue,
+  metrics,
   runAgent,
+  verify,
+  sign,
+  DailyLimit,
+  MAX_MODEL_PROMPT_CHARS,
+  type ModelGenerator,
   type AgentContext,
   type ArtifactStore,
   type ChatLlm,
   type Llm,
+  type StoredPicture,
   type ToolContext,
-} from '@project/mcp-router';
-import type { MediaEngine } from '@project/media';
-import { checkEdited, editPlan, type PlanEdit } from '@project/solver';
-import { compilePlan, areaSchedule } from '@project/compiler-2d';
-import { newId, SpecError, type BuildingSpec } from '@project/spec';
+} from '@openarch3d/mcp-router';
+import type { MediaEngine } from '@openarch3d/media';
+import { mergeEditorSave, specToScene } from '@openarch3d/pascal-bridge';
+import type { RenderClient } from '@openarch3d/render-client';
+import { checkEdited, editPlan, type PlanEdit } from '@openarch3d/solver';
+import { compilePlan, areaSchedule } from '@openarch3d/compiler-2d';
+import { applyOps, canonicalJson, newId, SpecError, validateSpec, type BuildingSpec, type JsonPatchOp } from '@openarch3d/spec';
 import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
@@ -42,13 +55,27 @@ export interface StudioDeps {
   tourBundle: () => Promise<string>;
   /** Headless Chrome for videos and marketing. Without it those features explain what is missing. */
   media?: MediaEngine | null;
+  /** A photo-real renderer. Without it, render jobs explain that none is set up. */
+  render?: RenderClient | null;
+  /** Needed to read /metrics, except on a local address. */
+  metricsToken?: string;
+  /** Makes 3D models from a sentence. Absent until a service key is set. */
+  modelGenerator?: ModelGenerator | null;
+  /** Most AI models one organization may make in a day. Default 20. */
+  modelDailyLimit?: number;
   secureCookies?: boolean;
+  /** The address generated files are served from. */
+  publicUrl?: string;
+  /** The built Pascal 3D editor, served at /editor. Without this that page is absent. */
+  editorDir?: string;
   /** Built UI files. Without this the server is API only. */
   webDir?: string;
   /** Limits what one organization can spend on the model per hour. */
   maxMessagesPerHour?: number;
   log?: (fields: Record<string, unknown>) => void;
 }
+
+const LOOPBACK_NAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
@@ -81,6 +108,7 @@ const MessageSchema = z.object({ text: z.string().trim().min(1).max(20000) });
 const SHARE_SECONDS = 30 * 24 * 3600;
 const SHARE_CACHE_MS = 10 * 60 * 1000;
 const MAX_LOGO_BYTES = 2_000_000;
+const MAX_PICTURE_BYTES = 8_000_000;
 const text = (max: number) => z.string().trim().max(max).optional();
 /** What a user can save for a project's marketing. Empty fields are dropped. */
 const MarketingSchema = z.object({
@@ -94,10 +122,18 @@ const MarketingSchema = z.object({
   email: text(120),
   website: text(120),
   registrationNo: text(80),
+  callToAction: text(60),
   language: z.enum(['en', 'hi', 'mr']).optional(),
   accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   logoDataUrl: z.string().max(MAX_LOGO_BYTES * 1.4).optional(),
+  audience: z.enum(['builder', 'architect', 'homeowner']).optional(),
+  style: z.enum(['modern', 'warm', 'luxury', 'minimal']).optional(),
+  businessName: text(100),
+  location: text(100),
+  targetBuyer: text(200),
+  goal: text(200),
 });
+const PictureSchema = z.object({ label: z.string().trim().min(1).max(80), dataUrl: z.string().max(MAX_PICTURE_BYTES * 1.4) });
 const EditSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('moveWall'), wallId: z.string().max(200), by: z.number().min(-50).max(50) }),
   z.object({ type: z.literal('moveOpening'), openingId: z.string().max(200), offset: z.number().min(0).max(200) }),
@@ -107,6 +143,21 @@ const EditSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('flipDoor'), openingId: z.string().max(200) }),
   z.object({ type: z.literal('renameRoom'), roomId: z.string().max(200), label: z.string().trim().min(1).max(80) }),
 ]);
+
+const splitPicture = (format: string): [string, string] => {
+  const at = format.indexOf('|');
+  return [format.slice(0, at), format.slice(at + 1)];
+};
+
+/** Making a room's picture again replaces the last one. The list comes newest first. */
+function latestPictures<T extends { kind: string; format: string }>(outputs: T[]): T[] {
+  const seen = new Set<string>();
+  return outputs.filter((output) => {
+    if (output.kind !== 'picture' || seen.has(output.format)) return false;
+    seen.add(output.format);
+    return true;
+  });
+}
 
 /** A logo must really be a PNG or JPEG, whatever its data URL claims. */
 function validLogo(dataUrl: string): boolean {
@@ -136,11 +187,31 @@ const MIME: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.wasm': 'application/wasm',
+  '.mp3': 'audio/mpeg',
+  '.woff2': 'font/woff2',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
   '.json': 'application/json',
   '.map': 'application/json',
 };
+
+// The 3D editor compiles geometry in WebAssembly and runs workers, which the main app has no need of.
+const EDITOR_CSP = [
+  "default-src 'self'",
+  // The Basis texture decoder builds functions at run time. Only this site's own scripts can load here.
+  "script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'",
+  "worker-src 'self' blob:",
+  "style-src 'self' 'unsafe-inline'",
+  // Pascal fetches material textures, icons and furniture from these. They receive names of those files only.
+  "img-src 'self' data: blob: https://editor.pascal.app https://byrpxoiotywskoojsrzd.supabase.co",
+  "font-src 'self' data:",
+  "connect-src 'self' blob: data: https://editor.pascal.app https://byrpxoiotywskoojsrzd.supabase.co https://api.iconify.design https://api.simplesvg.com https://api.unisvg.com https://api2.iconify.design",
+  "media-src 'self' blob: data:",
+  "frame-ancestors 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+].join('; ');
 
 const APP_CSP = [
   "default-src 'self'",
@@ -155,6 +226,12 @@ const APP_CSP = [
 ].join('; ');
 
 /** Generated files hold user-written text, so they run with no access to this site. */
+const MAX_OBJECT_BYTES = 40 * 1024 * 1024;
+/** A GLB starts with "glTF" and version 2. */
+const isGlb = (bytes: Uint8Array) => bytes.length > 12 && new TextDecoder().decode(bytes.subarray(0, 4)) === 'glTF' && bytes[4] === 2;
+const objectStem = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '') || 'model';
+const objectEntry = (file: string) => ({ file, name: file.replace(/^[0-9a-f]+-/, '').replace(/\.glb$/, '').replace(/-/g, ' '), url: `/api/objects/${file}` });
+
 const ARTIFACT_CSP =
   "sandbox allow-scripts allow-pointer-lock; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src blob: data:; frame-ancestors 'self'";
 
@@ -165,23 +242,29 @@ function describeRegion(regionId: string): AgentContext['regionNote'] {
   return `Region: ${region.label}. Currency ${region.currency}. Show areas in ${region.units === 'imperial' ? 'square feet and square metres' : 'square metres'}.${region.code ? ` Default rule set: ${region.code}.` : ''}`;
 }
 
-function planNote(spec: BuildingSpec): string {
-  const rooms = spec.program.rooms.map((room) => `${room.label} (${room.roomId})`).join(', ');
-  return `Its rooms are: ${rooms}. Brief: ${spec.metadata.brief.slice(0, 500)}`;
-}
-
 /** The web backend. Every route that reads or writes customer data runs as the caller's organization. */
 export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   const app = new Hono<{ Variables: Variables }>();
   const accounts = new Accounts(deps.db);
   const projects = new Projects(deps.db);
   const specs = new PgSpecStore(deps.db);
-  const jobs = new JobQueue();
   const log = deps.log ?? ((fields) => process.stderr.write(`${JSON.stringify(fields)}\n`));
+  const jobs = new JobQueue(undefined, new PgJobStore(deps.db), (error) => log({ level: 'error', message: 'Could not save a job record.', error: String(error) }));
   const maxMessages = deps.maxMessagesPerHour ?? 60;
   const failedLogins = new Map<string, { count: number; until: number }>();
   const onOutput: NonNullable<ToolContext['onOutput']> = (output) => projects.addOutput(output.orgId, { specId: output.specId, kind: output.kind, format: output.format, relative: output.relative });
   const sharedPages = new Map<string, { at: number; payload: unknown }>();
+  /** The pictures kept for a plan: made by AI or uploaded, but not the 3D views kept to compare with. */
+  const storedPictures = async (orgId: string, specId: string): Promise<StoredPicture[]> => {
+    const outputs = latestPictures(await projects.outputs(orgId, specId));
+    return outputs.flatMap((output) => {
+      const [source, label] = splitPicture(output.format);
+      if (source !== 'ai' && source !== 'upload') return [];
+      const data = deps.artifacts.read(orgId, output.relative);
+      if (!data) return [];
+      return [{ source, label, dataUrl: `data:image/${output.relative.endsWith('.png') ? 'png' : 'jpeg'};base64,${data.toString('base64')}` }];
+    });
+  };
 
   const toolContext = (orgId: string): ToolContext => ({
     orgId,
@@ -191,13 +274,16 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     artifacts: deps.artifacts,
     jobs,
     signingKey: deps.signingKey,
-    editorUrl: '',
+    editorUrl: `${deps.publicUrl ?? ''}/editor/`,
     tourBundle: deps.tourBundle,
     media: deps.media,
+    render: deps.render,
     onOutput,
+    pictures: storedPictures,
     now: () => new Date(),
     log,
   });
+  const modelLimit = new DailyLimit(deps.modelDailyLimit ?? 20);
   const tool = (orgId: string, name: string, args: Record<string, unknown>) => callTool(name, args, toolContext(orgId));
 
   const startSession = async (c: Context, account: Account) => {
@@ -205,6 +291,22 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     await accounts.createSession(hashToken(token), account, SESSION_SECONDS);
     setCookie(c, COOKIE, token, { httpOnly: true, sameSite: 'Lax', secure: Boolean(deps.secureCookies), path: '/', maxAge: SESSION_SECONDS });
   };
+
+  // localhost and 127.0.0.1 reach this machine but count as two sites, so the page's security rules
+  // would block tours, pictures and videos, whose addresses all use the public address.
+  const publicAddress = deps.publicUrl ? new URL(deps.publicUrl) : null;
+  if (publicAddress && LOOPBACK_NAMES.has(publicAddress.hostname)) {
+    app.use('*', async (c, next) => {
+      const host = c.req.header('host');
+      const asked = host ? new URL(`http://${host}`) : null;
+      const sameMachine = asked && asked.host !== publicAddress.host && asked.port === publicAddress.port && LOOPBACK_NAMES.has(asked.hostname);
+      if (sameMachine && (c.req.method === 'GET' || c.req.method === 'HEAD')) {
+        const { pathname, search } = new URL(c.req.url);
+        return c.redirect(`${publicAddress.origin}${pathname}${search}`, 302);
+      }
+      await next();
+    });
+  }
 
   // A write from another site's page carries an Origin that does not match. Refuse it.
   app.use('/api/*', async (c, next) => {
@@ -216,6 +318,16 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   });
 
   app.get('/api/healthz', (c) => c.json({ ok: true }));
+
+  // Prometheus scrapes this. With no token it answers only on a local address, and otherwise looks absent.
+  app.get('/metrics', (c) => {
+    const given = hashToken(c.req.header('authorization') ?? '');
+    const allowed = deps.metricsToken
+      ? timingSafeEqual(Buffer.from(given), Buffer.from(hashToken(`Bearer ${deps.metricsToken}`)))
+      : Boolean(publicAddress && LOOPBACK_NAMES.has(publicAddress.hostname));
+    if (!allowed) return c.text('Not found', 404);
+    return c.body(metrics.text(), 200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8' });
+  });
 
   app.get('/api/status', (c) =>
     c.json({
@@ -343,7 +455,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
           context: {
             regionNote: describeRegion(project.region),
             specId: project.specId,
-            ...(existing ? { planNote: planNote(existing.spec) } : {}),
+            ...(existing ? { planNote: describePlan(existing.spec, existing.furniture) } : {}),
             pricingTableId: region.pricingTableId,
             parseBriefDefaults: { units: region.units, ...(region.code ? { constraints: { code: region.code } } : {}) },
             marketingDefaults: await projects.marketing(orgId, project.id),
@@ -404,7 +516,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   auth.post('/projects/:id/scene', async (c) => {
     const project = await withProject(c);
     if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
-    return respond(c, await tool(c.get('account').orgId, 'build_3d', { specId: project.specId, draco: false }));
+    return respond(c, await tool(c.get('account').orgId, 'build_3d', { specId: project.specId, draco: false, furnish: true }));
   });
 
   auth.post('/projects/:id/tour', async (c) => {
@@ -432,8 +544,59 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
       available: Boolean(deps.media),
       region: project.region,
       copy: await projects.marketing(orgId, project.id),
-      outputs: outputs.map((output) => ({ id: output.id, kind: output.kind, format: output.format, createdAt: output.createdAt, url: deps.artifacts.signedUrl(output.relative).url })),
+      outputs: outputs.filter((output) => output.kind !== 'picture').map((output) => ({ id: output.id, kind: output.kind, format: output.format, createdAt: output.createdAt, url: deps.artifacts.signedUrl(output.relative).url })),
+      pictures: latestPictures(outputs)
+        .map((output) => {
+          const [source, label] = splitPicture(output.format);
+          return { id: output.id, source, label, createdAt: output.createdAt, url: deps.artifacts.signedUrl(output.relative).url };
+        }),
     });
+  });
+
+  // Words from the business brief.
+  auth.post('/projects/:id/marketing/draft', async (c) => {
+    const { orgId } = c.get('account');
+    const project = await withProject(c);
+    if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
+    const current = await specs.get(orgId, project.specId);
+    if (!current || current.spec.levels.some((level) => level.walls.length === 0)) return c.json({ error: { message: 'Draw the floor plan first.' } }, 400);
+    try {
+      const draft = await draftCopy(deps.llm, await projects.marketing(orgId, project.id), current.spec, compilePlan(current.spec), project.title);
+      return c.json({ draft });
+    } catch (error) {
+      const known = error instanceof SpecError;
+      return c.json({ error: { message: known ? error.message : 'The words could not be written.', ...(known && error.hint ? { hint: error.hint } : {}) } }, 502);
+    }
+  });
+
+  // Pictures: made by AI from the 3D model, or uploaded and used exactly as they are.
+  auth.post('/projects/:id/pictures', async (c) => {
+    const { orgId } = c.get('account');
+    const project = await withProject(c);
+    if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
+    const { style, location } = await projects.marketing(orgId, project.id);
+    return respond(c, await tool(orgId, 'create_pictures', { specId: project.specId, ...(style ? { style } : {}), ...(location ? { location } : {}) }));
+  });
+
+  auth.post('/projects/:id/pictures/upload', bodyLimit({ maxSize: MAX_PICTURE_BYTES * 1.5 }), async (c) => {
+    const { orgId } = c.get('account');
+    const project = await withProject(c);
+    if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
+    const parsed = PictureSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success || !validLogo(parsed.data.dataUrl)) return c.json({ error: { message: 'A picture must be a PNG or JPEG of at most 8 MB.' } }, 400);
+    const isPng = parsed.data.dataUrl.startsWith('data:image/png');
+    const bytes = Buffer.from(parsed.data.dataUrl.slice(parsed.data.dataUrl.indexOf(',') + 1), 'base64');
+    const stored = deps.artifacts.put(orgId, project.specId, isPng ? 'upload.png' : 'upload.jpg', bytes, 7 * 24 * 3600);
+    await onOutput({ orgId, specId: project.specId, kind: 'picture', format: `upload|${parsed.data.label}`, relative: stored.relative });
+    return c.json({ ok: true });
+  });
+
+  auth.delete('/projects/:id/pictures/:pictureId', async (c) => {
+    const { orgId } = c.get('account');
+    const project = await withProject(c);
+    if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
+    await projects.deleteOutput(orgId, project.specId, c.req.param('pictureId'));
+    return c.json({ ok: true });
   });
 
   auth.put('/projects/:id/marketing', async (c) => {
@@ -459,8 +622,8 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const { orgId } = c.get('account');
     const project = await withProject(c);
     if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
-    const body = (await c.req.json().catch(() => ({}))) as { aspect?: string };
-    return respond(c, await tool(orgId, 'compose_video', { ...(await projects.marketing(orgId, project.id)), specId: project.specId, aspect: body.aspect }));
+    const body = (await c.req.json().catch(() => ({}))) as { aspect?: string; templateId?: string };
+    return respond(c, await tool(orgId, 'compose_video', { ...(await projects.marketing(orgId, project.id)), specId: project.specId, aspect: body.aspect, ...(body.templateId ? { templateId: body.templateId } : {}) }));
   });
 
   // The hand editor. Every change goes through the same compiler and lint as everything else.
@@ -500,6 +663,109 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     }
   });
 
+  // The Pascal 3D editor. The spec stays the source of truth, and each save passes the same checks as any edit.
+  auth.get('/projects/:id/pascal', async (c) => {
+    const project = await withProject(c);
+    const current = project?.specId ? await specs.get(c.get('account').orgId, project.specId) : undefined;
+    if (!project || !current || current.spec.levels.some((level) => level.walls.length === 0)) return c.json({ error: { message: 'This project has no plan yet. Ask the assistant to draw one first.' } }, 404);
+    return c.json({ spec: current.spec, scene: specToScene(current.spec), title: project.title });
+  });
+
+  auth.post('/projects/:id/pascal', async (c) => {
+    const { orgId } = c.get('account');
+    const project = await withProject(c);
+    const current = project?.specId ? await specs.get(orgId, project.specId) : undefined;
+    if (!current) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
+    const body = z.object({ base: z.unknown(), patch: z.array(z.object({ op: z.enum(['add', 'remove', 'replace']), path: z.string(), value: z.unknown().optional() })), force: z.boolean().optional() }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: { message: 'That change could not be read.' } }, 400);
+    const base = validateSpec(body.data.base).spec;
+    if (!base || base.specId !== current.spec.specId) return c.json({ error: { message: 'That change belongs to another plan.' } }, 400);
+    try {
+      const mine = applyOps(base, body.data.patch as JsonPatchOp[]);
+      const { spec, conflicts } = mergeEditorSave(base, current.spec, mine);
+      if (conflicts.length > 0 && !body.data.force) return c.json({ conflicts }, 409);
+      const result = checkEdited(spec, current.spec);
+      // Furniture was placed for the old walls, so it is placed afresh. Paint or a new object leaves it alone.
+      const sameBuilding = canonicalJson(result.spec.levels) === canonicalJson(current.spec.levels);
+      await specs.put(orgId, { spec: result.spec, furniture: sameBuilding ? current.furniture : {} });
+      return c.json({ spec: result.spec, lint: result.lint, conflicts });
+    } catch (error) {
+      if (error instanceof SpecError) return c.json({ error: { message: error.message, ...(error.hint ? { hint: error.hint } : {}) } }, 422);
+      throw error;
+    }
+  });
+
+  // Models of anything the library lacks, such as a person, a pet or a train. Each organization sees its own.
+  auth.get('/objects', (c) => c.json({ objects: deps.artifacts.list(c.get('account').orgId, 'objects').map(objectEntry), canGenerate: Boolean(deps.modelGenerator) }));
+
+  auth.post('/objects', bodyLimit({ maxSize: MAX_OBJECT_BYTES, onError: (c) => c.json({ error: { message: 'That model is over 40 MB. Please choose a smaller one.' } }, 413) }), async (c) => {
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    if (!isGlb(bytes)) return c.json({ error: { message: 'That is not a GLB model. Please choose a .glb file.' } }, 400);
+    const stem = objectStem((c.req.query('name') ?? 'model').replace(/\.glb$/i, ''));
+    return c.json({ object: objectEntry(deps.artifacts.putOwned(c.get('account').orgId, 'objects', `${stem}.glb`, bytes)) });
+  });
+
+  // AI models. The token ties a task to the organization that started it, so no one can collect another's model.
+  auth.post('/objects/generate', async (c) => {
+    if (!deps.modelGenerator) return c.json({ error: { message: 'AI models are not set up yet. Add the service key to the server.' } }, 503);
+    const orgId = c.get('account').orgId;
+    const body = z.object({ prompt: z.string().trim().min(3).max(MAX_MODEL_PROMPT_CHARS) }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: { message: `Please describe the object in 3 to ${MAX_MODEL_PROMPT_CHARS} characters.` } }, 400);
+    if (!modelLimit.take(orgId)) return c.json({ error: { message: 'You have reached today\'s limit for AI models. Please try again tomorrow.' } }, 429);
+    try {
+      const taskId = await deps.modelGenerator.start(body.data.prompt);
+      return c.json({ token: `${taskId}.${sign(`model|${orgId}|${taskId}|${objectStem(body.data.prompt)}`, deps.signingKey)}`, name: objectStem(body.data.prompt) });
+    } catch (error) {
+      modelLimit.giveBack(orgId);
+      return c.json({ error: { message: error instanceof Error ? error.message : 'The AI model could not be started.' } }, 502);
+    }
+  });
+
+  auth.get('/objects/generate/status', async (c) => {
+    if (!deps.modelGenerator) return c.json({ error: { message: 'AI models are not set up yet.' } }, 503);
+    const orgId = c.get('account').orgId;
+    const name = c.req.query('name') ?? '';
+    const [taskId, signature] = (c.req.query('token') ?? '').split(/\.(?=[^.]+$)/);
+    if (!taskId || !signature || !verify(`model|${orgId}|${taskId}|${name}`, signature, deps.signingKey)) return c.json({ error: { message: 'That model belongs to another account.' } }, 404);
+    try {
+      const task = await deps.modelGenerator.check(taskId);
+      if (task.status === 'running') return c.json({ status: 'running', progress: task.progress });
+      if (task.status === 'failed') return c.json({ status: 'failed', message: task.message });
+      const bytes = await deps.modelGenerator.download(task.glbUrl);
+      if (!isGlb(bytes)) return c.json({ status: 'failed', message: 'The service sent back something that is not a model.' });
+      return c.json({ status: 'done', object: objectEntry(deps.artifacts.putOwned(orgId, 'objects', `${name}.glb`, bytes)) });
+    } catch (error) {
+      return c.json({ error: { message: error instanceof Error ? error.message : 'The AI model could not be checked.' } }, 502);
+    }
+  });
+
+  auth.get('/objects/:file', (c) => {
+    const file = c.req.param('file');
+    const bytes = /^[a-z0-9-]+\.glb$/.test(file) ? deps.artifacts.read(c.get('account').orgId, `org/${c.get('account').orgId}/objects/${file}`) : null;
+    if (!bytes) return c.json({ error: { message: 'No such model.' } }, 404);
+    return c.body(new Uint8Array(bytes) as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'model/gltf-binary', 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' });
+  });
+
+  // F-101: a signed editor link from the assistant. It names a plan, and this finds that plan's project.
+  auth.post('/pascal/open', async (c) => {
+    const { orgId } = c.get('account');
+    const fragment = z.object({ fragment: z.string().max(4000) }).safeParse(await c.req.json().catch(() => null));
+    if (!fragment.success) return c.json({ error: { message: 'That link could not be read.' } }, 400);
+    let specId: string | undefined;
+    const byId = /^#?id=([^.]+)\.(.+)$/.exec(fragment.data.fragment);
+    if (byId) specId = verify(byId[1]!, byId[2]!, deps.signingKey) ? byId[1] : undefined;
+    else {
+      try {
+        specId = decodeState(fragment.data.fragment, deps.signingKey).spec.specId;
+      } catch {
+        specId = undefined;
+      }
+    }
+    const project = specId ? await projects.bySpec(orgId, specId) : undefined;
+    if (!project) return c.json({ error: { message: 'This link is invalid, or the plan belongs to another account.' } }, 404);
+    return c.json({ projectId: project.id });
+  });
+
   // Sharing with a professional: a long random link, read only, that can be withdrawn.
   auth.get('/projects/:id/share', async (c) => {
     const project = await withProject(c);
@@ -527,6 +793,14 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   auth.get('/jobs/:jobId', async (c) => respond(c, await tool(c.get('account').orgId, 'get_render', { jobId: c.req.param('jobId') })));
 
   // A material chosen in the tour. Only finish paths are allowed, whatever the page sends.
+  // Only a known preset and a sensible time get through, so a browser cannot fill the metrics with junk.
+  auth.post('/metrics/tour', async (c) => {
+    const parsed = z.object({ seconds: z.number().min(0).max(600), preset: z.enum(['desktop', 'mobile']) }).safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Invalid measurement.' }, 400);
+    metrics.observe('tour_load_seconds', { preset: parsed.data.preset }, parsed.data.seconds);
+    return c.json({ ok: true });
+  });
+
   auth.post('/projects/:id/finish', async (c) => {
     const project = await withProject(c);
     if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
@@ -605,6 +879,28 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     }
     return c.body(body, 200, headers);
   });
+
+  // The Pascal editor is a page of its own, with the rules it needs. Unknown paths under it get the page.
+  const serveEditor = (c: Context, relative: string) => {
+    if (!deps.editorDir) return c.text('The 3D editor is not installed on this server.', 404);
+    const root = resolve(deps.editorDir);
+    const wanted = resolve(join(root, decodeURIComponent(relative)));
+    const isFile = wanted.startsWith(root + sep) && existsSync(wanted) && statSync(wanted).isFile();
+    const path = isFile ? wanted : join(root, 'index.html');
+    if (!existsSync(path)) return c.text('The 3D editor has not been built. Run pnpm build.', 500);
+    const data = readFileSync(path);
+    return c.body(new Uint8Array(data.buffer, data.byteOffset, data.byteLength) as Uint8Array<ArrayBuffer>, 200, {
+      'content-type': MIME[extname(path)] ?? 'application/octet-stream',
+      'content-security-policy': EDITOR_CSP,
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'same-origin',
+      'cache-control': isFile && c.req.path.startsWith('/editor/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+    });
+  };
+  app.get('/editor/*', (c) => serveEditor(c, c.req.path.slice('/editor'.length)));
+  // Pascal's packages ask for these from the site root.
+  app.get('/icons/*', (c) => serveEditor(c, c.req.path));
+  app.get('/audios/*', (c) => serveEditor(c, c.req.path));
 
   app.notFound((c) => {
     if (c.req.path.startsWith('/api/')) return c.json({ error: 'Not found.' }, 404);

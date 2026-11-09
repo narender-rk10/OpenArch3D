@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
-import type { Placement } from '@project/compiler-3d';
-import { newId, type BuildingSpec, type ErrorCode, type Job } from '@project/spec';
+import type { Placement } from '@openarch3d/compiler-3d';
+import { newId, type BuildingSpec, type ErrorCode, type Job } from '@openarch3d/spec';
 import { sign, verify } from './handoff.js';
 
 export interface SpecRecord {
@@ -13,7 +13,7 @@ export interface SpecRecord {
 
 /**
  * Where specs are kept. Every call names an organization, so isolation cannot be forgotten. This
- * file-backed version suits local MCP use. `@project/db` has the Postgres one (F-141).
+ * file-backed version suits local MCP use. `@openarch3d/db` has the Postgres one (F-141).
  */
 export interface SpecStore {
   get(orgId: string, specId: string): Promise<SpecRecord | undefined>;
@@ -93,6 +93,39 @@ export class ArtifactStore {
     };
   }
 
+  /** Read a stored file back, only from the folder of the organization asking. */
+  read(orgId: string, relative: string): Buffer | null {
+    const root = resolve(this.dir);
+    const path = resolve(root, relative);
+    if (!relative.startsWith(`org/${safeSegment(orgId)}/`) || !path.startsWith(root + sep) || !existsSync(path)) return null;
+    return readFileSync(path);
+  }
+
+  /** The files in one of an organization's folders, newest first. */
+  list(orgId: string, folder: string): string[] {
+    const dir = join(this.dir, 'org', safeSegment(orgId), safeSegment(folder));
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir)
+      .map((name) => ({ name, at: statSync(join(dir, name)).mtimeMs }))
+      .sort((a, b) => b.at - a.at || a.name.localeCompare(b.name))
+      .map((file) => file.name);
+  }
+
+  /** Keep a file in an organization's own folder, named by content, with no expiry of its own. */
+  putOwned(orgId: string, folder: string, name: string, data: Uint8Array): string {
+    const hash = createHash('sha256').update(data).digest('hex').slice(0, 16);
+    const file = `${hash}-${name}`;
+    writeAtomic(join(this.dir, 'org', safeSegment(orgId), safeSegment(folder), file), data);
+    return file;
+  }
+
+  /** A stored file's place on disk, for a local program such as a renderer to read. */
+  localPath(orgId: string, relative: string): string | null {
+    const root = resolve(this.dir);
+    const path = resolve(root, relative);
+    return relative.startsWith(`org/${safeSegment(orgId)}/`) && path.startsWith(root + sep) && existsSync(path) ? path : null;
+  }
+
   /** Check a request. Anything unsigned, expired, altered or outside the store gets nothing. */
   open(relative: string, exp: string | null, sig: string | null): { data: Buffer; contentType: string } | null {
     if (!exp || !sig || !/^\d+$/.test(exp)) return null;
@@ -106,11 +139,37 @@ export class ArtifactStore {
   }
 }
 
-/** The F-060 job contract, run in this process. `pg-boss` replaces it once Postgres lands. */
+/** Where job records outlive the process. Every call names an organization, as with specs. */
+export interface JobStore {
+  save(orgId: string, job: Job<unknown>): Promise<void>;
+  load(orgId: string, jobId: string): Promise<Job<unknown> | undefined>;
+}
+
+/**
+ * The F-060 job contract. Work runs in this process, and with a store its record survives a restart.
+ * Running work cannot survive one, so a job that was cut off reads as failed and can be tried again.
+ */
 export class JobQueue {
   private readonly jobs = new Map<string, { orgId: string; job: Job<unknown>; done: Promise<void> }>();
+  private writes = Promise.resolve();
 
-  constructor(private readonly now: () => Date = () => new Date()) {}
+  constructor(
+    private readonly now: () => Date = () => new Date(),
+    private readonly store?: JobStore,
+    private readonly onStoreError: (error: unknown) => void = () => undefined,
+  ) {}
+
+  /** Writes run in order, so a slow write can never replace a newer status. */
+  private persist(orgId: string, job: Job<unknown>): void {
+    if (!this.store) return;
+    const copy = structuredClone(job);
+    this.writes = this.writes.then(() => this.store!.save(orgId, copy)).catch(this.onStoreError);
+  }
+
+  /** Resolves once every record so far is saved. */
+  flush(): Promise<void> {
+    return this.writes;
+  }
 
   enqueue<T>(orgId: string, type: Job<T>['type'], meta: Record<string, string>, work: (report: (progress: number) => void) => Promise<T>): Job<unknown> {
     const at = this.now().toISOString();
@@ -123,10 +182,12 @@ export class JobQueue {
       updatedAt: at,
       meta: { ...meta, tenantId: orgId },
     };
+    this.persist(orgId, job);
     const done = Promise.resolve()
       .then(() => {
         job.status = 'running';
         job.updatedAt = this.now().toISOString();
+        this.persist(orgId, job);
         return work((progress) => {
           job.progress = progress;
           job.updatedAt = this.now().toISOString();
@@ -138,11 +199,15 @@ export class JobQueue {
           job.status = 'succeeded';
           job.progress = 1;
           job.updatedAt = this.now().toISOString();
+          this.persist(orgId, job);
         },
-        (error: { code?: ErrorCode; message?: string; retryable?: boolean }) => {
+        (error: { code?: ErrorCode; message?: string; retryable?: boolean; result?: unknown }) => {
           job.status = 'failed';
           job.error = { code: error.code ?? 'EXPORT_FAILED', message: error.message ?? 'The job failed.', retryable: error.retryable ?? true };
+          // A failed preview still carries its verdict (F-063).
+          if (error.result !== undefined) job.result = error.result;
           job.updatedAt = this.now().toISOString();
+          this.persist(orgId, job);
         },
       );
     this.jobs.set(job.jobId, { orgId, job, done });
@@ -150,10 +215,11 @@ export class JobQueue {
   }
 
   /** Record a job that could not start, such as a render with no provider set up. */
-  failed(orgId: string, type: Job<unknown>['type'], meta: Record<string, string>, error: NonNullable<Job<unknown>['error']>): Job<unknown> {
+  failed(orgId: string, type: Job<unknown>['type'], meta: Record<string, string>, error: NonNullable<Job<unknown>['error']>, result?: unknown): Job<unknown> {
     const at = this.now().toISOString();
-    const job: Job<unknown> = { jobId: newId(), type, status: 'failed', progress: 0, createdAt: at, updatedAt: at, error, meta: { ...meta, tenantId: orgId } };
+    const job: Job<unknown> = { jobId: newId(), type, status: 'failed', progress: 0, createdAt: at, updatedAt: at, error, ...(result === undefined ? {} : { result }), meta: { ...meta, tenantId: orgId } };
     this.jobs.set(job.jobId, { orgId, job, done: Promise.resolve() });
+    this.persist(orgId, job);
     return job;
   }
 
@@ -161,6 +227,22 @@ export class JobQueue {
   get(orgId: string, jobId: string): Job<unknown> | undefined {
     const entry = this.jobs.get(jobId);
     return entry?.orgId === orgId ? entry.job : undefined;
+  }
+
+  /** Like `get`, but also finds jobs from before a restart. */
+  async find(orgId: string, jobId: string): Promise<Job<unknown> | undefined> {
+    const live = this.jobs.get(jobId);
+    if (live) return live.orgId === orgId ? live.job : undefined;
+    const stored = await this.store?.load(orgId, jobId);
+    if (!stored || (stored.status !== 'queued' && stored.status !== 'running')) return stored;
+    const interrupted: Job<unknown> = {
+      ...stored,
+      status: 'failed',
+      error: { code: stored.type === 'export' ? 'EXPORT_FAILED' : 'RENDER_FAILED', message: 'The server restarted while this job was running. Please try it again.', retryable: true },
+      updatedAt: this.now().toISOString(),
+    };
+    this.persist(orgId, interrupted);
+    return interrupted;
   }
 
   /** Wait up to a limit, so a fast job can answer in the same call. */

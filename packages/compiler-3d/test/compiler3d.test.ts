@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defaultFurnishing, localItem } from '@project/assets';
-import { compilePlan, convexOverlap, doorGeometry } from '@project/compiler-2d';
-import { SpecError, type BuildingSpec } from '@project/spec';
+import { defaultFurnishing, localItem } from '@openarch3d/assets';
+import { compilePlan, convexOverlap, doorGeometry } from '@openarch3d/compiler-2d';
+import { SpecError, type BuildingSpec } from '@openarch3d/spec';
 import { validateBytes } from 'gltf-validator';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';

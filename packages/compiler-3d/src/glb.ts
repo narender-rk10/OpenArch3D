@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Document, NodeIO, type Node as GltfNode } from '@gltf-transform/core';
-import { KHRDracoMeshCompression } from '@gltf-transform/extensions';
+import { ALL_EXTENSIONS, KHRDracoMeshCompression } from '@gltf-transform/extensions';
 import draco3d from 'draco3dgltf';
 import { sceneStats, type MeshData, type SceneGraph, type SceneGroup } from './scene.js';
 
@@ -46,6 +46,14 @@ function flatShade(mesh: MeshData): { positions: Float32Array; normals: Float32A
     }
   }
   return { positions: new Float32Array(positions), normals: new Float32Array(normals), indices: new Uint32Array(indices) };
+}
+
+/** Rewrite a model with no Draco compression, so a page can open it without a decoder. */
+export async function unpackGlb(bytes: Uint8Array): Promise<Uint8Array> {
+  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'draco3d.decoder': await draco3d.createDecoderModule() });
+  const document = await io.readBinary(bytes);
+  document.getRoot().listExtensionsUsed().find((extension) => extension.extensionName === 'KHR_draco_mesh_compression')?.dispose();
+  return io.writeBinary(document);
 }
 
 /**

@@ -1,5 +1,5 @@
 {
-    "name":  "@project/assets",
+    "name":  "@openarch3d/assets",
     "version":  "0.0.0",
     "private":  true,
     "type":  "module",
@@ -8,6 +8,11 @@
                               "workspace-source":  "./src/index.ts",
                               "types":  "./dist/index.d.ts",
                               "default":  "./dist/index.js"
+                          },
+                    "./cache":  {
+                              "workspace-source":  "./src/cache.ts",
+                              "types":  "./dist/cache.d.ts",
+                              "default":  "./dist/cache.js"
                           }
                 },
     "files":  [
@@ -17,7 +22,7 @@
                     "build":  "tsc -p tsconfig.build.json"
                 },
     "dependencies":  {
-                         "@project/spec":  "workspace:*"
+                         "@openarch3d/spec":  "workspace:*"
                      },
     "sideEffects":  false
 }

@@ -9,11 +9,11 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { areaSchedule, compilePlan, dimension, renderLevelSVG, toDXF } from '@project/compiler-2d';
-import { buildBuilding, exportGLB, extractColliders, sceneStats } from '@project/compiler-3d';
-import { buildDrawingSet } from '@project/compiler-pdf';
-import { canonicalJson, serializeSpec, validateSpec, type BuildingSpec } from '@project/spec';
-import { lintPlan } from '@project/validate';
+import { areaSchedule, compilePlan, dimension, renderLevelSVG, toDXF } from '@openarch3d/compiler-2d';
+import { buildBuilding, exportGLB, extractColliders, sceneStats } from '@openarch3d/compiler-3d';
+import { buildDrawingSet } from '@openarch3d/compiler-pdf';
+import { canonicalJson, serializeSpec, validateSpec, type BuildingSpec } from '@openarch3d/spec';
+import { lintPlan } from '@openarch3d/validate';
 
 const EXAMPLES = join(dirname(fileURLToPath(import.meta.url)), '..', 'examples');
 const mode = process.argv[2];

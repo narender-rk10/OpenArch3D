@@ -1,5 +1,5 @@
 {
-  "name": "@project/validate",
+  "name": "@openarch3d/validate",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -15,7 +15,7 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
-    "@project/compiler-2d": "workspace:*",
-    "@project/spec": "workspace:*"
+    "@openarch3d/compiler-2d": "workspace:*",
+    "@openarch3d/spec": "workspace:*"
   }
 }
