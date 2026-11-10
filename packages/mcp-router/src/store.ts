@@ -27,6 +27,14 @@ function safeSegment(value: string): string {
   return value;
 }
 
+function isFile(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function writeAtomic(path: string, data: string | Uint8Array): void {
   mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${newId()}.tmp`;
@@ -93,12 +101,20 @@ export class ArtifactStore {
     };
   }
 
+  /**
+   * A file inside one organization's folder, or null. The check is made on the resolved path, so a
+   * name such as `org/a/../b/file` cannot reach another organization's files.
+   */
+  private orgFile(orgId: string, relative: string): string | null {
+    const orgRoot = resolve(this.dir, 'org', safeSegment(orgId));
+    const path = resolve(this.dir, relative);
+    return path.startsWith(orgRoot + sep) && isFile(path) ? path : null;
+  }
+
   /** Read a stored file back, only from the folder of the organization asking. */
   read(orgId: string, relative: string): Buffer | null {
-    const root = resolve(this.dir);
-    const path = resolve(root, relative);
-    if (!relative.startsWith(`org/${safeSegment(orgId)}/`) || !path.startsWith(root + sep) || !existsSync(path)) return null;
-    return readFileSync(path);
+    const path = this.orgFile(orgId, relative);
+    return path ? readFileSync(path) : null;
   }
 
   /** The files in one of an organization's folders, newest first. */
@@ -121,9 +137,7 @@ export class ArtifactStore {
 
   /** A stored file's place on disk, for a local program such as a renderer to read. */
   localPath(orgId: string, relative: string): string | null {
-    const root = resolve(this.dir);
-    const path = resolve(root, relative);
-    return relative.startsWith(`org/${safeSegment(orgId)}/`) && path.startsWith(root + sep) && existsSync(path) ? path : null;
+    return this.orgFile(orgId, relative);
   }
 
   /** Check a request. Anything unsigned, expired, altered or outside the store gets nothing. */
@@ -133,7 +147,7 @@ export class ArtifactStore {
     if (Number(exp) * 1000 < this.now()) return null;
     const root = resolve(this.dir);
     const path = resolve(root, relative);
-    if (!path.startsWith(root + sep) || !existsSync(path)) return null;
+    if (!path.startsWith(root + sep) || !isFile(path)) return null;
     const extension = relative.split('.').pop() ?? '';
     return { data: readFileSync(path), contentType: TYPES[extension] ?? 'application/octet-stream' };
   }
@@ -149,15 +163,68 @@ export interface JobStore {
  * The F-060 job contract. Work runs in this process, and with a store its record survives a restart.
  * Running work cannot survive one, so a job that was cut off reads as failed and can be tried again.
  */
+export interface JobQueueLimits {
+  /** Jobs doing work at the same time. The rest wait, reading as queued. Default 4. */
+  maxRunning?: number;
+  /** How long a finished job stays in memory. With a store it can still be found after that. Default 1 hour. */
+  keepMs?: number;
+  /** Finished jobs kept in memory at most; the oldest go first. Default 2000. */
+  maxKept?: number;
+}
+
 export class JobQueue {
   private readonly jobs = new Map<string, { orgId: string; job: Job<unknown>; done: Promise<void> }>();
   private writes = Promise.resolve();
+  private running = 0;
+  private readonly waiting: (() => void)[] = [];
+  private readonly finished: string[] = [];
+  private readonly maxRunning: number;
+  private readonly keepMs: number;
+  private readonly maxKept: number;
 
   constructor(
     private readonly now: () => Date = () => new Date(),
     private readonly store?: JobStore,
     private readonly onStoreError: (error: unknown) => void = () => undefined,
-  ) {}
+    limits: JobQueueLimits = {},
+  ) {
+    this.maxRunning = Math.max(1, limits.maxRunning ?? 4);
+    this.keepMs = limits.keepMs ?? 3600_000;
+    this.maxKept = Math.max(1, limits.maxKept ?? 2000);
+  }
+
+  /** Waits for a free place to run, so a burst of jobs cannot start a browser or renderer each at once. */
+  private acquire(): Promise<void> {
+    if (this.running < this.maxRunning) {
+      this.running++;
+      return Promise.resolve();
+    }
+    return new Promise((done) => this.waiting.push(done));
+  }
+
+  private release(): void {
+    const next = this.waiting.shift();
+    if (next) next();
+    else this.running--;
+  }
+
+  /** Finished jobs leave memory after a while, so a long-running server does not grow without end. */
+  private retire(jobId: string): void {
+    this.finished.push(jobId);
+    while (this.finished.length > this.maxKept) this.jobs.delete(this.finished.shift()!);
+    if (Number.isFinite(this.keepMs)) {
+      setTimeout(() => {
+        this.jobs.delete(jobId);
+        const at = this.finished.indexOf(jobId);
+        if (at >= 0) this.finished.splice(at, 1);
+      }, this.keepMs).unref?.();
+    }
+  }
+
+  /** Jobs doing work now, and jobs waiting for a place. */
+  get load(): { running: number; waiting: number } {
+    return { running: this.running, waiting: this.waiting.length };
+  }
 
   /** Writes run in order, so a slow write can never replace a newer status. */
   private persist(orgId: string, job: Job<unknown>): void {
@@ -183,7 +250,7 @@ export class JobQueue {
       meta: { ...meta, tenantId: orgId },
     };
     this.persist(orgId, job);
-    const done = Promise.resolve()
+    const done = this.acquire()
       .then(() => {
         job.status = 'running';
         job.updatedAt = this.now().toISOString();
@@ -209,7 +276,11 @@ export class JobQueue {
           job.updatedAt = this.now().toISOString();
           this.persist(orgId, job);
         },
-      );
+      )
+      .finally(() => {
+        this.release();
+        this.retire(job.jobId);
+      });
     this.jobs.set(job.jobId, { orgId, job, done });
     return job;
   }
@@ -219,6 +290,7 @@ export class JobQueue {
     const at = this.now().toISOString();
     const job: Job<unknown> = { jobId: newId(), type, status: 'failed', progress: 0, createdAt: at, updatedAt: at, error, ...(result === undefined ? {} : { result }), meta: { ...meta, tenantId: orgId } };
     this.jobs.set(job.jobId, { orgId, job, done: Promise.resolve() });
+    this.retire(job.jobId);
     this.persist(orgId, job);
     return job;
   }

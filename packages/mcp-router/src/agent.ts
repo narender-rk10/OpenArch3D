@@ -11,7 +11,33 @@ import type { ChatLlm, ChatMessage, ChatTool } from './llm.js';
 
 export const MAX_AGENT_STEPS = 12;
 const MAX_RESULT_CHARS = 20000;
-const HISTORY_MESSAGES = 16;
+/** Earlier messages the model sees, at most. The server reads no more than this from the database. */
+export const HISTORY_MESSAGES = 16;
+/** Characters of earlier conversation sent with each model call, so cost cannot grow without end. */
+export const HISTORY_CHARS = 24000;
+/** One long earlier message keeps its start and end, up to this many characters. */
+const HISTORY_MESSAGE_CHARS = 6000;
+
+/**
+ * The newest earlier messages that fit the budget, oldest first. A long message is shortened in the
+ * middle, so its question and its conclusion both survive.
+ */
+export function trimHistory<T extends { text: string }>(history: T[], maxMessages = HISTORY_MESSAGES, maxChars = HISTORY_CHARS): T[] {
+  const out: T[] = [];
+  let used = 0;
+  for (let i = history.length - 1; i >= 0 && out.length < maxMessages; i--) {
+    const entry = history[i]!;
+    let text = entry.text;
+    if (text.length > HISTORY_MESSAGE_CHARS) {
+      const half = Math.floor((HISTORY_MESSAGE_CHARS - 20) / 2);
+      text = `${text.slice(0, half)}\n[… shortened …]\n${text.slice(-half)}`;
+    }
+    if (used + text.length > maxChars) break;
+    used += text.length;
+    out.unshift({ ...entry, text });
+  }
+  return out;
+}
 
 /** Filled in by the server, so a model cannot aim a tool at another project or pricing table. */
 const HIDDEN_INPUTS = new Set(['spec', 'specId', 'issues', 'draco', 'pricingTableId', 'units', 'constraints', 'logoDataUrl', 'callToAction', 'furnish', 'targetBuyer', 'goal']);
@@ -269,7 +295,7 @@ export async function runAgent(opts: {
 
   const messages: ChatMessage[] = [
     { role: 'system', content: systemPrompt(context) },
-    ...opts.history.slice(-HISTORY_MESSAGES).map((entry) => ({ role: entry.role, content: entry.text })),
+    ...trimHistory(opts.history).map((entry) => ({ role: entry.role, content: entry.text })),
     { role: 'user', content: opts.message },
   ];
 

@@ -1,5 +1,5 @@
 import { randomBytes, scrypt, createHash, timingSafeEqual } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -18,6 +18,7 @@ import {
   verify,
   sign,
   DailyLimit,
+  HISTORY_MESSAGES,
   MAX_MODEL_PROMPT_CHARS,
   type ModelGenerator,
   type AgentContext,
@@ -72,10 +73,133 @@ export interface StudioDeps {
   webDir?: string;
   /** Limits what one organization can spend on the model per hour. */
   maxMessagesPerHour?: number;
+  /** Behind a reverse proxy: take the caller's address from X-Forwarded-For instead of the socket. */
+  trustProxy?: boolean;
+  /** New accounts one address may make in an hour. Default 10. */
+  signupsPerHour?: number;
   log?: (fields: Record<string, unknown>) => void;
 }
 
 const LOOPBACK_NAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+/** Failed logins from one address, across all emails, before it must wait. */
+const LOGIN_ATTEMPTS_PER_ADDRESS = 50;
+const SIGNUP_WINDOW_MS = 3600 * 1000;
+/** Bodies larger than this are refused, except on the upload routes that set their own limit. */
+const MAX_JSON_BYTES = 5 * 1024 * 1024;
+const MAX_CREDENTIALS_BYTES = 16 * 1024;
+/** Most entries a rate-limit table holds before it drops expired ones. */
+const LIMIT_TABLE_SWEEP = 10_000;
+/** Routes that check their own, larger, body size. */
+const OWN_BODY_LIMIT = [/^\/api\/projects\/[^/]+\/pictures\/upload$/, /^\/api\/objects$/];
+
+/** A counter per key over a fixed window, that forgets keys once their window has passed. */
+export class WindowCounter {
+  private readonly entries = new Map<string, { count: number; until: number }>();
+  constructor(
+    private readonly windowMs: number,
+    private readonly maxEntries = LIMIT_TABLE_SWEEP,
+  ) {}
+
+  count(key: string, now = Date.now()): number {
+    const entry = this.entries.get(key);
+    return entry && entry.until > now ? entry.count : 0;
+  }
+
+  add(key: string, now = Date.now()): number {
+    if (this.entries.size >= this.maxEntries) this.sweep(now);
+    const entry = this.entries.get(key);
+    const next = !entry || entry.until <= now ? { count: 1, until: now + this.windowMs } : { count: entry.count + 1, until: entry.until };
+    this.entries.set(key, next);
+    return next.count;
+  }
+
+  clear(key: string): void {
+    this.entries.delete(key);
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  private sweep(now: number): void {
+    for (const [key, entry] of this.entries) if (entry.until <= now) this.entries.delete(key);
+    // Still full of live entries: drop the oldest rather than grow without end.
+    for (const key of this.entries.keys()) {
+      if (this.entries.size < this.maxEntries) break;
+      this.entries.delete(key);
+    }
+  }
+}
+
+const isLoopbackAddress = (address: string) => address === '::1' || address.startsWith('127.') || address.startsWith('::ffff:127.');
+
+/**
+ * Built files read without blocking the server, and kept in memory while they are unchanged on disk.
+ * Each request still checks the file's size and time, so a rebuild is served at once.
+ */
+export class StaticFiles {
+  private readonly cache = new Map<string, { mtimeMs: number; size: number; data: Buffer }>();
+  private bytes = 0;
+  reads = 0;
+
+  constructor(
+    private readonly maxBytes = 64 * 1024 * 1024,
+    /** Files larger than this are read each time rather than cached. */
+    private readonly maxFileBytes = 8 * 1024 * 1024,
+  ) {}
+
+  /** A regular file's contents, or null when there is no such file. */
+  async read(path: string): Promise<Buffer | null> {
+    let info;
+    try {
+      info = await stat(path);
+    } catch {
+      return null;
+    }
+    if (!info.isFile()) return null;
+    const hit = this.cache.get(path);
+    if (hit && hit.mtimeMs === info.mtimeMs && hit.size === info.size) {
+      // most recently used goes to the end
+      this.cache.delete(path);
+      this.cache.set(path, hit);
+      return hit.data;
+    }
+    this.reads++;
+    const data = await readFile(path);
+    if (hit) { this.cache.delete(path); this.bytes -= hit.size; }
+    if (data.length <= this.maxFileBytes) {
+      this.cache.set(path, { mtimeMs: info.mtimeMs, size: data.length, data });
+      this.bytes += data.length;
+      for (const [key, entry] of this.cache) {
+        if (this.bytes <= this.maxBytes) break;
+        this.cache.delete(key);
+        this.bytes -= entry.size;
+      }
+    }
+    return data;
+  }
+
+  get cachedBytes(): number {
+    return this.bytes;
+  }
+}
+
+/** A header or path that cannot be read is the caller's mistake, not the server's. */
+function safeUrl(text: string): URL | null {
+  try {
+    return new URL(text);
+  } catch {
+    return null;
+  }
+}
+
+function safeDecode(text: string): string | null {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return null;
+  }
+}
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
@@ -251,9 +375,30 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   const log = deps.log ?? ((fields) => process.stderr.write(`${JSON.stringify(fields)}\n`));
   const jobs = new JobQueue(undefined, new PgJobStore(deps.db), (error) => log({ level: 'error', message: 'Could not save a job record.', error: String(error) }));
   const maxMessages = deps.maxMessagesPerHour ?? 60;
-  const failedLogins = new Map<string, { count: number; until: number }>();
+  const failedLogins = new WindowCounter(LOGIN_WINDOW_MS);
+  const failedByAddress = new WindowCounter(LOGIN_WINDOW_MS);
+  const signups = new WindowCounter(SIGNUP_WINDOW_MS);
+  const signupLimit = deps.signupsPerHour ?? 10;
+  /** Messages accepted but not yet saved, so requests sent at once cannot all pass the hourly limit. */
+  const pendingMessages = new Map<string, number>();
+  /**
+   * The caller's network address. Requests made inside this process (tests, tools) have none, and
+   * limits kept per address do not apply to them.
+   */
+  const clientAddress = (c: Context): string | undefined => {
+    if (deps.trustProxy) {
+      const forwarded = c.req.header('x-forwarded-for')?.split(',')[0]?.trim();
+      if (forwarded) return forwarded;
+    }
+    const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
+    return env?.incoming?.socket?.remoteAddress;
+  };
   const onOutput: NonNullable<ToolContext['onOutput']> = (output) => projects.addOutput(output.orgId, { specId: output.specId, kind: output.kind, format: output.format, relative: output.relative });
   const sharedPages = new Map<string, { at: number; payload: unknown }>();
+  const staticFiles = new StaticFiles();
+  /** Shared pages being made now. Callers that arrive meanwhile wait for the same work. */
+  const sharedBuilding = new Map<string, Promise<{ status: 200 | 404 | 409; payload: object }>>();
+  const MAX_SHARED_CACHED = 500;
   /** The pictures kept for a plan: made by AI or uploaded, but not the 3D views kept to compare with. */
   const storedPictures = async (orgId: string, specId: string): Promise<StoredPicture[]> => {
     const outputs = latestPictures(await projects.outputs(orgId, specId));
@@ -298,7 +443,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   if (publicAddress && LOOPBACK_NAMES.has(publicAddress.hostname)) {
     app.use('*', async (c, next) => {
       const host = c.req.header('host');
-      const asked = host ? new URL(`http://${host}`) : null;
+      const asked = host ? safeUrl(`http://${host}`) : null;
       const sameMachine = asked && asked.host !== publicAddress.host && asked.port === publicAddress.port && LOOPBACK_NAMES.has(asked.hostname);
       if (sameMachine && (c.req.method === 'GET' || c.req.method === 'HEAD')) {
         const { pathname, search } = new URL(c.req.url);
@@ -312,9 +457,22 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   app.use('/api/*', async (c, next) => {
     if (c.req.method !== 'GET') {
       const origin = c.req.header('origin');
-      if (origin && new URL(origin).host !== c.req.header('host')) return c.json({ error: 'This request came from another site.' }, 403);
+      // "null" (a sandboxed frame or a file) or anything unreadable counts as another site.
+      const from = origin ? safeUrl(origin) : undefined;
+      if (origin && (!from || from.host !== c.req.header('host'))) return c.json({ error: 'This request came from another site.' }, 403);
     }
     await next();
+  });
+
+  // No request body may be unbounded. Uploads set their own, larger, limits on their routes.
+  const tooLarge = (c: Context) => c.json({ error: { message: 'That request is too large.' } }, 413);
+  const jsonLimit = bodyLimit({ maxSize: MAX_JSON_BYTES, onError: tooLarge });
+  const credentialsLimit = bodyLimit({ maxSize: MAX_CREDENTIALS_BYTES, onError: tooLarge });
+  app.use('/api/*', async (c, next) => {
+    if (c.req.method === 'GET' || c.req.method === 'HEAD') return next();
+    if (c.req.path === '/api/signup' || c.req.path === '/api/login') return credentialsLimit(c, next);
+    if (OWN_BODY_LIMIT.some((route) => route.test(c.req.path))) return next();
+    return jsonLimit(c, next);
   });
 
   app.get('/api/healthz', (c) => c.json({ ok: true }));
@@ -322,9 +480,12 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   // Prometheus scrapes this. With no token it answers only on a local address, and otherwise looks absent.
   app.get('/metrics', (c) => {
     const given = hashToken(c.req.header('authorization') ?? '');
+    // With no token, only this machine may read it: the server must be meant for this machine only,
+    // and the request must really come from it, since the server may listen on every address.
+    const caller = clientAddress(c);
     const allowed = deps.metricsToken
       ? timingSafeEqual(Buffer.from(given), Buffer.from(hashToken(`Bearer ${deps.metricsToken}`)))
-      : Boolean(publicAddress && LOOPBACK_NAMES.has(publicAddress.hostname));
+      : Boolean(publicAddress && LOOPBACK_NAMES.has(publicAddress.hostname)) && (caller === undefined || isLoopbackAddress(caller));
     if (!allowed) return c.text('Not found', 404);
     return c.body(metrics.text(), 200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8' });
   });
@@ -337,8 +498,11 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   );
 
   app.post('/api/signup', async (c) => {
+    const address = clientAddress(c);
+    if (address && signups.count(address) >= signupLimit) return c.json({ error: 'Too many new accounts from this address. Try again later.' }, 429);
     const parsed = CredentialsSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: parsed.error.issues[0]!.message }, 400);
+    if (address) signups.add(address);
     const account = await accounts.create(parsed.data.email, await hashPassword(parsed.data.password));
     if (!account) return c.json({ error: 'An account with this email already exists.' }, 409);
     await startSession(c, account);
@@ -349,19 +513,21 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const parsed = LoginSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'Enter your email and password.' }, 400);
     const { email, password } = parsed.data;
-    const now = Date.now();
-    const attempts = failedLogins.get(email);
-    if (attempts && attempts.until > now && attempts.count >= LOGIN_ATTEMPTS) {
+    // Guesses count per address and email, so someone else's guessing cannot lock you out, and per
+    // address across every email, so one address cannot try many accounts.
+    const address = clientAddress(c);
+    const key = address ? `${address}|${email}` : email;
+    if (failedLogins.count(key) >= LOGIN_ATTEMPTS || (address && failedByAddress.count(address) >= LOGIN_ATTEMPTS_PER_ADDRESS)) {
       return c.json({ error: 'Too many attempts. Try again in 15 minutes.' }, 429);
     }
     const found = await accounts.findByEmail(email);
     const valid = await verifyPassword(password, found?.passwordHash ?? (await DUMMY_HASH));
     if (!found || !valid) {
-      const fresh = !attempts || attempts.until <= now;
-      failedLogins.set(email, { count: fresh ? 1 : attempts.count + 1, until: fresh ? now + LOGIN_WINDOW_MS : attempts.until });
+      failedLogins.add(key);
+      if (address) failedByAddress.add(address);
       return c.json({ error: 'That email and password do not match.' }, 401);
     }
-    failedLogins.delete(email);
+    failedLogins.clear(key);
     await startSession(c, found);
     return c.json({ email: found.email });
   });
@@ -418,12 +584,22 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     if (!project) return c.json({ error: 'Project not found.' }, 404);
     const parsed = MessageSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'Write a message first.' }, 400);
-    if ((await projects.recentUserMessages(orgId, MESSAGE_WINDOW_SECONDS)) >= maxMessages) {
-      return c.json({ error: 'You have reached the hourly message limit. Please try again later.' }, 429);
+    // Count this message as taken before the first wait, so messages sent at once share the limit.
+    pendingMessages.set(orgId, (pendingMessages.get(orgId) ?? 0) + 1);
+    let earlier: Awaited<ReturnType<typeof projects.messages>>;
+    try {
+      const saved = await projects.recentUserMessages(orgId, MESSAGE_WINDOW_SECONDS);
+      if (saved + (pendingMessages.get(orgId) ?? 1) - 1 >= maxMessages) {
+        return c.json({ error: 'You have reached the hourly message limit. Please try again later.' }, 429);
+      }
+      // only what the model will see: a long project no longer means reading its whole chat each time
+      earlier = await projects.messages(orgId, project.id, HISTORY_MESSAGES);
+      await projects.addMessage(orgId, project.id, 'user', { text: parsed.data.text });
+    } finally {
+      const left = (pendingMessages.get(orgId) ?? 1) - 1;
+      if (left > 0) pendingMessages.set(orgId, left);
+      else pendingMessages.delete(orgId);
     }
-
-    const earlier = await projects.messages(orgId, project.id);
-    await projects.addMessage(orgId, project.id, 'user', { text: parsed.data.text });
     const region = REGIONS[project.region] ?? REGIONS[DEFAULT_REGION]!;
     const existing = project.specId ? await specs.get(orgId, project.specId) : undefined;
 
@@ -821,34 +997,43 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     if (!share) return gone();
     const cached = sharedPages.get(tokenHash);
     if (cached && Date.now() - cached.at < SHARE_CACHE_MS) return c.json(cached.payload as object);
-    const project = await projects.get(share.orgId, share.projectId);
-    if (!project?.specId) return gone();
-    const { orgId } = share;
-    const specId = project.specId;
-    const plan = await tool(orgId, 'compile_plan', { specId });
-    if (!plan.ok) return c.json({ error: 'This plan has problems that its owner needs to fix first.' }, 409);
-    const region = REGIONS[project.region] ?? REGIONS[DEFAULT_REGION]!;
-    const file = async (type: 'drawing' | 'spec') => {
-      const started = await tool(orgId, 'export_pdf', { specId, type, pricingTableId: region.pricingTableId });
-      if (!started.ok) return null;
-      const { jobId } = started.value as { jobId: string };
-      await jobs.settle(jobId, 30000);
-      return (jobs.get(orgId, jobId)?.result as { url?: string } | undefined)?.url ?? null;
-    };
-    const [drawing, spec, tour] = await Promise.all([file('drawing'), file('spec'), tool(orgId, 'create_tour', { specId, mode: 'free' })]);
-    const { levels, schedule, lint } = plan.value as { levels: unknown; schedule: unknown; lint: { issues: { severity: string; message: string }[] } };
-    const payload = {
-      title: project.title,
-      expiresAt: share.expiresAt,
-      levels,
-      schedule,
-      warnings: lint.issues.filter((issue) => issue.severity === 'warning').map((issue) => issue.message),
-      drawingUrl: drawing,
-      specUrl: spec,
-      tourUrl: tour.ok ? tour.value.tourUrl : null,
-    };
-    sharedPages.set(tokenHash, { at: Date.now(), payload });
-    return c.json(payload);
+    let building = sharedBuilding.get(tokenHash);
+    if (!building) {
+      building = (async () => {
+        const project = await projects.get(share.orgId, share.projectId);
+        if (!project?.specId) return { status: 404 as const, payload: { error: 'This link has been withdrawn or has expired.' } };
+        const { orgId } = share;
+        const specId = project.specId;
+        const plan = await tool(orgId, 'compile_plan', { specId });
+        if (!plan.ok) return { status: 409 as const, payload: { error: 'This plan has problems that its owner needs to fix first.' } };
+        const region = REGIONS[project.region] ?? REGIONS[DEFAULT_REGION]!;
+        const file = async (type: 'drawing' | 'spec') => {
+          const started = await tool(orgId, 'export_pdf', { specId, type, pricingTableId: region.pricingTableId });
+          if (!started.ok) return null;
+          const { jobId } = started.value as { jobId: string };
+          await jobs.settle(jobId, 30000);
+          return (jobs.get(orgId, jobId)?.result as { url?: string } | undefined)?.url ?? null;
+        };
+        const [drawing, spec, tour] = await Promise.all([file('drawing'), file('spec'), tool(orgId, 'create_tour', { specId, mode: 'free' })]);
+        const { levels, schedule, lint } = plan.value as { levels: unknown; schedule: unknown; lint: { issues: { severity: string; message: string }[] } };
+        const payload = {
+          title: project.title,
+          expiresAt: share.expiresAt,
+          levels,
+          schedule,
+          warnings: lint.issues.filter((issue) => issue.severity === 'warning').map((issue) => issue.message),
+          drawingUrl: drawing,
+          specUrl: spec,
+          tourUrl: tour.ok ? tour.value.tourUrl : null,
+        };
+        if (sharedPages.size >= MAX_SHARED_CACHED) sharedPages.clear();
+        sharedPages.set(tokenHash, { at: Date.now(), payload });
+        return { status: 200 as const, payload };
+      })().finally(() => sharedBuilding.delete(tokenHash));
+      sharedBuilding.set(tokenHash, building);
+    }
+    const built = await building;
+    return c.json(built.payload, built.status);
   });
 
   app.route('/api', auth);
@@ -856,7 +1041,8 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   // Signed files. The signature proves access, and they run sandboxed.
   app.get('/artifacts/*', (c) => {
     const url = new URL(c.req.url);
-    const relative = decodeURIComponent(url.pathname.slice('/artifacts/'.length));
+    const relative = safeDecode(url.pathname.slice('/artifacts/'.length));
+    if (relative === null) return c.text('This link is invalid or has expired.', 400);
     const file = deps.artifacts.open(relative, url.searchParams.get('exp'), url.searchParams.get('sig'));
     if (!file) return c.text('This link is invalid or has expired.', 401);
     const body = new Uint8Array(file.data.buffer, file.data.byteOffset, file.data.byteLength) as Uint8Array<ArrayBuffer>;
@@ -880,22 +1066,36 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     return c.body(body, 200, headers);
   });
 
+  /**
+   * A built file under `root`, or the app page for paths it routes itself. Reads never block the
+   * server, and files are kept in memory until they change on disk.
+   */
+  const serveBuilt = async (c: Context, rootDir: string, relative: string, csp: string, assetPrefix: string, notBuilt: string) => {
+    const root = resolve(rootDir);
+    const decoded = safeDecode(relative);
+    if (decoded === null) return c.text('Bad address.', 400);
+    const wanted = resolve(join(root, decoded));
+    let path = wanted;
+    let data = wanted.startsWith(root + sep) ? await staticFiles.read(wanted) : null;
+    const isFile = data !== null;
+    if (!data) {
+      path = join(root, 'index.html');
+      data = await staticFiles.read(path);
+    }
+    if (!data) return c.text(notBuilt, 500);
+    return c.body(new Uint8Array(data.buffer, data.byteOffset, data.byteLength) as Uint8Array<ArrayBuffer>, 200, {
+      'content-type': MIME[extname(path)] ?? 'application/octet-stream',
+      'content-security-policy': csp,
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'same-origin',
+      'cache-control': isFile && c.req.path.startsWith(assetPrefix) ? 'public, max-age=31536000, immutable' : 'no-cache',
+    });
+  };
+
   // The Pascal editor is a page of its own, with the rules it needs. Unknown paths under it get the page.
   const serveEditor = (c: Context, relative: string) => {
     if (!deps.editorDir) return c.text('The 3D editor is not installed on this server.', 404);
-    const root = resolve(deps.editorDir);
-    const wanted = resolve(join(root, decodeURIComponent(relative)));
-    const isFile = wanted.startsWith(root + sep) && existsSync(wanted) && statSync(wanted).isFile();
-    const path = isFile ? wanted : join(root, 'index.html');
-    if (!existsSync(path)) return c.text('The 3D editor has not been built. Run pnpm build.', 500);
-    const data = readFileSync(path);
-    return c.body(new Uint8Array(data.buffer, data.byteOffset, data.byteLength) as Uint8Array<ArrayBuffer>, 200, {
-      'content-type': MIME[extname(path)] ?? 'application/octet-stream',
-      'content-security-policy': EDITOR_CSP,
-      'x-content-type-options': 'nosniff',
-      'referrer-policy': 'same-origin',
-      'cache-control': isFile && c.req.path.startsWith('/editor/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
-    });
+    return serveBuilt(c, deps.editorDir, relative, EDITOR_CSP, '/editor/assets/', 'The 3D editor has not been built. Run pnpm build.');
   };
   app.get('/editor/*', (c) => serveEditor(c, c.req.path.slice('/editor'.length)));
   // Pascal's packages ask for these from the site root.
@@ -905,20 +1105,8 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   app.notFound((c) => {
     if (c.req.path.startsWith('/api/')) return c.json({ error: 'Not found.' }, 404);
     if (!deps.webDir || c.req.method !== 'GET') return c.text('Not found.', 404);
-    const root = resolve(deps.webDir);
-    const wanted = resolve(join(root, decodeURIComponent(c.req.path)));
-    const isFile = wanted.startsWith(root + sep) && existsSync(wanted) && statSync(wanted).isFile();
     // Unknown paths get the app itself, because it does its own routing.
-    const path = isFile ? wanted : join(root, 'index.html');
-    if (!existsSync(path)) return c.text('The web app has not been built. Run pnpm build.', 500);
-    const data = readFileSync(path);
-    return c.body(new Uint8Array(data.buffer, data.byteOffset, data.byteLength) as Uint8Array<ArrayBuffer>, 200, {
-      'content-type': MIME[extname(path)] ?? 'application/octet-stream',
-      'content-security-policy': APP_CSP,
-      'x-content-type-options': 'nosniff',
-      'referrer-policy': 'same-origin',
-      'cache-control': isFile && c.req.path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
-    });
+    return serveBuilt(c, deps.webDir, c.req.path, APP_CSP, '/assets/', 'The web app has not been built. Run pnpm build.');
   });
 
   app.onError((error, c) => {

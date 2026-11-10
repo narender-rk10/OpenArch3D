@@ -57,4 +57,32 @@ describe('daily limit', () => {
     today = new Date('2026-11-08T10:00:00Z');
     expect(limit.take('a')).toBe(true);
   });
+
+  it('forgets earlier days, so it does not grow forever', () => {
+    let today = new Date('2026-11-07T10:00:00Z');
+    const limit = new DailyLimit(5, () => today);
+    for (let i = 0; i < 100; i++) limit.take(`org-${i}`);
+    expect(limit.size).toBe(100);
+    today = new Date('2026-11-08T00:00:01Z');
+    expect(limit.size).toBe(0);
+  });
+
+  it('a give-back after midnight does not add a free model to the new day', () => {
+    let today = new Date('2026-11-07T23:59:59Z');
+    const limit = new DailyLimit(1, () => today);
+    expect(limit.take('a')).toBe(true);
+    today = new Date('2026-11-08T00:00:01Z');
+    expect(limit.take('a')).toBe(true); // the new day's one model
+    limit.giveBack('a'); // gives back today's take, not yesterday's
+    expect(limit.take('a')).toBe(true);
+    expect(limit.take('a')).toBe(false);
+
+    const late = new DailyLimit(1, () => today);
+    today = new Date('2026-11-08T23:59:59Z');
+    late.take('b');
+    today = new Date('2026-11-09T00:00:01Z');
+    late.giveBack('b'); // yesterday's take: nothing to return today
+    expect(late.take('b')).toBe(true);
+    expect(late.take('b')).toBe(false);
+  });
 });

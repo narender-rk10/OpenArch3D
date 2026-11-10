@@ -343,9 +343,13 @@ export class Projects {
     });
   }
 
-  messages(orgId: string, projectId: string): Promise<StoredMessage[]> {
+  /** A project's messages, oldest first. With `latest`, only that many of the newest. */
+  messages(orgId: string, projectId: string, latest?: number): Promise<StoredMessage[]> {
+    const sql = latest === undefined
+      ? ['SELECT * FROM messages WHERE project_id = $1 ORDER BY id', [projectId]] as const
+      : ['SELECT * FROM (SELECT * FROM messages WHERE project_id = $1 ORDER BY id DESC LIMIT $2) newest ORDER BY id', [projectId, Math.max(0, Math.floor(latest))]] as const;
     return this.db.asOrg(orgId, async (query) =>
-      (await query('SELECT * FROM messages WHERE project_id = $1 ORDER BY id', [projectId])).map((row) => ({
+      (await query(sql[0], [...sql[1]])).map((row) => ({
         id: row.id,
         role: row.role,
         content: row.content,

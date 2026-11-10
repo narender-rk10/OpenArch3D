@@ -6,7 +6,7 @@ import { Accounts, Database, PgSpecStore, Projects } from '@openarch3d/db';
 import { ArtifactStore, GatewayLlm, handoffLink, NoLlm, type ChatLlm, type ChatMessage, type ChatReply, type Llm } from '@openarch3d/mcp-router';
 import { newId, parseSpec, type BuildingSpec } from '@openarch3d/spec';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createApp, hashPassword, verifyPassword, type StudioDeps } from '../server/index.js';
+import { createApp, hashPassword, StaticFiles, verifyPassword, type StudioDeps } from '../server/index.js';
 
 const PROGRAM = {
   rooms: [
@@ -183,6 +183,50 @@ describe('accounts', () => {
     const guess = () => browser().request('/api/login', { json: { email: user.email, password: 'wrong password here' } });
     for (let i = 0; i < 10; i++) expect((await guess()).status).toBe(401);
     expect((await guess()).status).toBe(429);
+  });
+
+  it('counts guesses per address, so a stranger cannot lock someone out', async () => {
+    const user = await signedIn();
+    const from = (remoteAddress: string, password: string) =>
+      app.request('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: user.email, password }) }, { incoming: { socket: { remoteAddress } } });
+    for (let i = 0; i < 10; i++) expect((await from('203.0.113.9', 'wrong password here')).status).toBe(401);
+    expect((await from('203.0.113.9', 'correct horse battery')).status).toBe(429);
+    expect((await from('198.51.100.4', 'correct horse battery')).status).toBe(200);
+  });
+
+  it('limits guesses from one address across many emails', async () => {
+    const from = (email: string) =>
+      app.request('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'wrong password here' }) }, { incoming: { socket: { remoteAddress: '203.0.113.50' } } });
+    for (let i = 0; i < 50; i++) expect((await from(`spray${i}@example.com`)).status).toBe(401);
+    expect((await from('spray-last@example.com')).status).toBe(429);
+  });
+
+  it('limits new accounts from one address', async () => {
+    const limited = createApp(deps({ signupsPerHour: 2 }));
+    const signup = (n: number, remoteAddress = '203.0.113.60') =>
+      limited.request('/api/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: `burst${n}-${counter}@example.com`, password: 'correct horse battery' }) }, { incoming: { socket: { remoteAddress } } });
+    expect((await signup(1)).status).toBe(200);
+    expect((await signup(2)).status).toBe(200);
+    expect((await signup(3)).status).toBe(429);
+    expect((await signup(4, '203.0.113.61')).status).toBe(200);
+  });
+
+  it('refuses oversized bodies', async () => {
+    const huge = JSON.stringify({ email: 'x@example.com', password: 'p'.repeat(20_000) });
+    expect((await app.request('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: huge })).status).toBe(413);
+    const user = await signedIn();
+    const big = await user.request('/api/projects', { json: { title: 'x'.repeat(6 * 1024 * 1024) } });
+    expect(big.status).toBe(413);
+  });
+
+  it('treats an unreadable Origin as another site, not a server error', async () => {
+    const user = await signedIn();
+    expect((await user.request('/api/projects', { json: { title: 'x' }, headers: { origin: 'null' } })).status).toBe(403);
+    expect((await user.request('/api/projects', { json: { title: 'x' }, headers: { origin: '::::' } })).status).toBe(403);
+  });
+
+  it('answers a malformed address with 400, not a server error', async () => {
+    expect((await app.request('/artifacts/%E0%A4%A?exp=1&sig=x')).status).toBe(400);
   });
 
   it('requires a login for every project route', async () => {
@@ -393,6 +437,51 @@ describe('files', () => {
     expect((await served.request('/api/nope')).status).toBe(401);
     rmSync(web, { recursive: true, force: true });
   });
+
+  it('keeps built files in memory, and serves a rebuilt file at once', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'static-'));
+    const file = join(root, 'app.js');
+    writeFileSync(file, 'one');
+    const files = new StaticFiles();
+    expect((await files.read(file))!.toString()).toBe('one');
+    expect((await files.read(file))!.toString()).toBe('one');
+    expect(files.reads).toBe(1);
+    writeFileSync(file, 'two, longer');
+    expect((await files.read(file))!.toString()).toBe('two, longer');
+    expect(files.reads).toBe(2);
+    expect(await files.read(join(root, 'missing.js'))).toBeNull();
+    expect(await files.read(root)).toBeNull();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('holds no more than its size limit', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'static-'));
+    const files = new StaticFiles(1000, 600);
+    for (let i = 0; i < 5; i++) {
+      writeFileSync(join(root, `f${i}.js`), 'x'.repeat(400));
+      await files.read(join(root, `f${i}.js`));
+    }
+    writeFileSync(join(root, 'big.js'), 'x'.repeat(700));
+    expect((await files.read(join(root, 'big.js')))!.length).toBe(700);
+    expect(files.cachedBytes).toBeLessThanOrEqual(1000);
+    rmSync(root, { recursive: true, force: true });
+  });
+});
+
+describe('the model sees a bounded conversation', () => {
+  it('reads only the newest messages for the model', async () => {
+    const user = await signedIn();
+    const { project } = await (await user.request('/api/projects', { json: { title: 'Long chat' } })).json();
+    const account = await new Accounts(db).findByEmail(user.email);
+    const projects = new Projects(db);
+    for (let i = 0; i < 40; i++) await projects.addMessage(account!.orgId, project.id, i % 2 ? 'assistant' : 'user', { text: `old message ${i}` });
+    await user.request(`/api/projects/${project.id}/messages`, { json: { text: 'hello' } }).then((r) => r.text());
+    const sent = model.chats.at(-1)!;
+    const earlier = sent.filter((m) => m.role === 'user' || m.role === 'assistant').slice(0, -1);
+    expect(earlier.length).toBeLessThanOrEqual(16);
+    expect((earlier.at(-1) as { content: string }).content).toBe('old message 39');
+    expect(JSON.stringify(sent)).not.toContain('old message 0"');
+  });
 });
 
 describe('range requests on files', () => {
@@ -569,6 +658,15 @@ describe('F-144 F-148 F-149 marketing, hand edits and sharing', () => {
     expect((await mediaApp.request(`/api/shared/${second.slice('/shared/'.length)}`)).status).toBe(404);
   });
 
+  it('many people opening a new share link at once share one piece of work', async () => {
+    const { path } = await (await mediaApp.request(`/api/projects/${projectId}/share`, json({}))).json();
+    const url = `/api/shared/${path.slice('/shared/'.length)}`;
+    const pages = await Promise.all(Array.from({ length: 6 }, () => mediaApp.request(url)));
+    expect(pages.map((p) => p.status)).toEqual([200, 200, 200, 200, 200, 200]);
+    const bodies = await Promise.all(pages.map((p) => p.json()));
+    for (const body of bodies) expect(body).toEqual(bodies[0]);
+  });
+
   it('a made-up share token opens nothing', async () => {
     expect((await mediaApp.request('/api/shared/not-a-real-token')).status).toBe(404);
   });
@@ -585,6 +683,17 @@ describe('F-132 metrics endpoint', () => {
     const text = await response.text();
     for (const line of text.trimEnd().split('\n')) expect(line).toMatch(VALID);
     expect(text).toContain('# TYPE tour_load_seconds histogram');
+  });
+
+  it('answers only callers on this machine when it listens on every address', async () => {
+    // STUDIO_HOST=0.0.0.0 with no PUBLIC_URL: the public address reads as 127.0.0.1.
+    const everywhere = createApp(deps({ publicUrl: 'http://127.0.0.1:3200' }));
+    const from = (remoteAddress: string) => everywhere.request('http://127.0.0.1:3200/metrics', {}, { incoming: { socket: { remoteAddress } } });
+    expect((await from('203.0.113.7')).status).toBe(404);
+    expect((await from('192.168.1.20')).status).toBe(404);
+    expect((await from('127.0.0.1')).status).toBe(200);
+    expect((await from('::1')).status).toBe(200);
+    expect((await from('::ffff:127.0.0.1')).status).toBe(200);
   });
 
   it('looks absent on a public address with no token', async () => {
