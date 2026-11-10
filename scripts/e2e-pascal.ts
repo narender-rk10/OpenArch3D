@@ -14,7 +14,7 @@ import { findChrome } from '@openarch3d/media';
 import { buildBundle } from './build-tour.js';
 import { compilePlan } from '@openarch3d/compiler-2d';
 import { buildBuilding, exportGLB } from '@openarch3d/compiler-3d';
-import { canonicalJson, parseSpec } from '@openarch3d/spec';
+import { canonicalJson, buildingSpec, parseSpec } from '@openarch3d/spec';
 import { createApp } from '@openarch3d/studio';
 
 const PORT = 3299;
@@ -34,7 +34,7 @@ function check(name: string, ok: boolean, detail: unknown = ''): void {
 let bundle: Promise<string> | undefined;
 let standInChecks = 0;
 const db = await Database.open();
-const spec = parseSpec(JSON.parse(readFileSync(join('examples', '03-2br-90m2', 'spec.json'), 'utf8')));
+const spec = buildingSpec(parseSpec(JSON.parse(readFileSync(join('examples', '03-2br-90m2', 'spec.json'), 'utf8'))));
 const llm = new NoLlm() as never;
 const app = createApp({
   db,

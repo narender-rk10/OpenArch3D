@@ -7,7 +7,7 @@ import { resolve as resolvePath } from 'node:path';
 import { defaultFurnishing, localItem } from '@openarch3d/assets';
 import { compilePlan } from '@openarch3d/compiler-2d';
 import { addFurniture, buildBuilding, exportGLB, placeFurniture } from '@openarch3d/compiler-3d';
-import { parseSpec, type BuildingSpec } from '@openarch3d/spec';
+import { buildingSpec, parseSpec, type BuildingSpec } from '@openarch3d/spec';
 import { buildTourData } from '@openarch3d/tour/data';
 import { standaloneHtml } from '@openarch3d/tour/standalone';
 import { build } from 'esbuild';
@@ -48,7 +48,8 @@ export async function tourHtml(spec: BuildingSpec, title: string, bundleJs: stri
   let scene = buildBuilding(spec, layouts);
   for (const layout of layouts) {
     for (const room of layout.rooms) {
-      const items = defaultFurnishing(room.type).map(localItem);
+      const includes = spec.program.rooms.find((entry) => entry.roomId === room.roomId)?.includes ?? [];
+      const items = [...new Set([room.type, ...includes].flatMap((type) => defaultFurnishing(type)))].map(localItem);
       const { placed } = placeFurniture(room, items, { layout });
       scene = addFurniture(scene, room.roomId, layout.level.levelId, placed, items);
     }
@@ -64,7 +65,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolvePath(process.arg
     process.exit(2);
   }
   const outFile = out ?? join('dist', 'tours', `${fixture}.html`);
-  const spec = parseSpec(JSON.parse(readFileSync(join('examples', fixture, 'spec.json'), 'utf8')));
+  const spec = buildingSpec(parseSpec(JSON.parse(readFileSync(join('examples', fixture, 'spec.json'), 'utf8'))));
   const html = await tourHtml(spec, `Tour: ${fixture}`, await buildBundle());
   mkdirSync(dirname(outFile), { recursive: true });
   writeFileSync(outFile, html);

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { openhouseHouse, renderOpenhouseVideo, type OpenhouseQuality } from '@openarch3d/openhouse';
-import { parseSpec } from '@openarch3d/spec';
+import { buildingSpec, parseSpec } from '@openarch3d/spec';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -40,7 +40,7 @@ function findBlender(): string {
 const openhouseDir = resolve(process.env.OPENHOUSE_DIR ?? join('.tools', 'openhouse-3d'));
 const pythonPath =
   process.env.ARCHVIZ_PYTHON ?? join(openhouseDir, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
-const spec = parseSpec(JSON.parse(readFileSync(join('examples', fixture, 'spec.json'), 'utf8')));
+const spec = buildingSpec(parseSpec(JSON.parse(readFileSync(join('examples', fixture, 'spec.json'), 'utf8'))));
 const house = openhouseHouse(spec, {
   ...(values.title ? { title: values.title } : {}),
   ...(values.rooms ? { maxRooms: Number(values.rooms) } : {}),

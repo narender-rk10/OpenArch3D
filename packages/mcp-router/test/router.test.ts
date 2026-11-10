@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { CreateMessageRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { serializeSpec, SpecError, type BuildingSpec } from '@openarch3d/spec';
+import { buildingSpec, parseSpec, serializeSpec, SpecError, type BuildingSpec } from '@openarch3d/spec';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   ArtifactStore,
@@ -37,7 +37,7 @@ import {
 
 const EXAMPLES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples');
 const fixtures = readdirSync(EXAMPLES, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
-const load = (name: string): BuildingSpec => JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'));
+const load = (name: string): BuildingSpec => buildingSpec(parseSpec(JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'))));
 
 const KEY = 'test-signing-key';
 const BASE = 'http://localhost:9';
@@ -430,7 +430,8 @@ describe('F-095 and F-096 3D', () => {
     const result = await value('build_3d', { spec: load('02-1br-55m2') }, context());
     expect(result.glbUrl).toContain('scene.glb');
     expect(result.collidersUrl).toContain('colliders.json');
-    expect(result.stats.nodes).toBe(22);
+    // Walls with their outside faces, openings with their frames, floors, ceilings, roof, parapet and plinth.
+    expect(result.stats.nodes).toBe(36);
   });
 
   it('furnish_room uses defaults, and the furniture stays in later scenes', async () => {
@@ -466,7 +467,7 @@ describe('F-097 export_pdf', () => {
     const result = await value('export_pdf', { spec: load('03-2br-90m2'), type: 'drawing' }, context());
     expect(result.job.status).toBe('succeeded');
     expect(result.job.result.url).toContain('drawing.pdf');
-    expect(result.job.meta).toMatchObject({ traceId: 'trace-1', tenantId: 'org-a', specVersion: '1.0' });
+    expect(result.job.meta).toMatchObject({ traceId: 'trace-1', tenantId: 'org-a', specVersion: '2.0' });
   });
 
   it.each(['deck', 'spec'])('%s runs as a job that get_render can read', async (type) => {
@@ -749,6 +750,13 @@ describe('the LLM layer', () => {
       response_format: { type: 'json_object' },
       messages: [{ role: 'system', content: 's' }, { role: 'user', content: 'u' }],
     });
+  });
+
+  it('keeps what a provider attaches to a tool call, such as the thought signature Gemini needs', async () => {
+    const extra = { google: { thought_signature: 'sig' } };
+    const { fetchImpl } = gateway(() => ({ body: { choices: [{ message: { content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'f', arguments: '{}' }, extra_content: extra }] } }] } }));
+    const { toolCalls } = await new GatewayLlm({ baseUrl: 'http://gw', model: 'm' }, fetchImpl).chat({ messages: [{ role: 'user', content: 'u' }], tools: [] });
+    expect(toolCalls).toEqual([{ id: 'c1', name: 'f', arguments: '{}', extra }]);
   });
 
   it('a customer endpoint needs only a different address, key and model', async () => {

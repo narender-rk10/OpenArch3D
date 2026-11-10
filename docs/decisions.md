@@ -287,3 +287,67 @@ The owner chose [openhouse-3d](https://github.com/yunfanye/openhouse-3d) (MIT) o
 | Wall colours | One colour per wall: face a, else face b. Two-tone walls show one colour. |
 
 A 30 s film is about 720 frames. Rendering time depends on the GPU, so the `draft` quality (960×540, 24 samples, every second frame) is the default.
+
+## Spec v2: projects, buildings and repeated levels (F-154)
+
+| Topic | Decision |
+| --- | --- |
+| Two shapes | The stored document is a `ProjectSpec` (version 2.0): site, constraints, brief and render settings, plus `buildings[]`. Compilers still take a `BuildingSpec`: one building with the project fields it shares, from `buildingSpec(project, buildingId?)`. `withBuilding` writes one back. So no compiler had to learn about projects, and v1 outputs stay byte-identical. |
+| Migration | `1.0->2.0` makes one building, `main`, holding one unit with every room. Its use is `office` when it has office rooms and no bedroom, else `residential`. Old rows in Postgres and old files are migrated when read, not rewritten. |
+| Building fields | `buildingId`, `name`, `use`, `origin` (where its [0, 0] sits on the site), `levels`, `program`, `units` and `decor`. The footprint is not stored, because the exterior walls already define it. |
+| Units | `{ unitId, name, kind, roomIds }`. A room in no unit is a shared part of the building: the stair and lift core, a lobby, shafts, parking. New room types `lift`, `shaft`, `lobby` and `parking` say what they are. `lobby`, `lift` and `shaft` are exempt from the 2.1 m room width, as corridors and stairs are. |
+| Units after edits | Editing a building can drop a room a unit names, such as the solver merging an open-plan kitchen. A building view is allowed to name it; the stored project is not. Saving tidies the units: a building whose one unit held every room keeps every room, new ones too; otherwise a missing room leaves its unit, an empty unit goes, and a new room is shared until someone places it. |
+| Repeat | `repeat: { from, to }` on a level, in storeys counted from 0. `from` must equal the number of storeys below, so it cannot overlap or skip. The level's `elevation` is storey `from`'s, and each copy is one `height` higher. A level above must start above the top copy. |
+| What repeats where | Plans, lint, schedules and PDFs show a repeated level once, titled "Typical floor (storeys 1–19)". Cost and FSI count it once per storey. 3D, colliders and the tour get every storey from `storeyLayouts`. |
+| Copies | A copy above the first gets `@<storey>` on its level, wall, opening and room ids, so each storey's doors open on their own. The first copy keeps the level's ids, so furniture, decor and material picks on the level land there and not on the copies yet. `specIdOf` strips the mark. |
+| Instancing | A repeated level is cut by CSG once. Copies reuse its mesh data, raised, and the GLB writer stores a mesh once for every node that shares it. The 20-storey fixture has 1,421 nodes and the meshes of 2 levels. |
+| Unit areas | Carpet is the rooms' floor area. Built-up adds the walls, shared over a level's rooms by floor area. Saleable adds a share of the shared parts' built-up area, by built-up area. So units plus shared parts give the gross area exactly. Indian practice differs by city and RERA rules; F-167 can replace the loading rule. |
+| Tools and the web app | Tools address one building, the first unless `buildingId` is given. The chat does not offer `buildingId` yet, so the assistant works on the first building until the canvas (F-157) chooses one. Patch paths are unchanged, so prompts are unchanged. The store keeps the whole project; furniture is keyed by room id in the first building and `<buildingId>/<roomId>` in any other. |
+| Tour | G goes up a storey and Shift+G down, so a tall building does not need 19 presses to come down. Touch keeps one Stairs button that goes up and round to the ground. |
+| Solver | Still lays out one home or office from a program. Floors of flats are drawn by hand until building types (F-156), so the tower fixture is not solved from its program. |
+| Client deck | The 6 to 10 page limit is for a single home or office. A building of flats has more levels and a longer area schedule; the tower's deck is 11 pages. |
+
+## A model that reads as a real building
+
+| Topic | Decision |
+| --- | --- |
+| Where details come from | Every detail is derived from the plan when the 3D model is built: nothing new is stored in the spec, and plans, PDFs, lint and costs are unchanged. The goldens that changed are the scene hashes and stats; fixture 06's plans changed only because its windows were made larger. |
+| Facade | The outside face of an exterior wall is `plaster-facade`, found by testing which side of the wall lies outside the level's footprint. A wall colour the user picked still wins on either face. Such a wall is two nodes over one set of vertices, which together are closed. |
+| Frames | Each door gets a timber architrave and each window an aluminium frame, with a mullion when it is wider than 1.4 m. They are nodes of their own (`frame:<openingId>`), so the door leaf still swings alone. |
+| Stairs | A rectangular stair room with a floor above gets a dog-leg stair: a flight up from the door end, a half landing, and a flight back to the floor above, with a steel rail on each inner edge. Risers are at most 175 mm and goings 200 to 280 mm; a room too small for that gets no stair rather than a wrong one. The top storey has none. The flights are not colliders yet, so the walker passes through them; G arrives on the landing inside the stair door, clear of them. |
+| Lifts | A door into a lift room is brushed steel, frame and leaf. It still swings; a sliding pair needs its own animation. |
+| Slabs, roof and plinth | A concrete band marks each floor above the ground, a roof slab and a 0.9 m parapet cap the top storey, and a 0.45 m stone plinth sits under the lowest. Ceilings now always sit under the slab or roof above. |
+| Repeated storeys | Furniture placed on a repeated level is placed alike on every storey, sharing the meshes, with its own colliders on each. A choice made for one storey alone is not possible yet. |
+| Lighting | The tour adds a ceiling light to every room without a pendant, and moves a few warm point lights to the rooms nearest the viewer, so the number of lights, and the shaders, never change. Software rendering gets the fittings but no point lights. In a building over 18 m across, sun shadows cover the area round the viewer and follow them, because one map over a 60 m tower is too coarse to see. |
+| Captured light | On a graphics card the light round the viewer is captured from the model itself, every 1.2 m walked, and lights and reflects in the room: corners away from a window are darker, and floors and glass reflect what is there. Bounced light is damped, the flat ambient light is cut to a quarter, and timber and tile floors are a little glossier. A soft bloom lets windows and lamps glow. Seen from outside, glass turns dark and mirror-like, as it is by day, and paving runs 4 m round the building. Software rendering keeps the old, flat light. |
+| Outside view | O (or the Outside button on touch) steps out to see the whole building from the street; drag or A and D walk round it, W and S go nearer or further, and O goes back in where you were. The sky is drawn round the camera so it never ends. |
+| Import | The studio imports a spec file as a new project, v1 or v2, after every check a saved spec passes. It gets a new specId, so the same file imported twice is two projects. |
+
+## Furniture that looks made, and balconies
+
+| Topic | Decision |
+| --- | --- |
+| Furniture source | Models stay generated in code rather than downloaded. The tour runs offline and every build is byte-identical, which a third-party model library would break, and its licences are unknown. The editor's own library is still there for anyone who wants a particular piece. |
+| Furniture shape | Upholstery, mattresses, cushions, headboards and worktops have rounded edges; legs taper; doors have gaps and bar handles; beds have a duvet turned back, pillows and a throw; tables a bowl, desks a laptop and lamp, shelves a plant and a vase, kitchens a kettle and hob rings. Every model still fits its catalog footprint. Rounding under 1 cm is left out, as no one could see it. |
+| Shading | In the GLB, furniture and fittings are shaded smooth where faces meet at under 60°, weighted by each face's corner angle, so curves look round and box edges stay sharp. The building itself stays flat-shaded, as its mitred wall corners would smear. |
+| Shared models | One model per catalog item and size serves every room and storey, so a GLB stores each piece of furniture once. The tower's tour is no larger than before. |
+| Balconies in the spec | A level may list `balconies`: a wall, an offset along it, a width and a depth, as for an opening. The wall must be exterior and the balcony within it, at least 0.9 m wide and 0.6 to 3 m deep, since deeper needs a column. A balcony is not a room: it adds no floor area, cost or lint, and a door in the wall is how you reach it. |
+| Which side | The compiler puts a balcony on whichever side of its wall is outside the building, as it does for the facade. On a wall with the building on both sides, the balcony is left out with a warning. |
+| Drawings | The plan and the PDF draw the slab and the balustrade on its three open sides. Dimension chains on that wall move out past the deepest balcony. Plans of levels with no balconies are unchanged. DXF does not show them yet. |
+| 3D and the walk | A 180 mm concrete slab, a tiled deck flush with the floor inside, a glass balustrade between steel posts and a handrail at 1.1 m. The walker may step out through the door, onto the deck and as far as the balustrade. |
+| The tower | Each typical floor has four balconies, 3.4 by 1.5 m, off the living rooms, through a 1 m door beside a narrower window. The ground floor has none. |
+
+## Photo-real photos, from the toolbox, the portal and chat
+
+| Topic | Decision |
+| --- | --- |
+| Three ways in | Every user-facing action should be reachable from the walkthrough's toolbox, the portal and chat. A photo is the first: the Photo tool (or P) in the walkthrough, the Photo button beside Walk and Guided in the Tour tab, and `queue_render` in chat. All three take the same picture. |
+| Toolbox | The walkthrough now has a toolbox on the right on desktop: Photo, Outside (in Walk), Dimensions and Materials, each with its key. On a touch screen the same tools are the big buttons, with Photo added. |
+| How a photo is taken | `three-gpu-pathtracer` (MIT) traces the view the walker sees, with light bouncing four times, so shadows are soft, colour bleeds and floors and glass reflect what is there. It is pinned at 0.0.27 with `three-mesh-bvh` 0.9.16; its WebGL tracer is marked as replaced by a WebGPU one, kept here because a server's headless Chrome has no WebGPU. |
+| What changes for the photo | The shader sky becomes an image of itself and lights the scene; trees and lamp fittings become plain meshes; labels, dust and dimension lines are left out; small glowing surfaces stop glowing, as the speck each chance hit leaves is noise, while lamps still shine. Inside, only the viewer's storey and the one above are traced. Exposure is opened up as a camera indoors does. Everything is put back afterwards. |
+| Keeping the graphics card safe | Windows resets a graphics card that spends over two seconds on one draw, and Chrome then turns 3D off until it restarts. So a photo is traced at no more than a million pixels, in tiles of about 40,000, with as many tiles a frame as keep frames under about 35 to 70 ms. If the card stops anyway, the photo ends with a message. |
+| Time | The first photo on a page waits for the tracer's shader, which took about 70 s on one Windows laptop; that wait is not counted in the photo's time limit. A photo then runs up to 256 samples or 60 s. On a server with no graphics card it is software rendering: about 5 minutes for a small, grainy preview. |
+| Noise | Few samples leave lone bright pixels; a pass replaces any pixel far brighter than all its neighbours before the library's denoiser. A graphics card reaches enough samples that little noise is left. |
+| Where photos go | In the portal, a photo is kept with the project's pictures as `photo`, shown in the Marketing tab as a photo-real render and usable in adverts. From chat, `queue_render` keeps its photo there too. A standalone tour offers a download. |
+| Chat | `queue_render` takes an optional `roomId`. With Blender set up nothing else changes. Without it, if the server has Chrome, the walkthrough takes the photo in headless Chrome: a preview at 800 by 500 and 48 samples, which answers in the same call when it can, or a final at 1600 by 1000 and 512 samples. No new tool was added, and the tool list stays under its size limit. |
+

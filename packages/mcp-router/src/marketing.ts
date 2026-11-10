@@ -141,9 +141,9 @@ export function adText(copy: MarketingCopy, facts: MarketingFacts, title: string
 export const adLevels = (layouts: Layout2D[]): AdLevel[] =>
   layouts.map((layout) => ({ levelId: layout.level.levelId, rooms: layout.rooms.map((room) => ({ roomId: room.roomId, type: room.type, label: room.label, areaM2: area(room.polygon) })) }));
 
-/** A picture the user kept for adverts: made by AI from this plan, or uploaded and used as it is. */
+/** A picture the user kept for adverts: made by AI from this plan, a path-traced photo of the model, or uploaded and used as it is. */
 export interface StoredPicture {
-  source: 'ai' | 'upload';
+  source: 'ai' | 'upload' | 'photo';
   label: string;
   dataUrl: string;
 }

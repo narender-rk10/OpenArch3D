@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { decode, encode } from '@msgpack/msgpack';
-import { ENV_PREFIX, SpecError, validateSpec, type BuildingSpec } from '@openarch3d/spec';
+import { ENV_PREFIX, SpecError, validateBuilding, type BuildingSpec } from '@openarch3d/spec';
 
 /** F-081's budget for a link that fits in a URL fragment. */
 export const FRAGMENT_BUDGET = 2000;
@@ -52,7 +52,7 @@ export function decodeState(fragment: string, key: string): { spec: BuildingSpec
   } catch {
     throw reject('The handoff link could not be decoded.');
   }
-  const result = validateSpec(state.spec);
+  const result = validateBuilding(state.spec);
   if (!result.spec) throw reject('The handoff link holds an invalid spec.');
   return { spec: result.spec, ...(state.extra ? { extra: state.extra } : {}) };
 }

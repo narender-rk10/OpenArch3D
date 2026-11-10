@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applySpec, diffSpec, type BuildingSpec } from '../src/index.js';
-import { fixtureNames, readFixture } from './helpers.js';
+import { readV1 as readFixture, v1Names as fixtureNames } from './helpers.js';
 
 const load = (): BuildingSpec => readFixture('03-2br-90m2');
 const wallOf = (spec: BuildingSpec, id: string) => spec.levels[0]!.walls.find((w) => w.wallId === id)!;

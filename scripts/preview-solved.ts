@@ -5,13 +5,14 @@ import { join } from 'node:path';
 import { areaSchedule, compilePlan, renderLevelSVG } from '@openarch3d/compiler-2d';
 import type { BuildingSpec } from '@openarch3d/spec';
 import { solveLayout } from '@openarch3d/solver';
+import { buildingSpec, parseSpec } from '@openarch3d/spec';
 
 const [fixture, outDir] = process.argv.slice(2);
 if (!fixture || !outDir) {
   console.error('usage: preview-solved <fixture> <outDir>');
   process.exit(2);
 }
-const spec: BuildingSpec = JSON.parse(readFileSync(join('examples', fixture, 'spec.json'), 'utf8'));
+const spec: BuildingSpec = buildingSpec(parseSpec(JSON.parse(readFileSync(join('examples', fixture, 'spec.json'), 'utf8'))));
 const started = performance.now();
 const result = solveLayout(spec);
 console.log(`${fixture}: score ${result.score}, ${Math.round(performance.now() - started)} ms`);

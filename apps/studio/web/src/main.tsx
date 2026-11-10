@@ -153,6 +153,28 @@ function Home({ go, email, status, onSignOut }: { go: (to: string) => void; emai
 
   const regionLabel = (id: string) => status.regions.find((r) => r.id === id)?.label ?? id;
 
+  /** Open a spec file made elsewhere, such as one of the examples, as a new project. */
+  const importSpec = async (file: File) => {
+    setError('');
+    let spec: unknown;
+    try {
+      spec = JSON.parse(await file.text());
+    } catch {
+      setError(`${file.name} is not a JSON file.`);
+      return;
+    }
+    setBusy(true);
+    try {
+      const title = file.name.replace(/\.json$/i, '').replace(/^spec$/i, '');
+      const { project } = await api<{ project: Project }>('/projects/import', { spec, region, ...(title ? { title } : {}) });
+      go(`/s/${project.id}/plan`);
+    } catch (failure) {
+      const hint = failure instanceof ApiError && failure.hint ? ` ${failure.hint}` : '';
+      setError(`${(failure as Error).message}${hint}`);
+      setBusy(false);
+    }
+  };
+
   return (
     <>
       <header className="topbar">
@@ -211,7 +233,24 @@ function Home({ go, email, status, onSignOut }: { go: (to: string) => void; emai
           ))}
         </div>
 
-        <h2 className="section-title">Your projects</h2>
+        <div className="section-row">
+          <h2 className="section-title">Your projects</h2>
+          <span className="spacer" />
+          <label className={`button quiet${busy ? ' disabled' : ''}`} title="Open a spec.json file, such as one of the examples, as a new project">
+            Import spec
+            <input
+              type="file"
+              accept=".json,application/json"
+              hidden
+              disabled={busy}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (file) void importSpec(file);
+              }}
+            />
+          </label>
+        </div>
         {error && (
           <p className="notice bad" role="alert">
             {error}

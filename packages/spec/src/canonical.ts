@@ -1,4 +1,4 @@
-import type { BuildingSpec } from './schema.js';
+import type { BuildingSpec, ProjectSpec } from './schema.js';
 
 function sortKeys(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortKeys);
@@ -22,6 +22,6 @@ export function canonicalJson(value: unknown): string {
 }
 
 /** @deterministic */
-export function serializeSpec(spec: BuildingSpec): string {
+export function serializeSpec(spec: BuildingSpec | ProjectSpec): string {
   return canonicalJson(spec);
 }

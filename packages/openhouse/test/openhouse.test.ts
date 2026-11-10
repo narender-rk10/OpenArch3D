@@ -2,11 +2,11 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { compilePlan, pointInPolygon, signedArea } from '@openarch3d/compiler-2d';
-import { parseSpec, type BuildingSpec } from '@openarch3d/spec';
+import { buildingSpec, parseSpec, type BuildingSpec } from '@openarch3d/spec';
 import { describe, expect, it } from 'vitest';
 import { clipAlong, openhouseHouse, writeHousePackage } from '../src/index.js';
 
-const fixture = (name: string): BuildingSpec => parseSpec(JSON.parse(readFileSync(join('examples', name, 'spec.json'), 'utf8')));
+const fixture = (name: string): BuildingSpec => buildingSpec(parseSpec(JSON.parse(readFileSync(join('examples', name, 'spec.json'), 'utf8'))));
 const FIXTURES = ['01-studio-40m2', '02-1br-55m2', '03-2br-90m2', '04-duplex-180m2', '05-small-office-120m2'];
 
 describe('clipAlong', () => {

@@ -27,6 +27,10 @@ const DEFAULT_AREA: Record<RoomType, number> = {
   office: 12,
   meeting: 14,
   reception: 14,
+  lift: 4,
+  shaft: 2,
+  lobby: 12,
+  parking: 30,
 };
 
 const HUB_ORDER: RoomType[] = ['living', 'reception', 'office', 'dining', 'study', 'meeting', 'kitchen', 'entry'];

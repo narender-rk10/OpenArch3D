@@ -1,6 +1,7 @@
 import { gltfNameOf } from './names.js';
 import * as THREE from 'three';
 import { addRealism, type Realism } from './realism.js';
+import { takePhoto, type PhotoOptions } from './photo.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -17,6 +18,7 @@ import {
   ReachabilityTracker,
   reachableRooms,
   roomAt,
+  stairLanding,
   sampleSpline,
   SPRINT_SPEED,
   swatchPatch,
@@ -30,7 +32,9 @@ import {
 
 export * from './core.js';
 
-export type TourEvent = 'ready' | 'progress' | 'error';
+/** `photo` comes with `{ blob, label }` when a photo taken from the toolbox is ready. */
+export type TourEvent = 'ready' | 'progress' | 'error' | 'photo';
+export type { PhotoOptions } from './photo.js';
 
 export interface TourOptions {
   glbUrl: string;
@@ -67,6 +71,8 @@ export interface TourCapture {
    */
   shot(shot: TourShot, t: number, dt: number): void;
   rooms(): { roomId: string; type: string; levelId: string; label: string }[];
+  /** A path-traced photo of the view as it stands, as a data URL: JPEG unless PNG is asked for. */
+  photo(opts?: Pick<PhotoOptions, 'samples' | 'maxSeconds' | 'type'>): Promise<string>;
   canvas: HTMLCanvasElement;
 }
 
@@ -96,6 +102,10 @@ export interface Tour {
   /** Place the player directly, such as when a host page links to a room. */
   moveTo(x: number, y: number, yaw?: number): void;
   applySwatch(roomId: string, surface: Surface, materialId: string): void;
+  /** A path-traced photo of the current view. The walkthrough pauses while it is taken. */
+  photo(opts?: PhotoOptions): Promise<Blob>;
+  /** Take a photo as the toolbox's Photo button does: with progress, a preview, and the `photo` event. */
+  shootPhoto(): Promise<void>;
   dispose(): void;
   capture: TourCapture;
 }
@@ -118,6 +128,14 @@ const MOBILE_FRAME_SECONDS = 1 / 30;
 const DOOR_AUTO_OPEN_RANGE = 1.3;
 const LABEL_MIN_DISTANCE = 2.2;
 const FAN_ROOMS = new Set<string>(['living', 'bedroom', 'dining']);
+/** The outside view: how far back it starts, as a share of the building's size, and how fast it turns and zooms. */
+const OUTSIDE_REACH = 0.95;
+const OUTSIDE_TURN = 0.9;
+const OUTSIDE_ZOOM = 0.8;
+const OUTSIDE_EYE = 1.6;
+const LAMP_DROP = 0.12;
+/** Rooms furnished with a pendant by default, which is their ceiling light. */
+const PENDANT_ROOMS = new Set<string>(['living', 'bedroom', 'kitchen', 'dining']);
 const MIN_FAN_CEILING = 2.6;
 
 const toWorld = (x: number, y: number, z: number) => new THREE.Vector3(x, z, -y);
@@ -135,6 +153,15 @@ const HUD_CSS = `
 .tour-swatch[aria-pressed=true]{border-color:#fff;outline:2px solid #4af}
 .tour-stick{position:absolute;left:24px;bottom:24px;width:110px;height:110px;border-radius:50%;background:#fff2;display:none;pointer-events:auto;touch-action:none}
 .tour-stick-knob{position:absolute;left:35px;top:35px;width:40px;height:40px;border-radius:50%;background:#fff8}
+.tour-tools{position:absolute;right:16px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:6px;pointer-events:auto}
+.tour-tool{min-width:112px;min-height:38px;padding:4px 12px;background:#000a;color:#fff;border:1px solid #fff6;border-radius:8px;font:14px system-ui,sans-serif;text-align:left;cursor:pointer}
+.tour-tool:hover{background:#000d;border-color:#fff}
+.tour-tool kbd{float:right;margin-left:10px;opacity:.7;font:12px system-ui,sans-serif}
+.tour-tool:disabled{opacity:.5;cursor:default}
+.tour-photo{position:absolute;inset:0;margin:auto;width:min(720px,92vw);height:fit-content;padding:14px;background:#101418f2;border-radius:10px;display:none;pointer-events:auto}
+.tour-photo img{display:block;width:100%;border-radius:6px;margin-bottom:10px}
+.tour-photo p{margin:0 0 10px}
+.tour-photo a,.tour-photo button{display:inline-block;margin-right:8px;padding:8px 14px;border-radius:8px;border:1px solid #fff6;background:#fff1;color:#fff;font:14px system-ui,sans-serif;text-decoration:none;cursor:pointer}
 .tour-button{position:absolute;right:24px;min-width:64px;min-height:44px;background:#000a;color:#fff;border:1px solid #fff6;border-radius:8px;display:none;pointer-events:auto;font:14px system-ui,sans-serif}
 @media (max-width:700px){.tour-help{left:16px;right:16px;top:60px;max-width:none}}
 `;
@@ -246,7 +273,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   const help = make('tour-help');
   help.textContent = isTouch
     ? 'Left stick walks. Drag the right side to look.'
-    : 'Click or drag to look with the mouse. Hold WASD to walk, arrows look, Shift sprint, Space crouch, E door, G stairs, T dimensions, M materials.';
+    : 'Click or drag to look with the mouse. Hold WASD to walk, arrows look, Shift sprint, Space crouch, E door, G stairs, T dimensions, M materials, O outside, P photo.';
   const sheet = make('tour-sheet');
   const stickEl = make('tour-stick');
   const knob = make('tour-stick-knob', stickEl);
@@ -267,16 +294,41 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     }
   };
   const canChangeLevel = () => data !== null && data.levels.length > 1 && roomAt(level, position)?.type === 'stair';
-  const changeLevel = () => {
+  /** Up a storey, or round to the ground from the top; down with `-1` (Shift+G). */
+  const changeLevel = (step: 1 | -1 = 1) => {
     if (!data || !canChangeLevel()) return;
     const index = data.levels.indexOf(level);
-    const next = data.levels[(index + 1) % data.levels.length]!;
+    const next = data.levels[(index + step + data.levels.length) % data.levels.length]!;
     const stair = next.rooms.find((room) => room.type === 'stair');
     if (!stair) return;
     level = next;
-    position[0] = stair.center[0];
-    position[1] = stair.center[1];
+    const landing = stairLanding(level, stair);
+    position[0] = landing[0];
+    position[1] = landing[1];
     tracker.current = reachableRooms(level, stair.roomId, doors);
+  };
+  /** Step outside to look at the whole building, standing on the ground; O again goes back in. */
+  let outside: { angle: number; pitch: number; distance: number; center: THREE.Vector3; size: number } | null = null;
+  const toggleOutside = () => {
+    if (outside || !root) {
+      outside = null;
+      realism?.clearView();
+      camera.near = 0.05;
+      camera.far = 200;
+      camera.updateProjectionMatrix();
+      return;
+    }
+    // A building seen whole is far off, so the view reaches further and starts a little out.
+    camera.near = 0.3;
+    camera.far = 900;
+    camera.updateProjectionMatrix();
+    const box = new THREE.Box3().setFromObject(root);
+    const center = box.getCenter(new THREE.Vector3());
+    const extent = box.getSize(new THREE.Vector3());
+    const size = Math.max(extent.x, extent.y, extent.z);
+    // Start facing the building from where the walker stands, looking up at it from the street.
+    const from = toWorld(position[0], position[1], 0).sub(center);
+    outside = { angle: Math.atan2(from.z, from.x), pitch: 0, distance: size * OUTSIDE_REACH, center: new THREE.Vector3(center.x, box.min.y, center.z), size };
   };
   const toggleDims = () => {
     dimsVisible = !dimsVisible;
@@ -286,21 +338,117 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     sheet.style.display = open ? 'none' : 'block';
     if (!open) renderSheet();
   };
+  // The toolbox: what you can do here besides walking. On a touch screen its tools are big buttons.
+  const photoPanel = make('tour-photo');
+  const photoTools: HTMLButtonElement[] = [];
   if (isTouch) {
     stickEl.style.display = 'block';
     makeButton('Door', 170, activeDoor);
     makeButton('Materials', 110, toggleSheet);
     makeButton('Dimensions', 50, toggleDims);
-    makeButton('Stairs', 230, changeLevel);
+    makeButton('Stairs', 230, () => changeLevel(1));
+    makeButton('Outside', 290, toggleOutside);
+    photoTools.push(makeButton('Photo', 350, () => void shootPhoto()));
+  } else {
+    const tools = make('tour-tools');
+    tools.setAttribute('role', 'toolbar');
+    tools.setAttribute('aria-label', 'Tools');
+    const tool = (text: string, key: string, title: string, action: () => void) => {
+      const button = make('tour-tool', tools, 'button') as HTMLButtonElement;
+      button.textContent = text;
+      button.title = title;
+      const hint = document.createElement('kbd');
+      hint.textContent = key;
+      button.append(hint);
+      // The tool runs, and the keyboard stays with the walk.
+      button.addEventListener('click', (event) => {
+        action();
+        (event.currentTarget as HTMLButtonElement).blur();
+      });
+      return button;
+    };
+    photoTools.push(tool('Photo', 'P', 'A photo-real picture of this view. It takes a few seconds.', () => void shootPhoto()));
+    if (opts.mode === 'free') tool('Outside', 'O', 'See the whole building from outside', toggleOutside);
+    tool('Dimensions', 'T', 'Show room sizes', toggleDims);
+    tool('Materials', 'M', 'Change floors and walls', toggleSheet);
+  }
+
+  let photoBusy = false;
+  /**
+   * Inside, only the viewer's storey and the one above, whose slab and balconies shade it, are
+   * traced: the rest cannot be seen, and a tall building would take far longer.
+   */
+  const nearViewer = (): PhotoOptions['keep'] => {
+    if (outside || !data) return undefined;
+    const [low, high] = [level.elevation - 0.5, level.elevation + level.height * 2 + 0.5];
+    const box = new THREE.Box3();
+    return (object) => {
+      box.setFromObject(object);
+      return box.isEmpty() || (box.max.y >= low && box.min.y <= high);
+    };
+  };
+  async function photo(options: PhotoOptions = {}): Promise<Blob> {
+    if (!data) throw new Error('The tour has not loaded yet.');
+    if (photoBusy) throw new Error('A photo is already being taken.');
+    photoBusy = true;
+    try {
+      const keep = nearViewer();
+      return await takePhoto(renderer, scene, camera, { ...(keep ? { keep } : {}), ...options });
+    } finally {
+      photoBusy = false;
+    }
+  }
+  let photoUrl = '';
+  async function shootPhoto(): Promise<void> {
+    if (photoBusy || !data) return;
+    const label = outside ? 'Outside' : (roomAt(level, position)?.label ?? level.name);
+    const status = document.createElement('p');
+    status.textContent = 'Taking a photo…';
+    photoPanel.replaceChildren(status);
+    photoPanel.style.display = 'block';
+    for (const button of photoTools) button.disabled = true;
+    try {
+      const blob = await photo({
+        type: 'image/jpeg',
+        onProgress: (done, phase) => {
+          status.textContent = phase === 'preparing' ? 'Getting the photo renderer ready. The first photo can take up to a minute…' : `Taking a photo… ${Math.round(done * 100)}%`;
+        },
+      });
+      if (photoUrl) URL.revokeObjectURL(photoUrl);
+      photoUrl = URL.createObjectURL(blob);
+      const image = document.createElement('img');
+      image.src = photoUrl;
+      image.alt = `Photo of ${label}`;
+      status.textContent = label;
+      const download = document.createElement('a');
+      download.href = photoUrl;
+      download.download = `${label.replace(/[^\w -]+/g, '').trim() || 'photo'}.jpg`;
+      download.textContent = 'Download';
+      const close = document.createElement('button');
+      close.textContent = 'Close';
+      close.addEventListener('click', () => (photoPanel.style.display = 'none'));
+      photoPanel.replaceChildren(image, status, download, close);
+      emit('photo', { blob, label });
+    } catch (error) {
+      status.textContent = `The photo could not be taken: ${(error as Error).message}`;
+      const close = document.createElement('button');
+      close.textContent = 'Close';
+      close.addEventListener('click', () => (photoPanel.style.display = 'none'));
+      photoPanel.append(close);
+    } finally {
+      for (const button of photoTools) button.disabled = false;
+    }
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.repeat) return;
     keys.add(event.code);
     if (event.code === 'KeyE') activeDoor();
-    if (event.code === 'KeyG') changeLevel();
+    if (event.code === 'KeyG') changeLevel(event.shiftKey ? -1 : 1);
     if (event.code === 'KeyM') toggleSheet();
     if (event.code === 'KeyT') toggleDims();
+    if (event.code === 'KeyO' && opts.mode === 'free') toggleOutside();
+    if (event.code === 'KeyP') void shootPhoto();
     if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
   };
   const onKeyUp = (event: KeyboardEvent) => keys.delete(event.code);
@@ -491,6 +639,13 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   }
 
   /** A ceiling fan in the main rooms, off to one side of the room's central light. */
+  /** A ceiling light in the middle of each room, just under the ceiling. */
+  function lampSpots(d: TourData): { at: THREE.Vector3; fitting: boolean }[] {
+    return d.levels.flatMap((lvl) =>
+      lvl.rooms.map((room) => ({ at: toWorld(room.center[0], room.center[1], lvl.elevation + lvl.height - LAMP_DROP), fitting: !PENDANT_ROOMS.has(room.type) })),
+    );
+  }
+
   function fanSpots(d: TourData): THREE.Vector3[] {
     return d.levels.flatMap((lvl) =>
       lvl.rooms
@@ -658,6 +813,11 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   function frame(now: number): void {
     if (disposed) return;
     raf = requestAnimationFrame(frame);
+    // While a photo is taken, the canvas is the photo's.
+    if (photoBusy) {
+      last = 0;
+      return;
+    }
     const raw = last === 0 ? 0 : Math.min(0.1, (now - last) / 1000);
     last = now;
     accumulated += raw;
@@ -668,8 +828,43 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     if (data) advance(dt, data);
   }
 
+  function viewOutside(dt: number, d: TourData, view: NonNullable<typeof outside>): void {
+    view.angle += (lookX * MOUSE_SENSITIVITY + ((keys.has('ArrowLeft') || keys.has('KeyA') ? 1 : 0) - (keys.has('ArrowRight') || keys.has('KeyD') ? 1 : 0)) * OUTSIDE_TURN * dt);
+    view.pitch = Math.max(0, Math.min(1.2, view.pitch - lookY * MOUSE_SENSITIVITY + ((keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0)) * OUTSIDE_TURN * dt));
+    const zoom = (keys.has('KeyS') ? 1 : 0) - (keys.has('KeyW') ? 1 : 0);
+    view.distance = Math.max(view.size * 0.5, Math.min(view.size * 3, view.distance * (1 + zoom * OUTSIDE_ZOOM * dt)));
+    lookX = lookY = 0;
+    const eye = new THREE.Vector3(
+      view.center.x + Math.cos(view.angle) * Math.cos(view.pitch) * view.distance,
+      view.center.y + OUTSIDE_EYE + Math.sin(view.pitch) * view.distance,
+      view.center.z + Math.sin(view.angle) * Math.cos(view.pitch) * view.distance,
+    );
+    camera.position.copy(eye);
+    // From the street the eye lifts to the building; from above it looks down on it.
+    const target = view.center.clone();
+    target.y += view.size * 0.35 * (1 - view.pitch / 1.2);
+    camera.lookAt(target);
+    for (const lvl of d.levels) {
+      dimGroups.get(lvl.levelId)!.visible = false;
+      for (const room of lvl.rooms) labels.get(room.roomId)!.visible = false;
+    }
+    prompt.textContent = isTouch ? 'Tap Outside to go back in' : 'O: back inside. Drag or A, D to walk round, W, S nearer or further';
+    prompt.style.display = 'block';
+    roomTag.textContent = 'Outside';
+    realism!.clearView(camera, target);
+    realism!.update(dt, camera);
+    realism!.render(camera);
+    frames++;
+  }
+
   function advance(dt: number, d: TourData): void {
     for (const mixer of mixers) mixer.update(dt);
+    if (outside) {
+      doors.update(dt);
+      applyDoors();
+      viewOutside(dt, d, outside);
+      return;
+    }
     if (opts.mode === 'guided') updateGuided(dt);
     else updatePlayer(dt, d);
     doors.update(dt);
@@ -686,7 +881,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     const canStairs = canChangeLevel();
     const doorWord = focus && doors.isOpen(focus) ? 'close' : 'open';
     const doorPrompt = isTouch ? `Tap Door to ${doorWord}` : `E: ${doorWord} door`;
-    const stairPrompt = isTouch ? 'Tap Stairs to change level' : 'G: change level';
+    const stairPrompt = isTouch ? 'Tap Stairs to change level' : data && data.levels.length > 2 ? 'G: up a level, Shift+G: down' : 'G: change level';
     prompt.textContent = focus ? doorPrompt : canStairs ? stairPrompt : '';
     prompt.style.display = prompt.textContent ? 'block' : 'none';
     const here = roomAt(level, position);
@@ -779,7 +974,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     indexScene(gltf.scene, d);
     await addObjects(loader, d);
     if (disposed) return;
-    realism = addRealism(renderer, scene, gltf.scene, { quality, stills: Boolean(opts.capture) && opts.mode === 'free', fans: fanSpots(d), dust: true });
+    realism = addRealism(renderer, scene, gltf.scene, { quality, stills: Boolean(opts.capture) && opts.mode === 'free', fans: fanSpots(d), dust: true, lamps: lampSpots(d) });
     resize();
     buildLabelsAndDims(d);
     if (opts.mode === 'guided') {
@@ -850,8 +1045,19 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       if (nextYaw !== undefined) yaw = nextYaw;
     },
     applySwatch,
+    photo,
+    shootPhoto,
     capture: {
       canvas,
+      async photo(options) {
+        const blob = await photo({ type: 'image/jpeg', ...options });
+        return await new Promise<string>((done, fail) => {
+          const reader = new FileReader();
+          reader.onload = () => done(String(reader.result));
+          reader.onerror = () => fail(new Error('The photo could not be read.'));
+          reader.readAsDataURL(blob);
+        });
+      },
       step(dt) {
         if (!data) throw new Error('The tour has not loaded yet.');
         advance(dt, data);

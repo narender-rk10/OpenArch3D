@@ -62,7 +62,7 @@ export class ChromePage {
 }
 
 /** A private headless Chrome, with its own empty profile, that lasts for one piece of work. */
-export async function withChrome<T>(chromePath: string, work: (page: ChromePage) => Promise<T>): Promise<T> {
+export async function withChrome<T>(chromePath: string, work: (page: ChromePage) => Promise<T>, opts: { software?: boolean } = {}): Promise<T> {
   const profile = mkdtempSync(join(tmpdir(), 'media-chrome-'));
   const port = 9500 + Math.floor(Math.random() * 400);
   // Chrome refuses its sandbox when run as root, which is usual inside a container.
@@ -72,8 +72,8 @@ export async function withChrome<T>(chromePath: string, work: (page: ChromePage)
     [
       '--headless=new',
       // The graphics card if there is one, which is many times faster. Otherwise software graphics.
-      '--enable-unsafe-swiftshader',
-      '--ignore-gpu-blocklist',
+      // Software only, when asked: slower, but it can never stall the graphics card.
+      ...(opts.software ? ['--disable-gpu', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']),
       '--no-first-run',
       '--disable-extensions',
       '--mute-audio',

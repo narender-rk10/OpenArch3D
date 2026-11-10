@@ -364,6 +364,14 @@ function TourTab({ project, version }: { project: Project; version: number }) {
         api('/metrics/tour', { seconds: event.data.seconds, preset: event.data.preset }).catch(() => undefined);
         return;
       }
+      if (event.data?.type === 'tour-photo' && typeof event.data.dataUrl === 'string') {
+        setSaved('Saving the photo…');
+        const label = `Photo · ${String(event.data.label ?? 'View').slice(0, 60)}`;
+        api(`/projects/${project.id}/pictures/upload`, { dataUrl: event.data.dataUrl, label, source: 'photo' })
+          .then(() => setSaved('Photo saved with your pictures, in the Marketing tab.'))
+          .catch((error: Error) => setSaved(error.message));
+        return;
+      }
       if (event.data?.type !== 'tour-patch') return;
       api(`/projects/${project.id}/finish`, { op: event.data.op })
         .then(() => setSaved('Material saved to your project.'))
@@ -385,6 +393,16 @@ function TourTab({ project, version }: { project: Project; version: number }) {
         </button>
         <button className={`button ${mode === 'guided' ? 'primary' : ''}`} onClick={() => setMode('guided')}>
           Guided
+        </button>
+        <button
+          className="button"
+          title="A photo-real picture of the view in the walkthrough. It is kept with your pictures."
+          onClick={() => {
+            frame.current?.contentWindow?.postMessage({ type: 'tour-command', command: 'photo' }, '*');
+            frame.current?.focus();
+          }}
+        >
+          Photo
         </button>
       </div>
       {saved && (

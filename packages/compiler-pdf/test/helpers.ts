@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
 import type { BuildingSpec } from '@openarch3d/spec';
 import { PDFArray, PDFDocument, PDFRawStream, type PDFPage } from 'pdf-lib';
+import { buildingSpec, parseSpec } from '@openarch3d/spec';
 
 const EXAMPLES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples');
 
@@ -15,7 +16,7 @@ export function fixtureNames(): string[] {
 }
 
 export function load(name: string): BuildingSpec {
-  return JSON.parse(readFileSync(join(EXAMPLES_DIR, name, 'spec.json'), 'utf8'));
+  return buildingSpec(parseSpec(JSON.parse(readFileSync(join(EXAMPLES_DIR, name, 'spec.json'), 'utf8'))));
 }
 
 export const PT_PER_MM = 72 / 25.4;

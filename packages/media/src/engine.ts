@@ -44,10 +44,23 @@ export interface PhotoRequest {
   label: string;
 }
 
+/** A path-traced photo, as F-060's renders are, but taken by the tour in Chrome rather than by Blender. */
+export interface PathTracedRequest {
+  /** A room id, or `aerial:<levelId>` for the view from above. */
+  shot: string;
+  samples: number;
+  /** Stop here, however few samples are done. */
+  maxSeconds: number;
+  width: number;
+  height: number;
+}
+
 export interface MediaEngine {
   video(tourHtml: string, opts: VideoOptions, onProgress?: (fraction: number) => void): Promise<Uint8Array>;
   ad(tourHtml: string, opts: AdOptions, onProgress?: (fraction: number) => void): Promise<Uint8Array>;
   photos(tourHtml: string, requests: PhotoRequest[], size?: { width: number; height: number }): Promise<Photo[]>;
+  /** One path-traced photo, as a PNG. */
+  pathTraced(tourHtml: string, request: PathTracedRequest): Promise<Uint8Array>;
   /** A self-contained page to PDF. Scripts and outside requests are off. */
   pdf(html: string): Promise<Uint8Array>;
   /** A self-contained page to a PNG of exactly this size. */
@@ -231,6 +244,21 @@ export function createMediaEngine(opts: { chromePath?: string | undefined; recor
               out.push({ label: request.label, jpeg: Buffer.from(data.slice(data.indexOf(',') + 1), 'base64') });
             }
             return out;
+          }),
+        ),
+      ),
+
+    pathTraced: (tourHtml, request) =>
+      inTurn(() =>
+        serveTour(tourHtml, ({ page: url }) =>
+          withChrome(chromePath, async (page) => {
+            await openTour(page, url, 'free', { width: request.width, height: request.height });
+            const view = request.shot.startsWith('aerial:')
+              ? `window.tour.capture.aerial(${JSON.stringify(request.shot.slice('aerial:'.length))})`
+              : `window.tour.capture.room(${JSON.stringify(request.shot)})`;
+            const options = JSON.stringify({ samples: request.samples, maxSeconds: request.maxSeconds, type: 'image/png' });
+            const data = await page.eval<string>(`(async () => { ${view}; return await window.tour.capture.photo(${options}); })()`);
+            return Buffer.from(data.slice(data.indexOf(',') + 1), 'base64');
           }),
         ),
       ),

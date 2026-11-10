@@ -1,3 +1,4 @@
+import { levelTitle } from '@openarch3d/spec';
 import { PAPER_MM, type Layout2D } from '@openarch3d/compiler-2d';
 import { Doc, needsDevanagari, drawPlan, drawTable, INK, MUTED, PAPER, planFits, RULE, type Sheet } from './draw.js';
 
@@ -123,7 +124,7 @@ export async function buildDrawingSet(layouts: Layout2D[], opts: DrawingSetOptio
   cover.text('Drawing set', MARGIN + 5, 50, { size: 5, color: MUTED });
   const index: (string | number)[][] = [
     [numbers.cover, 'Cover and sheet index'],
-    ...layouts.map((layout, i) => [numbers.levels[i]!, `Plan: ${layout.level.name}`]),
+    ...layouts.map((layout, i) => [numbers.levels[i]!, `Plan: ${levelTitle(layout.level)}`]),
     [numbers.notes, 'Notes'],
   ];
   drawTable(
@@ -145,7 +146,7 @@ export async function buildDrawingSet(layouts: Layout2D[], opts: DrawingSetOptio
       tagWalls: true,
     });
     drawLegend(sheet, opts.scale, opts.titleBlock.orientation ?? 0);
-    drawTitleBlock(sheet, opts.titleBlock, layout.level.name, scaleLabel, numbers.levels[i]!);
+    drawTitleBlock(sheet, opts.titleBlock, levelTitle(layout.level), scaleLabel, numbers.levels[i]!);
   });
 
   const notes = page();
@@ -162,7 +163,7 @@ export async function buildDrawingSet(layouts: Layout2D[], opts: DrawingSetOptio
     y = notes.paragraph(`${i + 1}. ${note}`, MARGIN + 5, y, paperW - MARGIN * 3 - BLOCK_W - 10, { size: 3.4 }) + 1.5;
   });
   const warnings = layouts.flatMap((layout) =>
-    layout.issues.filter((issue) => issue.severity !== 'info').map((issue) => `${layout.level.name}: ${issue.message}`),
+    layout.issues.filter((issue) => issue.severity !== 'info').map((issue) => `${levelTitle(layout.level)}: ${issue.message}`),
   );
   if (warnings.length > 0) {
     y += 6;

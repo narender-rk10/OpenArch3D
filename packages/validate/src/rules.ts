@@ -10,7 +10,7 @@ import {
   type Layout2D,
   type Polygon,
 } from '@openarch3d/compiler-2d';
-import type { BuildingSpec, Issue, Level, Point, RoomProgram } from '@openarch3d/spec';
+import { storeyCount, type BuildingSpec, type Issue, type Level, type Point, type RoomProgram } from '@openarch3d/spec';
 import { BASE_PARAMS, HABITABLE_TYPES, WIDTH_EXEMPT_TYPES, type RuleParams } from './params.js';
 
 export interface Rule {
@@ -56,7 +56,8 @@ export const siteFsi: RuleFactory = () =>
     const built = spec.levels.reduce((sum, level) => {
       const xs = level.walls.flatMap((wall) => [wall.start[0], wall.end[0]]);
       const ys = level.walls.flatMap((wall) => [wall.start[1], wall.end[1]]);
-      return xs.length === 0 ? sum : sum + (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys));
+      // A repeated level counts once per storey it stands for (F-154).
+      return xs.length === 0 ? sum : sum + (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys)) * storeyCount(level);
     }, 0);
     const allowed = limit * spec.site.width * spec.site.depth;
     if (built > allowed + 1e-6) report(`The building has ${fmt(built)} m² of floor area, and an FSI of ${limit} allows ${fmt(allowed)} m².`, []);

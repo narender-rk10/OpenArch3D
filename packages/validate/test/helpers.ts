@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compilePlan } from '@openarch3d/compiler-2d';
 import type { BuildingSpec, Wall } from '@openarch3d/spec';
+import { buildingSpec, parseSpec } from '@openarch3d/spec';
 
 const EXAMPLES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples');
 
@@ -14,7 +15,7 @@ export function fixtureNames(): string[] {
 }
 
 export function load(name: string): BuildingSpec {
-  return JSON.parse(readFileSync(join(EXAMPLES_DIR, name, 'spec.json'), 'utf8'));
+  return buildingSpec(parseSpec(JSON.parse(readFileSync(join(EXAMPLES_DIR, name, 'spec.json'), 'utf8'))));
 }
 
 export const firstLayout = (spec: BuildingSpec) => compilePlan(spec)[0]!;

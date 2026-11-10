@@ -2,14 +2,20 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { area, compilePlan, pointInPolygon } from '@openarch3d/compiler-2d';
-import { canonicalJson, validateSpec, type BuildingSpec, type RoomProgram } from '@openarch3d/spec';
+import { buildingSpec, parseSpec, canonicalJson, validateBuilding, type BuildingSpec, type RoomProgram } from '@openarch3d/spec';
 import { lintPlan } from '@openarch3d/validate';
 import { describe, expect, it } from 'vitest';
 import { solveLayout } from '../src/index.js';
 
 const EXAMPLES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples');
-const fixtures = readdirSync(EXAMPLES, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
-const load = (name: string): BuildingSpec => JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'));
+
+const load = (name: string): BuildingSpec => buildingSpec(parseSpec(JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'))));
+// The solver lays out one home or office. A floor of flats is drawn by hand until building types (F-156).
+const fixtures = readdirSync(EXAMPLES, { withFileTypes: true })
+  .filter((e) => e.isDirectory())
+  .map((e) => e.name)
+  .filter((name) => (load(name).building?.units.length ?? 1) <= 1)
+  .sort();
 
 /** Keep only what parse_brief would produce: the program, with no geometry at all. */
 function programOnly(name: string): BuildingSpec {
@@ -38,7 +44,7 @@ const room = (roomId: string, type: RoomProgram['type'], extra: Partial<RoomProg
 
 const expectClean = (result: ReturnType<typeof solveLayout>) => {
   expect(result.issues.filter((i) => i.severity === 'error')).toEqual([]);
-  expect(validateSpec(result.spec).issues).toEqual([]);
+  expect(validateBuilding(result.spec).issues).toEqual([]);
   const lint = lintPlan(compilePlan(result.spec), result.spec);
   expect(lint.issues.filter((i) => i.severity === 'error')).toEqual([]);
 };

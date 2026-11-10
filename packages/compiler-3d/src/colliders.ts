@@ -110,7 +110,9 @@ export function extractColliders(scene: SceneGraph): Colliders {
         zMax: round(zMin + opening.height),
       });
     }
-    out.bounds.push({ levelId: level.levelId, elevation: level.elevation, height: level.height, polygons: layout.footprint });
+    // A balcony is walkable, out to its balustrade.
+    const balconies = (layout.balconies ?? []).map((balcony) => balcony.walkable);
+    out.bounds.push({ levelId: level.levelId, elevation: level.elevation, height: level.height, polygons: [...layout.footprint, ...balconies] });
   }
   if (scene.furniture && scene.furniture.length > 0) out.furniture = scene.furniture;
   return out;

@@ -47,6 +47,19 @@ try {
     if (window.parent !== window) window.parent.postMessage({ type: 'tour-ready', seconds: (events.readyAt - events.startedAt) / 1000, preset: tour.state().quality }, '*');
   });
   tour.on('progress', () => events.progress++);
+  // Inside the web app, a photo goes to the page around this frame, which keeps it with the project.
+  tour.on('photo', (detail) => {
+    if (window.parent === window) return;
+    const { blob, label } = detail as { blob: Blob; label: string };
+    const reader = new FileReader();
+    reader.onload = () => window.parent.postMessage({ type: 'tour-photo', dataUrl: reader.result, label }, '*');
+    reader.readAsDataURL(blob);
+  });
+  // ...and that page's own Photo button asks this frame to take one.
+  window.addEventListener('message', (event) => {
+    if (event.source !== window.parent || event.data?.type !== 'tour-command') return;
+    if (event.data.command === 'photo') void tour.shootPhoto();
+  });
   tour.on('error', (error) => events.errors.push(String(error)));
   window.tour = tour;
 } catch (error) {

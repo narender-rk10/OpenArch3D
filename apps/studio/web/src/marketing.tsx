@@ -24,9 +24,10 @@ interface Copy {
   targetBuyer?: string;
   goal?: string;
 }
+const SOURCE_NAME: Record<Picture['source'], string> = { ai: 'made by AI', upload: 'your upload', base: '3D view', photo: 'photo-real render' };
 interface Picture {
   id: string;
-  source: 'ai' | 'upload' | 'base';
+  source: 'ai' | 'upload' | 'base' | 'photo';
   label: string;
   url: string;
 }
@@ -152,12 +153,12 @@ function Pictures({ project, pictures, canMake, onChange }: { project: Project; 
           {kept.map((picture) => (
             <figure className="picture" key={picture.id}>
               <div className="picture-pair">
-                <img src={picture.url} alt={`${picture.label}, ${picture.source === 'ai' ? 'made by AI' : 'your upload'}`} />
+                <img src={picture.url} alt={`${picture.label}, ${SOURCE_NAME[picture.source]}`} />
                 {picture.source === 'ai' && views.get(picture.label) && <img src={views.get(picture.label)} alt={`${picture.label}, 3D view it was made from`} />}
               </div>
               <figcaption>
                 <span>
-                  {picture.label} <span className="muted small">{picture.source === 'ai' ? 'AI, beside its 3D view' : 'Your upload'}</span>
+                  {picture.label} <span className="muted small">{picture.source === 'ai' ? 'AI, beside its 3D view' : picture.source === 'photo' ? 'Photo-real render of your plan' : 'Your upload'}</span>
                 </span>
                 <button className="button quiet" type="button" onClick={() => void remove(picture.id, picture.label)}>
                   Remove

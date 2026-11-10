@@ -14,7 +14,8 @@ import {
   RoomTypeSchema,
   SlugSchema,
   SpecError,
-  validateSpec,
+  SPEC_VERSION,
+  validateBuilding,
   type BuildingSpec,
   type Issue,
   type JsonPatchOp,
@@ -66,6 +67,7 @@ export interface OutputRecord {
 const SpecRef = z.object({
   spec: BuildingSpecSchema.optional().describe('The full spec.'),
   specId: z.string().optional().describe('The id of a spec this server already holds. Use this or `spec`.'),
+  buildingId: z.string().optional().describe('Which building of the project, when it has more than one. The first by default.'),
 });
 
 const PatchOpSchema = z.discriminatedUnion('op', [
@@ -106,7 +108,7 @@ function lintPlan(layouts: Layout2D[], spec: BuildingSpec): LintResult {
 /** Load the spec a call refers to. A spec passed in full is validated and saved first. */
 async function record(ctx: ToolContext, ref: z.infer<typeof SpecRef>): Promise<SpecRecord> {
   if (ref.spec) {
-    const checked = validateSpec(ref.spec);
+    const checked = validateBuilding(ref.spec);
     if (!checked.spec) {
       const first = checked.issues[0]!;
       throw new SpecError(
@@ -115,13 +117,13 @@ async function record(ctx: ToolContext, ref: z.infer<typeof SpecRef>): Promise<S
         { ...(first.hint ? { hint: first.hint } : {}) },
       );
     }
-    const existing = await ctx.specs.get(ctx.orgId, checked.spec.specId);
+    const existing = await ctx.specs.get(ctx.orgId, checked.spec.specId, checked.spec.building?.buildingId);
     const next: SpecRecord = { spec: checked.spec, furniture: existing?.furniture ?? {} };
     await ctx.specs.put(ctx.orgId, next);
     return next;
   }
   if (!ref.specId) throw new SpecError('SPEC_INVALID', 'Pass either `spec` or `specId`.', { hint: 'Use the specId returned by parse_brief.' });
-  const found = await ctx.specs.get(ctx.orgId, ref.specId);
+  const found = await ctx.specs.get(ctx.orgId, ref.specId, ref.buildingId);
   if (!found) throw new SpecError('SPEC_INVALID', `No spec "${ref.specId}".`, { hint: 'Call parse_brief first, or pass the full spec.' });
   return found;
 }
@@ -251,7 +253,7 @@ async function parseBrief(input: { brief: string; units?: 'metric' | 'imperial' 
   if (!hasArea) assumptions.push('used typical room sizes, because the brief gave no areas');
 
   const spec: BuildingSpec = {
-    version: '1.0',
+    version: SPEC_VERSION,
     specId: newId(),
     units: input.units ?? 'metric',
     site: { ...site, setbacks: answer.site?.setbacks ?? { n: SETBACK, s: SETBACK, e: SETBACK, w: SETBACK }, orientation: answer.site?.northDegrees ?? 0 },
@@ -268,7 +270,7 @@ async function parseBrief(input: { brief: string; units?: 'metric' | 'imperial' 
     constraints: { ...answer.constraints, ...(input.constraints as BuildingSpec['constraints'] | undefined) },
     metadata: { brief: input.brief, assumptions, unresolved },
   };
-  const checked = validateSpec(spec);
+  const checked = validateBuilding(spec);
   if (!checked.spec) {
     const first = checked.issues[0]!;
     throw new SpecError('SPEC_INVALID', `${first.path}: ${first.message}`, { ...(first.hint ? { hint: first.hint } : {}) });
@@ -306,7 +308,7 @@ async function fixPlan(input: z.infer<typeof SpecRef> & { issues?: z.infer<typeo
 
   let patched: BuildingSpec;
   try {
-    const checked = validateSpec(applyOps(current.spec, ops));
+    const checked = validateBuilding(applyOps(current.spec, ops));
     if (!checked.spec) return unchanged('attempted fix regressed.', `The proposed patch made the spec invalid: ${checked.issues[0]?.message}`);
     patched = checked.spec;
   } catch (error) {
@@ -417,17 +419,70 @@ const noProvider = (ctx: ToolContext, type: 'render', spec: BuildingSpec, what: 
 const EYE_HEIGHT = 1.5;
 const CORNER_INSET = 0.4;
 
-/** Stand in a corner of the largest room on the lowest level and look across it. */
-export function renderCamera(layouts: Layout2D[]): RenderCamera {
+/** The room a render shows: the one asked for, or else the largest on the lowest level. */
+export function renderRoom(layouts: Layout2D[], roomId?: string): { layout: Layout2D; room: Layout2D['rooms'][number] } {
+  if (roomId) {
+    for (const layout of layouts) {
+      const room = layout.rooms.find((candidate) => candidate.roomId === roomId);
+      if (room) return { layout, room };
+    }
+    throw new SpecError('SPEC_INVALID', `No room "${roomId}" in this plan.`, { hint: `Use a roomId from the plan: ${layouts.flatMap((l) => l.rooms.map((r) => r.roomId)).join(', ')}.` });
+  }
   const layout = layouts[0]!;
-  const bounds = layout.rooms.map((room) => {
+  const area = (room: Layout2D['rooms'][number]) => {
     const xs = room.polygon.map(([x]) => x);
     const ys = room.polygon.map(([, y]) => y);
-    return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
-  });
-  const largest = bounds.sort((a, b) => (b.x1 - b.x0) * (b.y1 - b.y0) - (a.x1 - a.x0) * (a.y1 - a.y0))[0]!;
+    return (Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys));
+  };
+  return { layout, room: [...layout.rooms].sort((a, b) => area(b) - area(a))[0]! };
+}
+
+/** Stand in a corner of the room (by default the largest on the lowest level) and look across it. */
+export function renderCamera(layouts: Layout2D[], roomId?: string): RenderCamera {
+  const { layout, room } = renderRoom(layouts, roomId);
+  const xs = room.polygon.map(([x]) => x);
+  const ys = room.polygon.map(([, y]) => y);
+  const largest = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
   const z = layout.level.elevation + EYE_HEIGHT;
   return { eye: [largest.x0 + CORNER_INSET, largest.y0 + CORNER_INSET, z], target: [largest.x1 - CORNER_INSET, largest.y1 - CORNER_INSET, z] };
+}
+
+/** How big and how clean each preset's path-traced photo is. Seconds are counted once the renderer is ready. */
+export const PATH_TRACED_PRESETS = {
+  preview: { width: 800, height: 500, samples: 48, maxSeconds: 30 },
+  final: { width: 1600, height: 1000, samples: 512, maxSeconds: 480 },
+} as const;
+
+/** Time a preview allows for loading the tour and getting the photo renderer ready, on top of its own. */
+const PREVIEW_PREPARE_SECONDS = 30;
+
+/** A render taken by the tour's Photo tool in headless Chrome, for a server with no Blender. */
+async function pathTracedRender(ctx: ToolContext, input: { specId?: string; roomId?: string; maxGpuSeconds?: number }, preset: 'preview' | 'final') {
+  const media = ctx.media!;
+  const { current, layouts, tourHtml } = await mediaInput(ctx, input as z.infer<typeof SpecRef>);
+  const { spec } = current;
+  const { room } = renderRoom(layouts, input.roomId);
+  const size = PATH_TRACED_PRESETS[preset];
+  const maxSeconds = Math.min(size.maxSeconds, input.maxGpuSeconds ?? size.maxSeconds);
+  const job = ctx.jobs.enqueue(ctx.orgId, 'render', { ...meta(ctx, spec), provider: 'chrome-pathtracer', preset }, async () => {
+    let image: Uint8Array;
+    try {
+      image = await media.pathTraced(tourHtml, { shot: room.roomId, samples: size.samples, maxSeconds, width: size.width, height: size.height });
+    } catch (error) {
+      metrics.count('render_jobs_total', { provider: 'chrome-pathtracer', status: 'failed' });
+      const failed = new SpecError('RENDER_FAILED', `The photo could not be taken: ${(error as Error).message}`, { retryable: true });
+      throw preset === 'preview' ? Object.assign(failed, { result: { verdict: failedVerdict(failed.message) } }) : failed;
+    }
+    metrics.count('render_jobs_total', { provider: 'chrome-pathtracer', status: 'succeeded' });
+    const stored = ctx.artifacts.put(ctx.orgId, spec.specId, `render-${preset}.png`, image, LONG_LINK_SECONDS);
+    // Kept with the project's pictures, as a photo taken in the walkthrough is.
+    await ctx.onOutput?.({ orgId: ctx.orgId, specId: spec.specId, kind: 'picture', format: `photo|${room.label}`, relative: stored.relative });
+    const verdict: Verdict | undefined = preset === 'preview' ? judgePreview(image, spec) : undefined;
+    return { ...stored, imageUrl: stored.url, ...(verdict ? { verdict } : {}) };
+  });
+  // A preview is meant to answer in the same call, as Blender's does, when the photo is quick enough.
+  if (preset === 'preview') await ctx.jobs.settle(job.jobId, (maxSeconds + PREVIEW_PREPARE_SECONDS) * 1000);
+  return job;
 }
 
 /** F-090: the final list, plus create_marketing (F-144). Do not add a tool without a design doc. */
@@ -589,15 +644,18 @@ export const TOOLS: Record<string, ToolDefinition> = {
     },
   },
   queue_render: {
-    description: 'Photo-real render of the largest room. "preview" answers in seconds with a verdict whose hints may carry a patch for update_spec. "final" takes minutes. Returns a job.',
+    description: 'Photo-real render of roomId, else the largest room. "preview" is quick, with a verdict whose hints may hold an update_spec patch; "final" is slow.',
     input: SpecRef.extend({
       preset: z.enum(['preview', 'final']).default('preview'),
+      roomId: z.string().optional(),
       maxGpuSeconds: z.number().positive().max(3600).optional().describe('Over this is refused at no cost.'),
     }),
     output: z.object({ job: JobSchema }),
     async run(input, ctx) {
       const preset = input.preset as 'preview' | 'final';
       const client = ctx.render;
+      // With no Blender, the walkthrough itself takes the photo, path traced in Chrome.
+      if (!client && ctx.media) return { job: await pathTracedRender(ctx, input, preset) };
       if (!client) {
         const { spec } = await record(ctx, input);
         return { job: noProvider(ctx, 'render', spec, 'render', preset === 'preview' ? { verdict: failedVerdict('No render provider is set up on this server.') } : undefined) };
@@ -613,7 +671,7 @@ export const TOOLS: Record<string, ToolDefinition> = {
         const queued = await client.enqueue({
           source: { kind: 'glb', path },
           preset,
-          camera: renderCamera(layouts),
+          camera: renderCamera(layouts, input.roomId),
           ...(spec.render ? { sunIntensity: spec.render.sunIntensity } : {}),
           maxGpuSeconds: input.maxGpuSeconds ?? PRESET_GPU_SECONDS[preset],
         });
@@ -770,7 +828,7 @@ export const TOOLS: Record<string, ToolDefinition> = {
     output: z.object({ spec: BuildingSpecSchema, semantic: z.string() }),
     async run(input, ctx) {
       const current = await record(ctx, { specId: input.specId });
-      const checked = validateSpec(applyOps(current.spec, input.patch as JsonPatchOp[]));
+      const checked = validateBuilding(applyOps(current.spec, input.patch as JsonPatchOp[]));
       if (!checked.spec) {
         const first = checked.issues[0]!;
         throw new SpecError('SPEC_INVALID', `${first.path}: ${first.message}`, { ...(first.hint ? { hint: first.hint } : {}) });

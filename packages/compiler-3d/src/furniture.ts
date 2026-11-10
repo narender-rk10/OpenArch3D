@@ -158,14 +158,40 @@ export function placeFurniture(
 export function addFurniture(scene: SceneGraph, roomId: string, levelId: string, placed: Placement[], items: CatalogItem[]): SceneGraph {
   const next: SceneGraph = { ...scene, nodes: [...scene.nodes], materials: { ...scene.materials }, furniture: [...(scene.furniture ?? [])] };
   const layout = scene.layouts.find((l) => l.level.levelId === levelId);
-  const elevation = layout?.level.elevation ?? 0;
+  const base = layout?.level.elevation ?? 0;
+  // F-154: a repeated level is furnished alike on every storey, as its copies share its walls.
+  const storeys = [
+    { suffix: '', levelId, elevation: base },
+    ...scene.layouts.filter((l) => l.copyOf?.levelId === levelId).map((l) => ({ suffix: `@${l.copyOf!.storey}`, levelId: l.level.levelId, elevation: l.level.elevation })),
+  ];
+  for (const storey of storeys) furnishStorey(next, roomId, storey, placed, items, sharedModel);
+  return next;
+}
+
+/**
+ * One model per item and size, shared by every room and storey that has it, so a GLB stores each
+ * piece of furniture once however many flats it is in. Models are pure, so sharing changes nothing.
+ */
+const models = new Map<string, ReturnType<typeof furnitureModel>>();
+function sharedModel(item: CatalogItem): ReturnType<typeof furnitureModel> {
+  const key = `${item.id}|${item.dims.w}|${item.dims.h}|${item.dims.d}`;
+  let model = models.get(key);
+  if (!model) {
+    model = furnitureModel(item);
+    models.set(key, model);
+  }
+  return model;
+}
+
+function furnishStorey(next: SceneGraph, roomId: string, storey: { suffix: string; levelId: string; elevation: number }, placed: Placement[], items: CatalogItem[], modelOf: (item: CatalogItem) => ReturnType<typeof furnitureModel>): void {
+  const { suffix, levelId, elevation } = storey;
   placed.forEach((placement, i) => {
     const item = items.find((candidate) => candidate.id === placement.itemId)!;
     const group = item.kind === 'fixture' ? 'fixtures' : 'furniture';
-    for (const part of furnitureModel(item)) {
+    for (const part of modelOf(item)) {
       next.materials[part.material] ??= FURNITURE_MATERIALS[part.material]!;
       next.nodes.push({
-        id: `${group}:${roomId}:${i}:${item.id}:${part.material}`,
+        id: `${group}:${roomId}${suffix}:${i}:${item.id}:${part.material}`,
         group,
         levelId,
         material: part.material,
@@ -189,5 +215,4 @@ export function addFurniture(scene: SceneGraph, roomId: string, levelId: string,
       });
     }
   });
-  return next;
 }

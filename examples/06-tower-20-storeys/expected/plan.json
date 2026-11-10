@@ -1,0 +1,6700 @@
+[
+  {
+    "dims": [
+      {
+        "chain": 0,
+        "from": {
+          "offset": 0,
+          "wall": "g-east"
+        },
+        "to": {
+          "offset": 1.8,
+          "wall": "g-east"
+        },
+        "unit": "m",
+        "value": 1.8
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 1.8,
+          "wall": "g-east"
+        },
+        "to": {
+          "offset": 4.2,
+          "wall": "g-east"
+        },
+        "unit": "m",
+        "value": 2.4
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 4.2,
+          "wall": "g-east"
+        },
+        "to": {
+          "offset": 9.8,
+          "wall": "g-east"
+        },
+        "unit": "m",
+        "value": 5.6
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 9.8,
+          "wall": "g-east"
+        },
+        "to": {
+          "offset": 12.2,
+          "wall": "g-east"
+        },
+        "unit": "m",
+        "value": 2.4
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 12.2,
+          "wall": "g-east"
+        },
+        "to": {
+          "offset": 14,
+          "wall": "g-east"
+        },
+        "unit": "m",
+        "value": 1.8
+      },
+      {
+        "chain": 1,
+        "from": {
+          "offset": 0,
+          "wall": "g-east"
+        },
+        "to": {
+          "offset": 14,
+          "wall": "g-east"
+        },
+        "unit": "m",
+        "value": 14
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 0,
+          "wall": "g-north"
+        },
+        "to": {
+          "offset": 1.5,
+          "wall": "g-north"
+        },
+        "unit": "m",
+        "value": 1.5
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 1.5,
+          "wall": "g-north"
+        },
+        "to": {
+          "offset": 4.5,
+          "wall": "g-north"
+        },
+        "unit": "m",
+        "value": 3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 4.5,
+          "wall": "g-north"
+        },
+        "to": {
+          "offset": 6.25,
+          "wall": "g-north"
+        },
+        "unit": "m",
+        "value": 1.75
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 6.25,
+          "wall": "g-north"
+        },
+        "to": {
+          "offset": 8.25,
+          "wall": "g-north"
+        },
+        "unit": "m",
+        "value": 2
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 8.25,
+          "wall": "g-north"
+        },
+        "to": {
+          "offset": 15.75,
+          "wall": "g-north"
+        },
+        "unit": "m",
+        "value": 7.5
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 15.75,
+          "wall": "g-north"
+        },
+        "to": {
+          "offset": 17.75,
+          "wall": "g-north"
+        },
+        "unit": "m",
+        "value": 2
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 17.75,
+          "wall": "g-north"
+        },
+        "to": {
+          "offset": 20.5,
+          "wall": "g-north"
+        },
+        "unit": "m",
+        "value": 2.75
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 20.5,
+          "wall": "g-north"
+        },
+        "to": {
+          "offset": 23.5,
+          "wall": "g-north"
+        },
+        "unit": "m",
+        "value": 3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 23.5,
+          "wall": "g-north"
+        },
+        "to": {
+          "offset": 24,
+          "wall": "g-north"
+        },
+        "unit": "m",
+        "value": 0.5
+      },
+      {
+        "chain": 1,
+        "from": {
+          "offset": 0,
+          "wall": "g-north"
+        },
+        "to": {
+          "offset": 24,
+          "wall": "g-north"
+        },
+        "unit": "m",
+        "value": 24
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 0,
+          "wall": "g-south"
+        },
+        "to": {
+          "offset": 2.2,
+          "wall": "g-south"
+        },
+        "unit": "m",
+        "value": 2.2
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 2.2,
+          "wall": "g-south"
+        },
+        "to": {
+          "offset": 5.2,
+          "wall": "g-south"
+        },
+        "unit": "m",
+        "value": 3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 5.2,
+          "wall": "g-south"
+        },
+        "to": {
+          "offset": 8.5,
+          "wall": "g-south"
+        },
+        "unit": "m",
+        "value": 3.3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 8.5,
+          "wall": "g-south"
+        },
+        "to": {
+          "offset": 10.5,
+          "wall": "g-south"
+        },
+        "unit": "m",
+        "value": 2
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 10.5,
+          "wall": "g-south"
+        },
+        "to": {
+          "offset": 13.5,
+          "wall": "g-south"
+        },
+        "unit": "m",
+        "value": 3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 13.5,
+          "wall": "g-south"
+        },
+        "to": {
+          "offset": 15.5,
+          "wall": "g-south"
+        },
+        "unit": "m",
+        "value": 2
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 15.5,
+          "wall": "g-south"
+        },
+        "to": {
+          "offset": 18.8,
+          "wall": "g-south"
+        },
+        "unit": "m",
+        "value": 3.3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 18.8,
+          "wall": "g-south"
+        },
+        "to": {
+          "offset": 21.8,
+          "wall": "g-south"
+        },
+        "unit": "m",
+        "value": 3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 21.8,
+          "wall": "g-south"
+        },
+        "to": {
+          "offset": 24,
+          "wall": "g-south"
+        },
+        "unit": "m",
+        "value": 2.2
+      },
+      {
+        "chain": 1,
+        "from": {
+          "offset": 0,
+          "wall": "g-south"
+        },
+        "to": {
+          "offset": 24,
+          "wall": "g-south"
+        },
+        "unit": "m",
+        "value": 24
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 0,
+          "wall": "g-west"
+        },
+        "to": {
+          "offset": 1.8,
+          "wall": "g-west"
+        },
+        "unit": "m",
+        "value": 1.8
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 1.8,
+          "wall": "g-west"
+        },
+        "to": {
+          "offset": 4.2,
+          "wall": "g-west"
+        },
+        "unit": "m",
+        "value": 2.4
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 4.2,
+          "wall": "g-west"
+        },
+        "to": {
+          "offset": 6.4,
+          "wall": "g-west"
+        },
+        "unit": "m",
+        "value": 2.2
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 6.4,
+          "wall": "g-west"
+        },
+        "to": {
+          "offset": 7.35,
+          "wall": "g-west"
+        },
+        "unit": "m",
+        "value": 0.95
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 7.35,
+          "wall": "g-west"
+        },
+        "to": {
+          "offset": 9.8,
+          "wall": "g-west"
+        },
+        "unit": "m",
+        "value": 2.45
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 9.8,
+          "wall": "g-west"
+        },
+        "to": {
+          "offset": 12.2,
+          "wall": "g-west"
+        },
+        "unit": "m",
+        "value": 2.4
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 12.2,
+          "wall": "g-west"
+        },
+        "to": {
+          "offset": 14,
+          "wall": "g-west"
+        },
+        "unit": "m",
+        "value": 1.8
+      },
+      {
+        "chain": 1,
+        "from": {
+          "offset": 0,
+          "wall": "g-west"
+        },
+        "to": {
+          "offset": 14,
+          "wall": "g-west"
+        },
+        "unit": "m",
+        "value": 14
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-a-bath",
+          "vertex": 0
+        },
+        "to": {
+          "room": "g-a-bath",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 4.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-a-bath",
+          "vertex": 1
+        },
+        "to": {
+          "room": "g-a-bath",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 2.3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-a-bed",
+          "vertex": 0
+        },
+        "to": {
+          "room": "g-a-bed",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 4.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-a-bed",
+          "vertex": 1
+        },
+        "to": {
+          "room": "g-a-bed",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 3.45
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-a-living",
+          "vertex": 0
+        },
+        "to": {
+          "room": "g-a-living",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 6.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-a-living",
+          "vertex": 1
+        },
+        "to": {
+          "room": "g-a-living",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 5.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-b-bath",
+          "vertex": 0
+        },
+        "to": {
+          "room": "g-b-bath",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 4.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-b-bath",
+          "vertex": 1
+        },
+        "to": {
+          "room": "g-b-bath",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 2.3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-b-bed",
+          "vertex": 0
+        },
+        "to": {
+          "room": "g-b-bed",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 4.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-b-bed",
+          "vertex": 1
+        },
+        "to": {
+          "room": "g-b-bed",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 3.45
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-b-living",
+          "vertex": 0
+        },
+        "to": {
+          "room": "g-b-living",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 6.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-b-living",
+          "vertex": 1
+        },
+        "to": {
+          "room": "g-b-living",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 5.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-c-bath",
+          "vertex": 0
+        },
+        "to": {
+          "room": "g-c-bath",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 3.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-c-bath",
+          "vertex": 1
+        },
+        "to": {
+          "room": "g-c-bath",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 2.3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-c-bed",
+          "vertex": 0
+        },
+        "to": {
+          "room": "g-c-bed",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 3.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-c-bed",
+          "vertex": 1
+        },
+        "to": {
+          "room": "g-c-bed",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 3.45
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-c-living",
+          "vertex": 1
+        },
+        "to": {
+          "room": "g-c-living",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 5.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-c-living",
+          "vertex": 0
+        },
+        "to": {
+          "room": "g-c-living",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 4.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-d-bath",
+          "vertex": 0
+        },
+        "to": {
+          "room": "g-d-bath",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 3.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-d-bath",
+          "vertex": 1
+        },
+        "to": {
+          "room": "g-d-bath",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 2.3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-d-bed",
+          "vertex": 0
+        },
+        "to": {
+          "room": "g-d-bed",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 3.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-d-bed",
+          "vertex": 1
+        },
+        "to": {
+          "room": "g-d-bed",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 3.45
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-d-living",
+          "vertex": 1
+        },
+        "to": {
+          "room": "g-d-living",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 5.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-d-living",
+          "vertex": 0
+        },
+        "to": {
+          "room": "g-d-living",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 4.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-lift",
+          "vertex": 1
+        },
+        "to": {
+          "room": "g-lift",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 5.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-lift",
+          "vertex": 0
+        },
+        "to": {
+          "room": "g-lift",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 2.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-lobby",
+          "vertex": 0
+        },
+        "to": {
+          "room": "g-lobby",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 23.8
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-lobby",
+          "vertex": 1
+        },
+        "to": {
+          "room": "g-lobby",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 1.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-stair",
+          "vertex": 1
+        },
+        "to": {
+          "room": "g-stair",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 5.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "g-stair",
+          "vertex": 0
+        },
+        "to": {
+          "room": "g-stair",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 2.9
+      }
+    ],
+    "layout": {
+      "footprint": [
+        [
+          [
+            -0.1,
+            -0.1
+          ],
+          [
+            -0.1,
+            14.1
+          ],
+          [
+            24.1,
+            14.1
+          ],
+          [
+            24.1,
+            -0.1
+          ]
+        ]
+      ],
+      "issues": [],
+      "joints": [
+        {
+          "at": [
+            0,
+            0
+          ],
+          "type": "L",
+          "wallIds": [
+            "g-south",
+            "g-west"
+          ]
+        },
+        {
+          "at": [
+            0,
+            6
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-lobby-s",
+            "g-west"
+          ]
+        },
+        {
+          "at": [
+            0,
+            8
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-lobby-n",
+            "g-west"
+          ]
+        },
+        {
+          "at": [
+            0,
+            14
+          ],
+          "type": "L",
+          "wallIds": [
+            "g-north",
+            "g-west"
+          ]
+        },
+        {
+          "at": [
+            5,
+            8
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-c-living",
+            "g-lobby-n"
+          ]
+        },
+        {
+          "at": [
+            5,
+            10.4
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-c-bath",
+            "g-c-living"
+          ]
+        },
+        {
+          "at": [
+            5,
+            14
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-c-living",
+            "g-north"
+          ]
+        },
+        {
+          "at": [
+            7,
+            0
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-a-living",
+            "g-south"
+          ]
+        },
+        {
+          "at": [
+            7,
+            3.6
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-a-bed",
+            "g-a-living"
+          ]
+        },
+        {
+          "at": [
+            7,
+            6
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-a-living",
+            "g-lobby-s"
+          ]
+        },
+        {
+          "at": [
+            9,
+            8
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-lobby-n",
+            "g-party-c-core"
+          ]
+        },
+        {
+          "at": [
+            9,
+            10.4
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-c-bath",
+            "g-party-c-core"
+          ]
+        },
+        {
+          "at": [
+            9,
+            14
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-north",
+            "g-party-c-core"
+          ]
+        },
+        {
+          "at": [
+            12,
+            0
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-party-ab-1",
+            "g-south"
+          ]
+        },
+        {
+          "at": [
+            12,
+            3.6
+          ],
+          "type": "X",
+          "wallIds": [
+            "g-a-bed",
+            "g-b-bed",
+            "g-party-ab-1",
+            "g-party-ab-2"
+          ]
+        },
+        {
+          "at": [
+            12,
+            6
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-lobby-s",
+            "g-party-ab-2"
+          ]
+        },
+        {
+          "at": [
+            12,
+            8
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-core",
+            "g-lobby-n"
+          ]
+        },
+        {
+          "at": [
+            12,
+            14
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-core",
+            "g-north"
+          ]
+        },
+        {
+          "at": [
+            15,
+            8
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-lobby-n",
+            "g-party-core-d"
+          ]
+        },
+        {
+          "at": [
+            15,
+            10.4
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-d-bath",
+            "g-party-core-d"
+          ]
+        },
+        {
+          "at": [
+            15,
+            14
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-north",
+            "g-party-core-d"
+          ]
+        },
+        {
+          "at": [
+            17,
+            0
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-b-living",
+            "g-south"
+          ]
+        },
+        {
+          "at": [
+            17,
+            3.6
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-b-bed",
+            "g-b-living"
+          ]
+        },
+        {
+          "at": [
+            17,
+            6
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-b-living",
+            "g-lobby-s"
+          ]
+        },
+        {
+          "at": [
+            19,
+            8
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-d-living",
+            "g-lobby-n"
+          ]
+        },
+        {
+          "at": [
+            19,
+            10.4
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-d-bath",
+            "g-d-living"
+          ]
+        },
+        {
+          "at": [
+            19,
+            14
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-d-living",
+            "g-north"
+          ]
+        },
+        {
+          "at": [
+            24,
+            0
+          ],
+          "type": "L",
+          "wallIds": [
+            "g-east",
+            "g-south"
+          ]
+        },
+        {
+          "at": [
+            24,
+            6
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-east",
+            "g-lobby-s"
+          ]
+        },
+        {
+          "at": [
+            24,
+            8
+          ],
+          "type": "T",
+          "wallIds": [
+            "g-east",
+            "g-lobby-n"
+          ]
+        },
+        {
+          "at": [
+            24,
+            14
+          ],
+          "type": "L",
+          "wallIds": [
+            "g-east",
+            "g-north"
+          ]
+        }
+      ],
+      "level": {
+        "elevation": 0,
+        "height": 3,
+        "levelId": "ground",
+        "name": "Ground",
+        "openings": [
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 2,
+            "openingId": "g-door-a-entry",
+            "swing": "out-left",
+            "wallId": "g-lobby-s",
+            "width": 0.95
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 20,
+            "openingId": "g-door-b-entry",
+            "swing": "out-left",
+            "wallId": "g-lobby-s",
+            "width": 0.95
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 2,
+            "openingId": "g-door-c-entry",
+            "swing": "in-left",
+            "wallId": "g-lobby-n",
+            "width": 0.95
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 10,
+            "openingId": "g-door-stair",
+            "swing": "in-left",
+            "wallId": "g-lobby-n",
+            "width": 0.95
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 13,
+            "openingId": "g-door-lift",
+            "swing": "in-left",
+            "wallId": "g-lobby-n",
+            "width": 0.95
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 20,
+            "openingId": "g-door-d-entry",
+            "swing": "in-left",
+            "wallId": "g-lobby-n",
+            "width": 0.95
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 1.5,
+            "openingId": "g-door-a-bed",
+            "swing": "out-left",
+            "wallId": "g-a-living",
+            "width": 0.9
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 4.4,
+            "openingId": "g-door-a-bath",
+            "swing": "out-left",
+            "wallId": "g-a-living",
+            "width": 0.8
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 1.5,
+            "openingId": "g-door-b-bed",
+            "swing": "in-left",
+            "wallId": "g-b-living",
+            "width": 0.9
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 4.4,
+            "openingId": "g-door-b-bath",
+            "swing": "in-left",
+            "wallId": "g-b-living",
+            "width": 0.8
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 0.8,
+            "openingId": "g-door-c-bath",
+            "swing": "out-left",
+            "wallId": "g-c-living",
+            "width": 0.8
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 3.6,
+            "openingId": "g-door-c-bed",
+            "swing": "out-left",
+            "wallId": "g-c-living",
+            "width": 0.9
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 0.8,
+            "openingId": "g-door-d-bath",
+            "swing": "in-left",
+            "wallId": "g-d-living",
+            "width": 0.8
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 3.6,
+            "openingId": "g-door-d-bed",
+            "swing": "in-left",
+            "wallId": "g-d-living",
+            "width": 0.9
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 6.4,
+            "openingId": "g-door-entrance",
+            "swing": "in-left",
+            "wallId": "g-west",
+            "width": 0.95
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 2.2,
+            "openingId": "g-win-a-living",
+            "sillHeight": 0.75,
+            "wallId": "g-south",
+            "width": 3
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 18.8,
+            "openingId": "g-win-b-living",
+            "sillHeight": 0.75,
+            "wallId": "g-south",
+            "width": 3
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 1.5,
+            "openingId": "g-win-d-living",
+            "sillHeight": 0.75,
+            "wallId": "g-north",
+            "width": 3
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 20.5,
+            "openingId": "g-win-c-living",
+            "sillHeight": 0.75,
+            "wallId": "g-north",
+            "width": 3
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 8.5,
+            "openingId": "g-win-a-bed",
+            "sillHeight": 0.75,
+            "wallId": "g-south",
+            "width": 2
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 13.5,
+            "openingId": "g-win-b-bed",
+            "sillHeight": 0.75,
+            "wallId": "g-south",
+            "width": 2
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 6.25,
+            "openingId": "g-win-d-bed",
+            "sillHeight": 0.75,
+            "wallId": "g-north",
+            "width": 2
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 15.75,
+            "openingId": "g-win-c-bed",
+            "sillHeight": 0.75,
+            "wallId": "g-north",
+            "width": 2
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 9.8,
+            "openingId": "g-win-a-living-w",
+            "sillHeight": 0.75,
+            "wallId": "g-west",
+            "width": 2.4
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 1.8,
+            "openingId": "g-win-c-living-w",
+            "sillHeight": 0.75,
+            "wallId": "g-west",
+            "width": 2.4
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 1.8,
+            "openingId": "g-win-b-living-e",
+            "sillHeight": 0.75,
+            "wallId": "g-east",
+            "width": 2.4
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 9.8,
+            "openingId": "g-win-d-living-e",
+            "sillHeight": 0.75,
+            "wallId": "g-east",
+            "width": 2.4
+          }
+        ],
+        "rooms": [
+          {
+            "label": "Flat GA bathroom",
+            "polygon": [
+              [
+                7.05,
+                3.65
+              ],
+              [
+                11.95,
+                3.65
+              ],
+              [
+                11.95,
+                5.95
+              ],
+              [
+                7.05,
+                5.95
+              ]
+            ],
+            "roomId": "g-a-bath",
+            "type": "bathroom"
+          },
+          {
+            "label": "Flat GA bedroom",
+            "polygon": [
+              [
+                7.05,
+                0.1
+              ],
+              [
+                11.95,
+                0.1
+              ],
+              [
+                11.95,
+                3.55
+              ],
+              [
+                7.05,
+                3.55
+              ]
+            ],
+            "roomId": "g-a-bed",
+            "type": "bedroom"
+          },
+          {
+            "label": "Flat GA living",
+            "polygon": [
+              [
+                0.1,
+                0.1
+              ],
+              [
+                6.95,
+                0.1
+              ],
+              [
+                6.95,
+                5.95
+              ],
+              [
+                0.1,
+                5.95
+              ]
+            ],
+            "roomId": "g-a-living",
+            "type": "living"
+          },
+          {
+            "label": "Flat GB bathroom",
+            "polygon": [
+              [
+                12.05,
+                3.65
+              ],
+              [
+                16.95,
+                3.65
+              ],
+              [
+                16.95,
+                5.95
+              ],
+              [
+                12.05,
+                5.95
+              ]
+            ],
+            "roomId": "g-b-bath",
+            "type": "bathroom"
+          },
+          {
+            "label": "Flat GB bedroom",
+            "polygon": [
+              [
+                12.05,
+                0.1
+              ],
+              [
+                16.95,
+                0.1
+              ],
+              [
+                16.95,
+                3.55
+              ],
+              [
+                12.05,
+                3.55
+              ]
+            ],
+            "roomId": "g-b-bed",
+            "type": "bedroom"
+          },
+          {
+            "label": "Flat GB living",
+            "polygon": [
+              [
+                17.05,
+                0.1
+              ],
+              [
+                23.9,
+                0.1
+              ],
+              [
+                23.9,
+                5.95
+              ],
+              [
+                17.05,
+                5.95
+              ]
+            ],
+            "roomId": "g-b-living",
+            "type": "living"
+          },
+          {
+            "label": "Flat GC bathroom",
+            "polygon": [
+              [
+                5.05,
+                8.05
+              ],
+              [
+                8.95,
+                8.05
+              ],
+              [
+                8.95,
+                10.35
+              ],
+              [
+                5.05,
+                10.35
+              ]
+            ],
+            "roomId": "g-c-bath",
+            "type": "bathroom"
+          },
+          {
+            "label": "Flat GC bedroom",
+            "polygon": [
+              [
+                5.05,
+                10.45
+              ],
+              [
+                8.95,
+                10.45
+              ],
+              [
+                8.95,
+                13.9
+              ],
+              [
+                5.05,
+                13.9
+              ]
+            ],
+            "roomId": "g-c-bed",
+            "type": "bedroom"
+          },
+          {
+            "label": "Flat GC living",
+            "polygon": [
+              [
+                0.1,
+                8.05
+              ],
+              [
+                4.95,
+                8.05
+              ],
+              [
+                4.95,
+                13.9
+              ],
+              [
+                0.1,
+                13.9
+              ]
+            ],
+            "roomId": "g-c-living",
+            "type": "living"
+          },
+          {
+            "label": "Flat GD bathroom",
+            "polygon": [
+              [
+                15.05,
+                8.05
+              ],
+              [
+                18.95,
+                8.05
+              ],
+              [
+                18.95,
+                10.35
+              ],
+              [
+                15.05,
+                10.35
+              ]
+            ],
+            "roomId": "g-d-bath",
+            "type": "bathroom"
+          },
+          {
+            "label": "Flat GD bedroom",
+            "polygon": [
+              [
+                15.05,
+                10.45
+              ],
+              [
+                18.95,
+                10.45
+              ],
+              [
+                18.95,
+                13.9
+              ],
+              [
+                15.05,
+                13.9
+              ]
+            ],
+            "roomId": "g-d-bed",
+            "type": "bedroom"
+          },
+          {
+            "label": "Flat GD living",
+            "polygon": [
+              [
+                19.05,
+                8.05
+              ],
+              [
+                23.9,
+                8.05
+              ],
+              [
+                23.9,
+                13.9
+              ],
+              [
+                19.05,
+                13.9
+              ]
+            ],
+            "roomId": "g-d-living",
+            "type": "living"
+          },
+          {
+            "label": "Lift",
+            "polygon": [
+              [
+                12.05,
+                8.05
+              ],
+              [
+                14.95,
+                8.05
+              ],
+              [
+                14.95,
+                13.9
+              ],
+              [
+                12.05,
+                13.9
+              ]
+            ],
+            "roomId": "g-lift",
+            "type": "lift"
+          },
+          {
+            "label": "Lift lobby",
+            "polygon": [
+              [
+                0.1,
+                6.05
+              ],
+              [
+                23.9,
+                6.05
+              ],
+              [
+                23.9,
+                7.95
+              ],
+              [
+                0.1,
+                7.95
+              ]
+            ],
+            "roomId": "g-lobby",
+            "type": "lobby"
+          },
+          {
+            "label": "Stair",
+            "polygon": [
+              [
+                9.05,
+                8.05
+              ],
+              [
+                11.95,
+                8.05
+              ],
+              [
+                11.95,
+                13.9
+              ],
+              [
+                9.05,
+                13.9
+              ]
+            ],
+            "roomId": "g-stair",
+            "type": "stair"
+          }
+        ],
+        "walls": [
+          {
+            "end": [
+              24,
+              0
+            ],
+            "height": 3,
+            "start": [
+              0,
+              0
+            ],
+            "thickness": 0.2,
+            "type": "exterior",
+            "wallId": "g-south"
+          },
+          {
+            "end": [
+              24,
+              14
+            ],
+            "height": 3,
+            "start": [
+              24,
+              0
+            ],
+            "thickness": 0.2,
+            "type": "exterior",
+            "wallId": "g-east"
+          },
+          {
+            "end": [
+              0,
+              14
+            ],
+            "height": 3,
+            "start": [
+              24,
+              14
+            ],
+            "thickness": 0.2,
+            "type": "exterior",
+            "wallId": "g-north"
+          },
+          {
+            "end": [
+              0,
+              0
+            ],
+            "height": 3,
+            "start": [
+              0,
+              14
+            ],
+            "thickness": 0.2,
+            "type": "exterior",
+            "wallId": "g-west"
+          },
+          {
+            "end": [
+              24,
+              6
+            ],
+            "height": 3,
+            "start": [
+              0,
+              6
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "g-lobby-s"
+          },
+          {
+            "end": [
+              24,
+              8
+            ],
+            "height": 3,
+            "start": [
+              0,
+              8
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "g-lobby-n"
+          },
+          {
+            "end": [
+              12,
+              3.6
+            ],
+            "height": 3,
+            "start": [
+              12,
+              0
+            ],
+            "thickness": 0.1,
+            "type": "party",
+            "wallId": "g-party-ab-1"
+          },
+          {
+            "end": [
+              12,
+              6
+            ],
+            "height": 3,
+            "start": [
+              12,
+              3.6
+            ],
+            "thickness": 0.1,
+            "type": "party",
+            "wallId": "g-party-ab-2"
+          },
+          {
+            "end": [
+              7,
+              6
+            ],
+            "height": 3,
+            "start": [
+              7,
+              0
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "g-a-living"
+          },
+          {
+            "end": [
+              12,
+              3.6
+            ],
+            "height": 3,
+            "start": [
+              7,
+              3.6
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "g-a-bed"
+          },
+          {
+            "end": [
+              17,
+              6
+            ],
+            "height": 3,
+            "start": [
+              17,
+              0
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "g-b-living"
+          },
+          {
+            "end": [
+              17,
+              3.6
+            ],
+            "height": 3,
+            "start": [
+              12,
+              3.6
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "g-b-bed"
+          },
+          {
+            "end": [
+              5,
+              14
+            ],
+            "height": 3,
+            "start": [
+              5,
+              8
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "g-c-living"
+          },
+          {
+            "end": [
+              9,
+              10.4
+            ],
+            "height": 3,
+            "start": [
+              5,
+              10.4
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "g-c-bath"
+          },
+          {
+            "end": [
+              9,
+              14
+            ],
+            "height": 3,
+            "start": [
+              9,
+              8
+            ],
+            "thickness": 0.1,
+            "type": "party",
+            "wallId": "g-party-c-core"
+          },
+          {
+            "end": [
+              12,
+              14
+            ],
+            "height": 3,
+            "start": [
+              12,
+              8
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "g-core"
+          },
+          {
+            "end": [
+              15,
+              14
+            ],
+            "height": 3,
+            "start": [
+              15,
+              8
+            ],
+            "thickness": 0.1,
+            "type": "party",
+            "wallId": "g-party-core-d"
+          },
+          {
+            "end": [
+              19,
+              14
+            ],
+            "height": 3,
+            "start": [
+              19,
+              8
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "g-d-living"
+          },
+          {
+            "end": [
+              19,
+              10.4
+            ],
+            "height": 3,
+            "start": [
+              15,
+              10.4
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "g-d-bath"
+          }
+        ]
+      },
+      "openings": [
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 4.4,
+          "openingId": "g-door-a-bath",
+          "swing": "out-left",
+          "wallId": "g-a-living",
+          "width": 0.8
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 1.5,
+          "openingId": "g-door-a-bed",
+          "swing": "out-left",
+          "wallId": "g-a-living",
+          "width": 0.9
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 2,
+          "openingId": "g-door-a-entry",
+          "swing": "out-left",
+          "wallId": "g-lobby-s",
+          "width": 0.95
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 4.4,
+          "openingId": "g-door-b-bath",
+          "swing": "in-left",
+          "wallId": "g-b-living",
+          "width": 0.8
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 1.5,
+          "openingId": "g-door-b-bed",
+          "swing": "in-left",
+          "wallId": "g-b-living",
+          "width": 0.9
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 20,
+          "openingId": "g-door-b-entry",
+          "swing": "out-left",
+          "wallId": "g-lobby-s",
+          "width": 0.95
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 0.8,
+          "openingId": "g-door-c-bath",
+          "swing": "out-left",
+          "wallId": "g-c-living",
+          "width": 0.8
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 3.6,
+          "openingId": "g-door-c-bed",
+          "swing": "out-left",
+          "wallId": "g-c-living",
+          "width": 0.9
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 2,
+          "openingId": "g-door-c-entry",
+          "swing": "in-left",
+          "wallId": "g-lobby-n",
+          "width": 0.95
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 0.8,
+          "openingId": "g-door-d-bath",
+          "swing": "in-left",
+          "wallId": "g-d-living",
+          "width": 0.8
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 3.6,
+          "openingId": "g-door-d-bed",
+          "swing": "in-left",
+          "wallId": "g-d-living",
+          "width": 0.9
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 20,
+          "openingId": "g-door-d-entry",
+          "swing": "in-left",
+          "wallId": "g-lobby-n",
+          "width": 0.95
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 6.4,
+          "openingId": "g-door-entrance",
+          "swing": "in-left",
+          "wallId": "g-west",
+          "width": 0.95
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 13,
+          "openingId": "g-door-lift",
+          "swing": "in-left",
+          "wallId": "g-lobby-n",
+          "width": 0.95
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 10,
+          "openingId": "g-door-stair",
+          "swing": "in-left",
+          "wallId": "g-lobby-n",
+          "width": 0.95
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 8.5,
+          "openingId": "g-win-a-bed",
+          "sillHeight": 0.75,
+          "wallId": "g-south",
+          "width": 2
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 2.2,
+          "openingId": "g-win-a-living",
+          "sillHeight": 0.75,
+          "wallId": "g-south",
+          "width": 3
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 9.8,
+          "openingId": "g-win-a-living-w",
+          "sillHeight": 0.75,
+          "wallId": "g-west",
+          "width": 2.4
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 13.5,
+          "openingId": "g-win-b-bed",
+          "sillHeight": 0.75,
+          "wallId": "g-south",
+          "width": 2
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 18.8,
+          "openingId": "g-win-b-living",
+          "sillHeight": 0.75,
+          "wallId": "g-south",
+          "width": 3
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 1.8,
+          "openingId": "g-win-b-living-e",
+          "sillHeight": 0.75,
+          "wallId": "g-east",
+          "width": 2.4
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 15.75,
+          "openingId": "g-win-c-bed",
+          "sillHeight": 0.75,
+          "wallId": "g-north",
+          "width": 2
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 20.5,
+          "openingId": "g-win-c-living",
+          "sillHeight": 0.75,
+          "wallId": "g-north",
+          "width": 3
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 1.8,
+          "openingId": "g-win-c-living-w",
+          "sillHeight": 0.75,
+          "wallId": "g-west",
+          "width": 2.4
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 6.25,
+          "openingId": "g-win-d-bed",
+          "sillHeight": 0.75,
+          "wallId": "g-north",
+          "width": 2
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 1.5,
+          "openingId": "g-win-d-living",
+          "sillHeight": 0.75,
+          "wallId": "g-north",
+          "width": 3
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 9.8,
+          "openingId": "g-win-d-living-e",
+          "sillHeight": 0.75,
+          "wallId": "g-east",
+          "width": 2.4
+        }
+      ],
+      "rooms": [
+        {
+          "label": "Flat GA bathroom",
+          "polygon": [
+            [
+              7.05,
+              3.65
+            ],
+            [
+              11.95,
+              3.65
+            ],
+            [
+              11.95,
+              5.95
+            ],
+            [
+              7.05,
+              5.95
+            ]
+          ],
+          "roomId": "g-a-bath",
+          "type": "bathroom"
+        },
+        {
+          "label": "Flat GA bedroom",
+          "polygon": [
+            [
+              7.05,
+              0.1
+            ],
+            [
+              11.95,
+              0.1
+            ],
+            [
+              11.95,
+              3.55
+            ],
+            [
+              7.05,
+              3.55
+            ]
+          ],
+          "roomId": "g-a-bed",
+          "type": "bedroom"
+        },
+        {
+          "label": "Flat GA living",
+          "polygon": [
+            [
+              0.1,
+              0.1
+            ],
+            [
+              6.95,
+              0.1
+            ],
+            [
+              6.95,
+              5.95
+            ],
+            [
+              0.1,
+              5.95
+            ]
+          ],
+          "roomId": "g-a-living",
+          "type": "living"
+        },
+        {
+          "label": "Flat GB bathroom",
+          "polygon": [
+            [
+              12.05,
+              3.65
+            ],
+            [
+              16.95,
+              3.65
+            ],
+            [
+              16.95,
+              5.95
+            ],
+            [
+              12.05,
+              5.95
+            ]
+          ],
+          "roomId": "g-b-bath",
+          "type": "bathroom"
+        },
+        {
+          "label": "Flat GB bedroom",
+          "polygon": [
+            [
+              12.05,
+              0.1
+            ],
+            [
+              16.95,
+              0.1
+            ],
+            [
+              16.95,
+              3.55
+            ],
+            [
+              12.05,
+              3.55
+            ]
+          ],
+          "roomId": "g-b-bed",
+          "type": "bedroom"
+        },
+        {
+          "label": "Flat GB living",
+          "polygon": [
+            [
+              17.05,
+              0.1
+            ],
+            [
+              23.9,
+              0.1
+            ],
+            [
+              23.9,
+              5.95
+            ],
+            [
+              17.05,
+              5.95
+            ]
+          ],
+          "roomId": "g-b-living",
+          "type": "living"
+        },
+        {
+          "label": "Flat GC bathroom",
+          "polygon": [
+            [
+              5.05,
+              8.05
+            ],
+            [
+              8.95,
+              8.05
+            ],
+            [
+              8.95,
+              10.35
+            ],
+            [
+              5.05,
+              10.35
+            ]
+          ],
+          "roomId": "g-c-bath",
+          "type": "bathroom"
+        },
+        {
+          "label": "Flat GC bedroom",
+          "polygon": [
+            [
+              5.05,
+              10.45
+            ],
+            [
+              8.95,
+              10.45
+            ],
+            [
+              8.95,
+              13.9
+            ],
+            [
+              5.05,
+              13.9
+            ]
+          ],
+          "roomId": "g-c-bed",
+          "type": "bedroom"
+        },
+        {
+          "label": "Flat GC living",
+          "polygon": [
+            [
+              0.1,
+              8.05
+            ],
+            [
+              4.95,
+              8.05
+            ],
+            [
+              4.95,
+              13.9
+            ],
+            [
+              0.1,
+              13.9
+            ]
+          ],
+          "roomId": "g-c-living",
+          "type": "living"
+        },
+        {
+          "label": "Flat GD bathroom",
+          "polygon": [
+            [
+              15.05,
+              8.05
+            ],
+            [
+              18.95,
+              8.05
+            ],
+            [
+              18.95,
+              10.35
+            ],
+            [
+              15.05,
+              10.35
+            ]
+          ],
+          "roomId": "g-d-bath",
+          "type": "bathroom"
+        },
+        {
+          "label": "Flat GD bedroom",
+          "polygon": [
+            [
+              15.05,
+              10.45
+            ],
+            [
+              18.95,
+              10.45
+            ],
+            [
+              18.95,
+              13.9
+            ],
+            [
+              15.05,
+              13.9
+            ]
+          ],
+          "roomId": "g-d-bed",
+          "type": "bedroom"
+        },
+        {
+          "label": "Flat GD living",
+          "polygon": [
+            [
+              19.05,
+              8.05
+            ],
+            [
+              23.9,
+              8.05
+            ],
+            [
+              23.9,
+              13.9
+            ],
+            [
+              19.05,
+              13.9
+            ]
+          ],
+          "roomId": "g-d-living",
+          "type": "living"
+        },
+        {
+          "label": "Lift",
+          "polygon": [
+            [
+              12.05,
+              8.05
+            ],
+            [
+              14.95,
+              8.05
+            ],
+            [
+              14.95,
+              13.9
+            ],
+            [
+              12.05,
+              13.9
+            ]
+          ],
+          "roomId": "g-lift",
+          "type": "lift"
+        },
+        {
+          "label": "Lift lobby",
+          "polygon": [
+            [
+              0.1,
+              6.05
+            ],
+            [
+              23.9,
+              6.05
+            ],
+            [
+              23.9,
+              7.95
+            ],
+            [
+              0.1,
+              7.95
+            ]
+          ],
+          "roomId": "g-lobby",
+          "type": "lobby"
+        },
+        {
+          "label": "Stair",
+          "polygon": [
+            [
+              9.05,
+              8.05
+            ],
+            [
+              11.95,
+              8.05
+            ],
+            [
+              11.95,
+              13.9
+            ],
+            [
+              9.05,
+              13.9
+            ]
+          ],
+          "roomId": "g-stair",
+          "type": "stair"
+        }
+      ],
+      "specId": "01J00000000000000000000006",
+      "unassigned": [],
+      "wallPolys": [
+        {
+          "polygon": [
+            [
+              7.05,
+              3.55
+            ],
+            [
+              11.95,
+              3.55
+            ],
+            [
+              12,
+              3.6
+            ],
+            [
+              11.95,
+              3.65
+            ],
+            [
+              7.05,
+              3.65
+            ]
+          ],
+          "wallId": "g-a-bed"
+        },
+        {
+          "polygon": [
+            [
+              7.05,
+              0.1
+            ],
+            [
+              7.05,
+              5.95
+            ],
+            [
+              6.95,
+              5.95
+            ],
+            [
+              6.95,
+              0.1
+            ]
+          ],
+          "wallId": "g-a-living"
+        },
+        {
+          "polygon": [
+            [
+              12.05,
+              3.55
+            ],
+            [
+              16.95,
+              3.55
+            ],
+            [
+              16.95,
+              3.65
+            ],
+            [
+              12.05,
+              3.65
+            ],
+            [
+              12,
+              3.6
+            ]
+          ],
+          "wallId": "g-b-bed"
+        },
+        {
+          "polygon": [
+            [
+              17.05,
+              0.1
+            ],
+            [
+              17.05,
+              5.95
+            ],
+            [
+              16.95,
+              5.95
+            ],
+            [
+              16.95,
+              0.1
+            ]
+          ],
+          "wallId": "g-b-living"
+        },
+        {
+          "polygon": [
+            [
+              5.05,
+              10.35
+            ],
+            [
+              8.95,
+              10.35
+            ],
+            [
+              8.95,
+              10.45
+            ],
+            [
+              5.05,
+              10.45
+            ]
+          ],
+          "wallId": "g-c-bath"
+        },
+        {
+          "polygon": [
+            [
+              5.05,
+              8.05
+            ],
+            [
+              5.05,
+              13.9
+            ],
+            [
+              4.95,
+              13.9
+            ],
+            [
+              4.95,
+              8.05
+            ]
+          ],
+          "wallId": "g-c-living"
+        },
+        {
+          "polygon": [
+            [
+              12.05,
+              8.05
+            ],
+            [
+              12.05,
+              13.9
+            ],
+            [
+              11.95,
+              13.9
+            ],
+            [
+              11.95,
+              8.05
+            ]
+          ],
+          "wallId": "g-core"
+        },
+        {
+          "polygon": [
+            [
+              15.05,
+              10.35
+            ],
+            [
+              18.95,
+              10.35
+            ],
+            [
+              18.95,
+              10.45
+            ],
+            [
+              15.05,
+              10.45
+            ]
+          ],
+          "wallId": "g-d-bath"
+        },
+        {
+          "polygon": [
+            [
+              19.05,
+              8.05
+            ],
+            [
+              19.05,
+              13.9
+            ],
+            [
+              18.95,
+              13.9
+            ],
+            [
+              18.95,
+              8.05
+            ]
+          ],
+          "wallId": "g-d-living"
+        },
+        {
+          "polygon": [
+            [
+              24.1,
+              -0.1
+            ],
+            [
+              24.1,
+              14.1
+            ],
+            [
+              23.9,
+              13.9
+            ],
+            [
+              23.9,
+              0.1
+            ]
+          ],
+          "wallId": "g-east"
+        },
+        {
+          "polygon": [
+            [
+              0.1,
+              7.95
+            ],
+            [
+              23.9,
+              7.95
+            ],
+            [
+              23.9,
+              8.05
+            ],
+            [
+              0.1,
+              8.05
+            ]
+          ],
+          "wallId": "g-lobby-n"
+        },
+        {
+          "polygon": [
+            [
+              0.1,
+              5.95
+            ],
+            [
+              23.9,
+              5.95
+            ],
+            [
+              23.9,
+              6.05
+            ],
+            [
+              0.1,
+              6.05
+            ]
+          ],
+          "wallId": "g-lobby-s"
+        },
+        {
+          "polygon": [
+            [
+              24.1,
+              14.1
+            ],
+            [
+              -0.1,
+              14.1
+            ],
+            [
+              0.1,
+              13.9
+            ],
+            [
+              23.9,
+              13.9
+            ]
+          ],
+          "wallId": "g-north"
+        },
+        {
+          "polygon": [
+            [
+              12.05,
+              0.1
+            ],
+            [
+              12.05,
+              3.55
+            ],
+            [
+              12,
+              3.6
+            ],
+            [
+              11.95,
+              3.55
+            ],
+            [
+              11.95,
+              0.1
+            ]
+          ],
+          "wallId": "g-party-ab-1"
+        },
+        {
+          "polygon": [
+            [
+              12.05,
+              3.65
+            ],
+            [
+              12.05,
+              5.95
+            ],
+            [
+              11.95,
+              5.95
+            ],
+            [
+              11.95,
+              3.65
+            ],
+            [
+              12,
+              3.6
+            ]
+          ],
+          "wallId": "g-party-ab-2"
+        },
+        {
+          "polygon": [
+            [
+              9.05,
+              8.05
+            ],
+            [
+              9.05,
+              13.9
+            ],
+            [
+              8.95,
+              13.9
+            ],
+            [
+              8.95,
+              8.05
+            ]
+          ],
+          "wallId": "g-party-c-core"
+        },
+        {
+          "polygon": [
+            [
+              15.05,
+              8.05
+            ],
+            [
+              15.05,
+              13.9
+            ],
+            [
+              14.95,
+              13.9
+            ],
+            [
+              14.95,
+              8.05
+            ]
+          ],
+          "wallId": "g-party-core-d"
+        },
+        {
+          "polygon": [
+            [
+              -0.1,
+              -0.1
+            ],
+            [
+              24.1,
+              -0.1
+            ],
+            [
+              23.9,
+              0.1
+            ],
+            [
+              0.1,
+              0.1
+            ]
+          ],
+          "wallId": "g-south"
+        },
+        {
+          "polygon": [
+            [
+              -0.1,
+              14.1
+            ],
+            [
+              -0.1,
+              -0.1
+            ],
+            [
+              0.1,
+              0.1
+            ],
+            [
+              0.1,
+              13.9
+            ]
+          ],
+          "wallId": "g-west"
+        }
+      ]
+    },
+    "schedule": {
+      "efficiency": 0.9232,
+      "rows": [
+        {
+          "area": 11.27,
+          "label": "Flat GA bathroom",
+          "perimeter": 14.4,
+          "roomId": "g-a-bath"
+        },
+        {
+          "area": 16.905,
+          "label": "Flat GA bedroom",
+          "perimeter": 16.7,
+          "roomId": "g-a-bed"
+        },
+        {
+          "area": 40.0725,
+          "label": "Flat GA living",
+          "perimeter": 25.4,
+          "roomId": "g-a-living"
+        },
+        {
+          "area": 11.27,
+          "label": "Flat GB bathroom",
+          "perimeter": 14.4,
+          "roomId": "g-b-bath"
+        },
+        {
+          "area": 16.905,
+          "label": "Flat GB bedroom",
+          "perimeter": 16.7,
+          "roomId": "g-b-bed"
+        },
+        {
+          "area": 40.0725,
+          "label": "Flat GB living",
+          "perimeter": 25.4,
+          "roomId": "g-b-living"
+        },
+        {
+          "area": 8.97,
+          "label": "Flat GC bathroom",
+          "perimeter": 12.4,
+          "roomId": "g-c-bath"
+        },
+        {
+          "area": 13.455,
+          "label": "Flat GC bedroom",
+          "perimeter": 14.7,
+          "roomId": "g-c-bed"
+        },
+        {
+          "area": 28.3725,
+          "label": "Flat GC living",
+          "perimeter": 21.4,
+          "roomId": "g-c-living"
+        },
+        {
+          "area": 8.97,
+          "label": "Flat GD bathroom",
+          "perimeter": 12.4,
+          "roomId": "g-d-bath"
+        },
+        {
+          "area": 13.455,
+          "label": "Flat GD bedroom",
+          "perimeter": 14.7,
+          "roomId": "g-d-bed"
+        },
+        {
+          "area": 28.3725,
+          "label": "Flat GD living",
+          "perimeter": 21.4,
+          "roomId": "g-d-living"
+        },
+        {
+          "area": 16.965,
+          "label": "Lift",
+          "perimeter": 17.5,
+          "roomId": "g-lift"
+        },
+        {
+          "area": 45.22,
+          "label": "Lift lobby",
+          "perimeter": 51.4,
+          "roomId": "g-lobby"
+        },
+        {
+          "area": 16.965,
+          "label": "Stair",
+          "perimeter": 17.5,
+          "roomId": "g-stair"
+        }
+      ],
+      "total": 317.24
+    }
+  },
+  {
+    "dims": [
+      {
+        "chain": 0,
+        "from": {
+          "offset": 0,
+          "wall": "t-east"
+        },
+        "to": {
+          "offset": 1.8,
+          "wall": "t-east"
+        },
+        "unit": "m",
+        "value": 1.8
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 1.8,
+          "wall": "t-east"
+        },
+        "to": {
+          "offset": 4.2,
+          "wall": "t-east"
+        },
+        "unit": "m",
+        "value": 2.4
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 4.2,
+          "wall": "t-east"
+        },
+        "to": {
+          "offset": 9.8,
+          "wall": "t-east"
+        },
+        "unit": "m",
+        "value": 5.6
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 9.8,
+          "wall": "t-east"
+        },
+        "to": {
+          "offset": 12.2,
+          "wall": "t-east"
+        },
+        "unit": "m",
+        "value": 2.4
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 12.2,
+          "wall": "t-east"
+        },
+        "to": {
+          "offset": 14,
+          "wall": "t-east"
+        },
+        "unit": "m",
+        "value": 1.8
+      },
+      {
+        "chain": 1,
+        "from": {
+          "offset": 0,
+          "wall": "t-east"
+        },
+        "to": {
+          "offset": 14,
+          "wall": "t-east"
+        },
+        "unit": "m",
+        "value": 14
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 0,
+          "wall": "t-north"
+        },
+        "to": {
+          "offset": 1.6,
+          "wall": "t-north"
+        },
+        "unit": "m",
+        "value": 1.6
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 1.6,
+          "wall": "t-north"
+        },
+        "to": {
+          "offset": 3.3,
+          "wall": "t-north"
+        },
+        "unit": "m",
+        "value": 1.7
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 3.3,
+          "wall": "t-north"
+        },
+        "to": {
+          "offset": 3.5,
+          "wall": "t-north"
+        },
+        "unit": "m",
+        "value": 0.2
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 3.5,
+          "wall": "t-north"
+        },
+        "to": {
+          "offset": 4.5,
+          "wall": "t-north"
+        },
+        "unit": "m",
+        "value": 1
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 4.5,
+          "wall": "t-north"
+        },
+        "to": {
+          "offset": 6.25,
+          "wall": "t-north"
+        },
+        "unit": "m",
+        "value": 1.75
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 6.25,
+          "wall": "t-north"
+        },
+        "to": {
+          "offset": 8.25,
+          "wall": "t-north"
+        },
+        "unit": "m",
+        "value": 2
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 8.25,
+          "wall": "t-north"
+        },
+        "to": {
+          "offset": 15.75,
+          "wall": "t-north"
+        },
+        "unit": "m",
+        "value": 7.5
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 15.75,
+          "wall": "t-north"
+        },
+        "to": {
+          "offset": 17.75,
+          "wall": "t-north"
+        },
+        "unit": "m",
+        "value": 2
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 17.75,
+          "wall": "t-north"
+        },
+        "to": {
+          "offset": 20.5,
+          "wall": "t-north"
+        },
+        "unit": "m",
+        "value": 2.75
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 20.5,
+          "wall": "t-north"
+        },
+        "to": {
+          "offset": 21.5,
+          "wall": "t-north"
+        },
+        "unit": "m",
+        "value": 1
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 21.5,
+          "wall": "t-north"
+        },
+        "to": {
+          "offset": 21.7,
+          "wall": "t-north"
+        },
+        "unit": "m",
+        "value": 0.2
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 21.7,
+          "wall": "t-north"
+        },
+        "to": {
+          "offset": 23.4,
+          "wall": "t-north"
+        },
+        "unit": "m",
+        "value": 1.7
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 23.4,
+          "wall": "t-north"
+        },
+        "to": {
+          "offset": 24,
+          "wall": "t-north"
+        },
+        "unit": "m",
+        "value": 0.6
+      },
+      {
+        "chain": 1,
+        "from": {
+          "offset": 0,
+          "wall": "t-north"
+        },
+        "to": {
+          "offset": 24,
+          "wall": "t-north"
+        },
+        "unit": "m",
+        "value": 24
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 0,
+          "wall": "t-south"
+        },
+        "to": {
+          "offset": 2.2,
+          "wall": "t-south"
+        },
+        "unit": "m",
+        "value": 2.2
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 2.2,
+          "wall": "t-south"
+        },
+        "to": {
+          "offset": 3.9,
+          "wall": "t-south"
+        },
+        "unit": "m",
+        "value": 1.7
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 3.9,
+          "wall": "t-south"
+        },
+        "to": {
+          "offset": 4.2,
+          "wall": "t-south"
+        },
+        "unit": "m",
+        "value": 0.3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 4.2,
+          "wall": "t-south"
+        },
+        "to": {
+          "offset": 5.2,
+          "wall": "t-south"
+        },
+        "unit": "m",
+        "value": 1
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 5.2,
+          "wall": "t-south"
+        },
+        "to": {
+          "offset": 8.5,
+          "wall": "t-south"
+        },
+        "unit": "m",
+        "value": 3.3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 8.5,
+          "wall": "t-south"
+        },
+        "to": {
+          "offset": 10.5,
+          "wall": "t-south"
+        },
+        "unit": "m",
+        "value": 2
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 10.5,
+          "wall": "t-south"
+        },
+        "to": {
+          "offset": 13.5,
+          "wall": "t-south"
+        },
+        "unit": "m",
+        "value": 3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 13.5,
+          "wall": "t-south"
+        },
+        "to": {
+          "offset": 15.5,
+          "wall": "t-south"
+        },
+        "unit": "m",
+        "value": 2
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 15.5,
+          "wall": "t-south"
+        },
+        "to": {
+          "offset": 18.8,
+          "wall": "t-south"
+        },
+        "unit": "m",
+        "value": 3.3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 18.8,
+          "wall": "t-south"
+        },
+        "to": {
+          "offset": 19.8,
+          "wall": "t-south"
+        },
+        "unit": "m",
+        "value": 1
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 19.8,
+          "wall": "t-south"
+        },
+        "to": {
+          "offset": 20,
+          "wall": "t-south"
+        },
+        "unit": "m",
+        "value": 0.2
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 20,
+          "wall": "t-south"
+        },
+        "to": {
+          "offset": 21.7,
+          "wall": "t-south"
+        },
+        "unit": "m",
+        "value": 1.7
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 21.7,
+          "wall": "t-south"
+        },
+        "to": {
+          "offset": 24,
+          "wall": "t-south"
+        },
+        "unit": "m",
+        "value": 2.3
+      },
+      {
+        "chain": 1,
+        "from": {
+          "offset": 0,
+          "wall": "t-south"
+        },
+        "to": {
+          "offset": 24,
+          "wall": "t-south"
+        },
+        "unit": "m",
+        "value": 24
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 0,
+          "wall": "t-west"
+        },
+        "to": {
+          "offset": 1.8,
+          "wall": "t-west"
+        },
+        "unit": "m",
+        "value": 1.8
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 1.8,
+          "wall": "t-west"
+        },
+        "to": {
+          "offset": 4.2,
+          "wall": "t-west"
+        },
+        "unit": "m",
+        "value": 2.4
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 4.2,
+          "wall": "t-west"
+        },
+        "to": {
+          "offset": 9.8,
+          "wall": "t-west"
+        },
+        "unit": "m",
+        "value": 5.6
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 9.8,
+          "wall": "t-west"
+        },
+        "to": {
+          "offset": 12.2,
+          "wall": "t-west"
+        },
+        "unit": "m",
+        "value": 2.4
+      },
+      {
+        "chain": 0,
+        "from": {
+          "offset": 12.2,
+          "wall": "t-west"
+        },
+        "to": {
+          "offset": 14,
+          "wall": "t-west"
+        },
+        "unit": "m",
+        "value": 1.8
+      },
+      {
+        "chain": 1,
+        "from": {
+          "offset": 0,
+          "wall": "t-west"
+        },
+        "to": {
+          "offset": 14,
+          "wall": "t-west"
+        },
+        "unit": "m",
+        "value": 14
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-a-bath",
+          "vertex": 0
+        },
+        "to": {
+          "room": "t-a-bath",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 4.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-a-bath",
+          "vertex": 1
+        },
+        "to": {
+          "room": "t-a-bath",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 2.3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-a-bed",
+          "vertex": 0
+        },
+        "to": {
+          "room": "t-a-bed",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 4.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-a-bed",
+          "vertex": 1
+        },
+        "to": {
+          "room": "t-a-bed",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 3.45
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-a-living",
+          "vertex": 0
+        },
+        "to": {
+          "room": "t-a-living",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 6.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-a-living",
+          "vertex": 1
+        },
+        "to": {
+          "room": "t-a-living",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 5.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-b-bath",
+          "vertex": 0
+        },
+        "to": {
+          "room": "t-b-bath",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 4.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-b-bath",
+          "vertex": 1
+        },
+        "to": {
+          "room": "t-b-bath",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 2.3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-b-bed",
+          "vertex": 0
+        },
+        "to": {
+          "room": "t-b-bed",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 4.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-b-bed",
+          "vertex": 1
+        },
+        "to": {
+          "room": "t-b-bed",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 3.45
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-b-living",
+          "vertex": 0
+        },
+        "to": {
+          "room": "t-b-living",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 6.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-b-living",
+          "vertex": 1
+        },
+        "to": {
+          "room": "t-b-living",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 5.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-c-bath",
+          "vertex": 0
+        },
+        "to": {
+          "room": "t-c-bath",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 3.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-c-bath",
+          "vertex": 1
+        },
+        "to": {
+          "room": "t-c-bath",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 2.3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-c-bed",
+          "vertex": 0
+        },
+        "to": {
+          "room": "t-c-bed",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 3.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-c-bed",
+          "vertex": 1
+        },
+        "to": {
+          "room": "t-c-bed",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 3.45
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-c-living",
+          "vertex": 1
+        },
+        "to": {
+          "room": "t-c-living",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 5.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-c-living",
+          "vertex": 0
+        },
+        "to": {
+          "room": "t-c-living",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 4.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-d-bath",
+          "vertex": 0
+        },
+        "to": {
+          "room": "t-d-bath",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 3.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-d-bath",
+          "vertex": 1
+        },
+        "to": {
+          "room": "t-d-bath",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 2.3
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-d-bed",
+          "vertex": 0
+        },
+        "to": {
+          "room": "t-d-bed",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 3.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-d-bed",
+          "vertex": 1
+        },
+        "to": {
+          "room": "t-d-bed",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 3.45
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-d-living",
+          "vertex": 1
+        },
+        "to": {
+          "room": "t-d-living",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 5.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-d-living",
+          "vertex": 0
+        },
+        "to": {
+          "room": "t-d-living",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 4.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-lift",
+          "vertex": 1
+        },
+        "to": {
+          "room": "t-lift",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 5.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-lift",
+          "vertex": 0
+        },
+        "to": {
+          "room": "t-lift",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 2.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-lobby",
+          "vertex": 0
+        },
+        "to": {
+          "room": "t-lobby",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 23.8
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-lobby",
+          "vertex": 1
+        },
+        "to": {
+          "room": "t-lobby",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 1.9
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-stair",
+          "vertex": 1
+        },
+        "to": {
+          "room": "t-stair",
+          "vertex": 2
+        },
+        "unit": "m",
+        "value": 5.85
+      },
+      {
+        "chain": 0,
+        "from": {
+          "room": "t-stair",
+          "vertex": 0
+        },
+        "to": {
+          "room": "t-stair",
+          "vertex": 1
+        },
+        "unit": "m",
+        "value": 2.9
+      }
+    ],
+    "layout": {
+      "balconies": [
+        {
+          "balconyId": "t-a-balcony",
+          "outward": [
+            0,
+            -1
+          ],
+          "polygon": [
+            [
+              2,
+              -0.1
+            ],
+            [
+              5.4,
+              -0.1
+            ],
+            [
+              5.4,
+              -1.6
+            ],
+            [
+              2,
+              -1.6
+            ]
+          ],
+          "walkable": [
+            [
+              2,
+              0
+            ],
+            [
+              5.4,
+              0
+            ],
+            [
+              5.4,
+              -1.6
+            ],
+            [
+              2,
+              -1.6
+            ]
+          ],
+          "wallId": "t-south"
+        },
+        {
+          "balconyId": "t-b-balcony",
+          "outward": [
+            0,
+            -1
+          ],
+          "polygon": [
+            [
+              18.6,
+              -0.1
+            ],
+            [
+              22,
+              -0.1
+            ],
+            [
+              22,
+              -1.6
+            ],
+            [
+              18.6,
+              -1.6
+            ]
+          ],
+          "walkable": [
+            [
+              18.6,
+              0
+            ],
+            [
+              22,
+              0
+            ],
+            [
+              22,
+              -1.6
+            ],
+            [
+              18.6,
+              -1.6
+            ]
+          ],
+          "wallId": "t-south"
+        },
+        {
+          "balconyId": "t-c-balcony",
+          "outward": [
+            0,
+            1
+          ],
+          "polygon": [
+            [
+              3.7,
+              14.1
+            ],
+            [
+              0.3,
+              14.1
+            ],
+            [
+              0.3,
+              15.6
+            ],
+            [
+              3.7,
+              15.6
+            ]
+          ],
+          "walkable": [
+            [
+              3.7,
+              14
+            ],
+            [
+              0.3,
+              14
+            ],
+            [
+              0.3,
+              15.6
+            ],
+            [
+              3.7,
+              15.6
+            ]
+          ],
+          "wallId": "t-north"
+        },
+        {
+          "balconyId": "t-d-balcony",
+          "outward": [
+            0,
+            1
+          ],
+          "polygon": [
+            [
+              22.6,
+              14.1
+            ],
+            [
+              19.2,
+              14.1
+            ],
+            [
+              19.2,
+              15.6
+            ],
+            [
+              22.6,
+              15.6
+            ]
+          ],
+          "walkable": [
+            [
+              22.6,
+              14
+            ],
+            [
+              19.2,
+              14
+            ],
+            [
+              19.2,
+              15.6
+            ],
+            [
+              22.6,
+              15.6
+            ]
+          ],
+          "wallId": "t-north"
+        }
+      ],
+      "footprint": [
+        [
+          [
+            -0.1,
+            -0.1
+          ],
+          [
+            -0.1,
+            14.1
+          ],
+          [
+            24.1,
+            14.1
+          ],
+          [
+            24.1,
+            -0.1
+          ]
+        ]
+      ],
+      "issues": [],
+      "joints": [
+        {
+          "at": [
+            0,
+            0
+          ],
+          "type": "L",
+          "wallIds": [
+            "t-south",
+            "t-west"
+          ]
+        },
+        {
+          "at": [
+            0,
+            6
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-lobby-s",
+            "t-west"
+          ]
+        },
+        {
+          "at": [
+            0,
+            8
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-lobby-n",
+            "t-west"
+          ]
+        },
+        {
+          "at": [
+            0,
+            14
+          ],
+          "type": "L",
+          "wallIds": [
+            "t-north",
+            "t-west"
+          ]
+        },
+        {
+          "at": [
+            5,
+            8
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-c-living",
+            "t-lobby-n"
+          ]
+        },
+        {
+          "at": [
+            5,
+            10.4
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-c-bath",
+            "t-c-living"
+          ]
+        },
+        {
+          "at": [
+            5,
+            14
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-c-living",
+            "t-north"
+          ]
+        },
+        {
+          "at": [
+            7,
+            0
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-a-living",
+            "t-south"
+          ]
+        },
+        {
+          "at": [
+            7,
+            3.6
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-a-bed",
+            "t-a-living"
+          ]
+        },
+        {
+          "at": [
+            7,
+            6
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-a-living",
+            "t-lobby-s"
+          ]
+        },
+        {
+          "at": [
+            9,
+            8
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-lobby-n",
+            "t-party-c-core"
+          ]
+        },
+        {
+          "at": [
+            9,
+            10.4
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-c-bath",
+            "t-party-c-core"
+          ]
+        },
+        {
+          "at": [
+            9,
+            14
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-north",
+            "t-party-c-core"
+          ]
+        },
+        {
+          "at": [
+            12,
+            0
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-party-ab-1",
+            "t-south"
+          ]
+        },
+        {
+          "at": [
+            12,
+            3.6
+          ],
+          "type": "X",
+          "wallIds": [
+            "t-a-bed",
+            "t-b-bed",
+            "t-party-ab-1",
+            "t-party-ab-2"
+          ]
+        },
+        {
+          "at": [
+            12,
+            6
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-lobby-s",
+            "t-party-ab-2"
+          ]
+        },
+        {
+          "at": [
+            12,
+            8
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-core",
+            "t-lobby-n"
+          ]
+        },
+        {
+          "at": [
+            12,
+            14
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-core",
+            "t-north"
+          ]
+        },
+        {
+          "at": [
+            15,
+            8
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-lobby-n",
+            "t-party-core-d"
+          ]
+        },
+        {
+          "at": [
+            15,
+            10.4
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-d-bath",
+            "t-party-core-d"
+          ]
+        },
+        {
+          "at": [
+            15,
+            14
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-north",
+            "t-party-core-d"
+          ]
+        },
+        {
+          "at": [
+            17,
+            0
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-b-living",
+            "t-south"
+          ]
+        },
+        {
+          "at": [
+            17,
+            3.6
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-b-bed",
+            "t-b-living"
+          ]
+        },
+        {
+          "at": [
+            17,
+            6
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-b-living",
+            "t-lobby-s"
+          ]
+        },
+        {
+          "at": [
+            19,
+            8
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-d-living",
+            "t-lobby-n"
+          ]
+        },
+        {
+          "at": [
+            19,
+            10.4
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-d-bath",
+            "t-d-living"
+          ]
+        },
+        {
+          "at": [
+            19,
+            14
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-d-living",
+            "t-north"
+          ]
+        },
+        {
+          "at": [
+            24,
+            0
+          ],
+          "type": "L",
+          "wallIds": [
+            "t-east",
+            "t-south"
+          ]
+        },
+        {
+          "at": [
+            24,
+            6
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-east",
+            "t-lobby-s"
+          ]
+        },
+        {
+          "at": [
+            24,
+            8
+          ],
+          "type": "T",
+          "wallIds": [
+            "t-east",
+            "t-lobby-n"
+          ]
+        },
+        {
+          "at": [
+            24,
+            14
+          ],
+          "type": "L",
+          "wallIds": [
+            "t-east",
+            "t-north"
+          ]
+        }
+      ],
+      "level": {
+        "balconies": [
+          {
+            "balconyId": "t-a-balcony",
+            "depth": 1.5,
+            "offset": 2,
+            "wallId": "t-south",
+            "width": 3.4
+          },
+          {
+            "balconyId": "t-b-balcony",
+            "depth": 1.5,
+            "offset": 18.6,
+            "wallId": "t-south",
+            "width": 3.4
+          },
+          {
+            "balconyId": "t-c-balcony",
+            "depth": 1.5,
+            "offset": 20.3,
+            "wallId": "t-north",
+            "width": 3.4
+          },
+          {
+            "balconyId": "t-d-balcony",
+            "depth": 1.5,
+            "offset": 1.4,
+            "wallId": "t-north",
+            "width": 3.4
+          }
+        ],
+        "elevation": 3,
+        "height": 3,
+        "levelId": "typical",
+        "name": "Typical floor",
+        "openings": [
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 2,
+            "openingId": "t-door-a-entry",
+            "swing": "out-left",
+            "wallId": "t-lobby-s",
+            "width": 0.95
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 20,
+            "openingId": "t-door-b-entry",
+            "swing": "out-left",
+            "wallId": "t-lobby-s",
+            "width": 0.95
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 2,
+            "openingId": "t-door-c-entry",
+            "swing": "in-left",
+            "wallId": "t-lobby-n",
+            "width": 0.95
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 10,
+            "openingId": "t-door-stair",
+            "swing": "in-left",
+            "wallId": "t-lobby-n",
+            "width": 0.95
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 13,
+            "openingId": "t-door-lift",
+            "swing": "in-left",
+            "wallId": "t-lobby-n",
+            "width": 0.95
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 20,
+            "openingId": "t-door-d-entry",
+            "swing": "in-left",
+            "wallId": "t-lobby-n",
+            "width": 0.95
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 1.5,
+            "openingId": "t-door-a-bed",
+            "swing": "out-left",
+            "wallId": "t-a-living",
+            "width": 0.9
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 4.4,
+            "openingId": "t-door-a-bath",
+            "swing": "out-left",
+            "wallId": "t-a-living",
+            "width": 0.8
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 1.5,
+            "openingId": "t-door-b-bed",
+            "swing": "in-left",
+            "wallId": "t-b-living",
+            "width": 0.9
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 4.4,
+            "openingId": "t-door-b-bath",
+            "swing": "in-left",
+            "wallId": "t-b-living",
+            "width": 0.8
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 0.8,
+            "openingId": "t-door-c-bath",
+            "swing": "out-left",
+            "wallId": "t-c-living",
+            "width": 0.8
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 3.6,
+            "openingId": "t-door-c-bed",
+            "swing": "out-left",
+            "wallId": "t-c-living",
+            "width": 0.9
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 0.8,
+            "openingId": "t-door-d-bath",
+            "swing": "in-left",
+            "wallId": "t-d-living",
+            "width": 0.8
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 3.6,
+            "openingId": "t-door-d-bed",
+            "swing": "in-left",
+            "wallId": "t-d-living",
+            "width": 0.9
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 2.2,
+            "openingId": "t-win-a-living",
+            "sillHeight": 0.75,
+            "wallId": "t-south",
+            "width": 1.7
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 4.2,
+            "openingId": "t-door-a-balcony",
+            "swing": "in-left",
+            "wallId": "t-south",
+            "width": 1
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 20,
+            "openingId": "t-win-b-living",
+            "sillHeight": 0.75,
+            "wallId": "t-south",
+            "width": 1.7
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 18.8,
+            "openingId": "t-door-b-balcony",
+            "swing": "in-right",
+            "wallId": "t-south",
+            "width": 1
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 1.6,
+            "openingId": "t-win-d-living",
+            "sillHeight": 0.75,
+            "wallId": "t-north",
+            "width": 1.7
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 3.5,
+            "openingId": "t-door-d-balcony",
+            "swing": "in-right",
+            "wallId": "t-north",
+            "width": 1
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 21.7,
+            "openingId": "t-win-c-living",
+            "sillHeight": 0.75,
+            "wallId": "t-north",
+            "width": 1.7
+          },
+          {
+            "height": 2.1,
+            "kind": "door",
+            "offset": 20.5,
+            "openingId": "t-door-c-balcony",
+            "swing": "in-left",
+            "wallId": "t-north",
+            "width": 1
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 8.5,
+            "openingId": "t-win-a-bed",
+            "sillHeight": 0.75,
+            "wallId": "t-south",
+            "width": 2
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 13.5,
+            "openingId": "t-win-b-bed",
+            "sillHeight": 0.75,
+            "wallId": "t-south",
+            "width": 2
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 6.25,
+            "openingId": "t-win-d-bed",
+            "sillHeight": 0.75,
+            "wallId": "t-north",
+            "width": 2
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 15.75,
+            "openingId": "t-win-c-bed",
+            "sillHeight": 0.75,
+            "wallId": "t-north",
+            "width": 2
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 9.8,
+            "openingId": "t-win-a-living-w",
+            "sillHeight": 0.75,
+            "wallId": "t-west",
+            "width": 2.4
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 1.8,
+            "openingId": "t-win-c-living-w",
+            "sillHeight": 0.75,
+            "wallId": "t-west",
+            "width": 2.4
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 1.8,
+            "openingId": "t-win-b-living-e",
+            "sillHeight": 0.75,
+            "wallId": "t-east",
+            "width": 2.4
+          },
+          {
+            "height": 1.5,
+            "kind": "window",
+            "offset": 9.8,
+            "openingId": "t-win-d-living-e",
+            "sillHeight": 0.75,
+            "wallId": "t-east",
+            "width": 2.4
+          }
+        ],
+        "repeat": {
+          "from": 1,
+          "to": 19
+        },
+        "rooms": [
+          {
+            "label": "Flat TA bathroom",
+            "polygon": [
+              [
+                7.05,
+                3.65
+              ],
+              [
+                11.95,
+                3.65
+              ],
+              [
+                11.95,
+                5.95
+              ],
+              [
+                7.05,
+                5.95
+              ]
+            ],
+            "roomId": "t-a-bath",
+            "type": "bathroom"
+          },
+          {
+            "label": "Flat TA bedroom",
+            "polygon": [
+              [
+                7.05,
+                0.1
+              ],
+              [
+                11.95,
+                0.1
+              ],
+              [
+                11.95,
+                3.55
+              ],
+              [
+                7.05,
+                3.55
+              ]
+            ],
+            "roomId": "t-a-bed",
+            "type": "bedroom"
+          },
+          {
+            "label": "Flat TA living",
+            "polygon": [
+              [
+                0.1,
+                0.1
+              ],
+              [
+                6.95,
+                0.1
+              ],
+              [
+                6.95,
+                5.95
+              ],
+              [
+                0.1,
+                5.95
+              ]
+            ],
+            "roomId": "t-a-living",
+            "type": "living"
+          },
+          {
+            "label": "Flat TB bathroom",
+            "polygon": [
+              [
+                12.05,
+                3.65
+              ],
+              [
+                16.95,
+                3.65
+              ],
+              [
+                16.95,
+                5.95
+              ],
+              [
+                12.05,
+                5.95
+              ]
+            ],
+            "roomId": "t-b-bath",
+            "type": "bathroom"
+          },
+          {
+            "label": "Flat TB bedroom",
+            "polygon": [
+              [
+                12.05,
+                0.1
+              ],
+              [
+                16.95,
+                0.1
+              ],
+              [
+                16.95,
+                3.55
+              ],
+              [
+                12.05,
+                3.55
+              ]
+            ],
+            "roomId": "t-b-bed",
+            "type": "bedroom"
+          },
+          {
+            "label": "Flat TB living",
+            "polygon": [
+              [
+                17.05,
+                0.1
+              ],
+              [
+                23.9,
+                0.1
+              ],
+              [
+                23.9,
+                5.95
+              ],
+              [
+                17.05,
+                5.95
+              ]
+            ],
+            "roomId": "t-b-living",
+            "type": "living"
+          },
+          {
+            "label": "Flat TC bathroom",
+            "polygon": [
+              [
+                5.05,
+                8.05
+              ],
+              [
+                8.95,
+                8.05
+              ],
+              [
+                8.95,
+                10.35
+              ],
+              [
+                5.05,
+                10.35
+              ]
+            ],
+            "roomId": "t-c-bath",
+            "type": "bathroom"
+          },
+          {
+            "label": "Flat TC bedroom",
+            "polygon": [
+              [
+                5.05,
+                10.45
+              ],
+              [
+                8.95,
+                10.45
+              ],
+              [
+                8.95,
+                13.9
+              ],
+              [
+                5.05,
+                13.9
+              ]
+            ],
+            "roomId": "t-c-bed",
+            "type": "bedroom"
+          },
+          {
+            "label": "Flat TC living",
+            "polygon": [
+              [
+                0.1,
+                8.05
+              ],
+              [
+                4.95,
+                8.05
+              ],
+              [
+                4.95,
+                13.9
+              ],
+              [
+                0.1,
+                13.9
+              ]
+            ],
+            "roomId": "t-c-living",
+            "type": "living"
+          },
+          {
+            "label": "Flat TD bathroom",
+            "polygon": [
+              [
+                15.05,
+                8.05
+              ],
+              [
+                18.95,
+                8.05
+              ],
+              [
+                18.95,
+                10.35
+              ],
+              [
+                15.05,
+                10.35
+              ]
+            ],
+            "roomId": "t-d-bath",
+            "type": "bathroom"
+          },
+          {
+            "label": "Flat TD bedroom",
+            "polygon": [
+              [
+                15.05,
+                10.45
+              ],
+              [
+                18.95,
+                10.45
+              ],
+              [
+                18.95,
+                13.9
+              ],
+              [
+                15.05,
+                13.9
+              ]
+            ],
+            "roomId": "t-d-bed",
+            "type": "bedroom"
+          },
+          {
+            "label": "Flat TD living",
+            "polygon": [
+              [
+                19.05,
+                8.05
+              ],
+              [
+                23.9,
+                8.05
+              ],
+              [
+                23.9,
+                13.9
+              ],
+              [
+                19.05,
+                13.9
+              ]
+            ],
+            "roomId": "t-d-living",
+            "type": "living"
+          },
+          {
+            "label": "Lift",
+            "polygon": [
+              [
+                12.05,
+                8.05
+              ],
+              [
+                14.95,
+                8.05
+              ],
+              [
+                14.95,
+                13.9
+              ],
+              [
+                12.05,
+                13.9
+              ]
+            ],
+            "roomId": "t-lift",
+            "type": "lift"
+          },
+          {
+            "label": "Lift lobby",
+            "polygon": [
+              [
+                0.1,
+                6.05
+              ],
+              [
+                23.9,
+                6.05
+              ],
+              [
+                23.9,
+                7.95
+              ],
+              [
+                0.1,
+                7.95
+              ]
+            ],
+            "roomId": "t-lobby",
+            "type": "lobby"
+          },
+          {
+            "label": "Stair",
+            "polygon": [
+              [
+                9.05,
+                8.05
+              ],
+              [
+                11.95,
+                8.05
+              ],
+              [
+                11.95,
+                13.9
+              ],
+              [
+                9.05,
+                13.9
+              ]
+            ],
+            "roomId": "t-stair",
+            "type": "stair"
+          }
+        ],
+        "walls": [
+          {
+            "end": [
+              24,
+              0
+            ],
+            "height": 3,
+            "start": [
+              0,
+              0
+            ],
+            "thickness": 0.2,
+            "type": "exterior",
+            "wallId": "t-south"
+          },
+          {
+            "end": [
+              24,
+              14
+            ],
+            "height": 3,
+            "start": [
+              24,
+              0
+            ],
+            "thickness": 0.2,
+            "type": "exterior",
+            "wallId": "t-east"
+          },
+          {
+            "end": [
+              0,
+              14
+            ],
+            "height": 3,
+            "start": [
+              24,
+              14
+            ],
+            "thickness": 0.2,
+            "type": "exterior",
+            "wallId": "t-north"
+          },
+          {
+            "end": [
+              0,
+              0
+            ],
+            "height": 3,
+            "start": [
+              0,
+              14
+            ],
+            "thickness": 0.2,
+            "type": "exterior",
+            "wallId": "t-west"
+          },
+          {
+            "end": [
+              24,
+              6
+            ],
+            "height": 3,
+            "start": [
+              0,
+              6
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "t-lobby-s"
+          },
+          {
+            "end": [
+              24,
+              8
+            ],
+            "height": 3,
+            "start": [
+              0,
+              8
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "t-lobby-n"
+          },
+          {
+            "end": [
+              12,
+              3.6
+            ],
+            "height": 3,
+            "start": [
+              12,
+              0
+            ],
+            "thickness": 0.1,
+            "type": "party",
+            "wallId": "t-party-ab-1"
+          },
+          {
+            "end": [
+              12,
+              6
+            ],
+            "height": 3,
+            "start": [
+              12,
+              3.6
+            ],
+            "thickness": 0.1,
+            "type": "party",
+            "wallId": "t-party-ab-2"
+          },
+          {
+            "end": [
+              7,
+              6
+            ],
+            "height": 3,
+            "start": [
+              7,
+              0
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "t-a-living"
+          },
+          {
+            "end": [
+              12,
+              3.6
+            ],
+            "height": 3,
+            "start": [
+              7,
+              3.6
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "t-a-bed"
+          },
+          {
+            "end": [
+              17,
+              6
+            ],
+            "height": 3,
+            "start": [
+              17,
+              0
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "t-b-living"
+          },
+          {
+            "end": [
+              17,
+              3.6
+            ],
+            "height": 3,
+            "start": [
+              12,
+              3.6
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "t-b-bed"
+          },
+          {
+            "end": [
+              5,
+              14
+            ],
+            "height": 3,
+            "start": [
+              5,
+              8
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "t-c-living"
+          },
+          {
+            "end": [
+              9,
+              10.4
+            ],
+            "height": 3,
+            "start": [
+              5,
+              10.4
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "t-c-bath"
+          },
+          {
+            "end": [
+              9,
+              14
+            ],
+            "height": 3,
+            "start": [
+              9,
+              8
+            ],
+            "thickness": 0.1,
+            "type": "party",
+            "wallId": "t-party-c-core"
+          },
+          {
+            "end": [
+              12,
+              14
+            ],
+            "height": 3,
+            "start": [
+              12,
+              8
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "t-core"
+          },
+          {
+            "end": [
+              15,
+              14
+            ],
+            "height": 3,
+            "start": [
+              15,
+              8
+            ],
+            "thickness": 0.1,
+            "type": "party",
+            "wallId": "t-party-core-d"
+          },
+          {
+            "end": [
+              19,
+              14
+            ],
+            "height": 3,
+            "start": [
+              19,
+              8
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "t-d-living"
+          },
+          {
+            "end": [
+              19,
+              10.4
+            ],
+            "height": 3,
+            "start": [
+              15,
+              10.4
+            ],
+            "thickness": 0.1,
+            "type": "interior",
+            "wallId": "t-d-bath"
+          }
+        ]
+      },
+      "openings": [
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 4.2,
+          "openingId": "t-door-a-balcony",
+          "swing": "in-left",
+          "wallId": "t-south",
+          "width": 1
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 4.4,
+          "openingId": "t-door-a-bath",
+          "swing": "out-left",
+          "wallId": "t-a-living",
+          "width": 0.8
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 1.5,
+          "openingId": "t-door-a-bed",
+          "swing": "out-left",
+          "wallId": "t-a-living",
+          "width": 0.9
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 2,
+          "openingId": "t-door-a-entry",
+          "swing": "out-left",
+          "wallId": "t-lobby-s",
+          "width": 0.95
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 18.8,
+          "openingId": "t-door-b-balcony",
+          "swing": "in-right",
+          "wallId": "t-south",
+          "width": 1
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 4.4,
+          "openingId": "t-door-b-bath",
+          "swing": "in-left",
+          "wallId": "t-b-living",
+          "width": 0.8
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 1.5,
+          "openingId": "t-door-b-bed",
+          "swing": "in-left",
+          "wallId": "t-b-living",
+          "width": 0.9
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 20,
+          "openingId": "t-door-b-entry",
+          "swing": "out-left",
+          "wallId": "t-lobby-s",
+          "width": 0.95
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 20.5,
+          "openingId": "t-door-c-balcony",
+          "swing": "in-left",
+          "wallId": "t-north",
+          "width": 1
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 0.8,
+          "openingId": "t-door-c-bath",
+          "swing": "out-left",
+          "wallId": "t-c-living",
+          "width": 0.8
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 3.6,
+          "openingId": "t-door-c-bed",
+          "swing": "out-left",
+          "wallId": "t-c-living",
+          "width": 0.9
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 2,
+          "openingId": "t-door-c-entry",
+          "swing": "in-left",
+          "wallId": "t-lobby-n",
+          "width": 0.95
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 3.5,
+          "openingId": "t-door-d-balcony",
+          "swing": "in-right",
+          "wallId": "t-north",
+          "width": 1
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 0.8,
+          "openingId": "t-door-d-bath",
+          "swing": "in-left",
+          "wallId": "t-d-living",
+          "width": 0.8
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 3.6,
+          "openingId": "t-door-d-bed",
+          "swing": "in-left",
+          "wallId": "t-d-living",
+          "width": 0.9
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 20,
+          "openingId": "t-door-d-entry",
+          "swing": "in-left",
+          "wallId": "t-lobby-n",
+          "width": 0.95
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 13,
+          "openingId": "t-door-lift",
+          "swing": "in-left",
+          "wallId": "t-lobby-n",
+          "width": 0.95
+        },
+        {
+          "height": 2.1,
+          "kind": "door",
+          "offset": 10,
+          "openingId": "t-door-stair",
+          "swing": "in-left",
+          "wallId": "t-lobby-n",
+          "width": 0.95
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 8.5,
+          "openingId": "t-win-a-bed",
+          "sillHeight": 0.75,
+          "wallId": "t-south",
+          "width": 2
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 2.2,
+          "openingId": "t-win-a-living",
+          "sillHeight": 0.75,
+          "wallId": "t-south",
+          "width": 1.7
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 9.8,
+          "openingId": "t-win-a-living-w",
+          "sillHeight": 0.75,
+          "wallId": "t-west",
+          "width": 2.4
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 13.5,
+          "openingId": "t-win-b-bed",
+          "sillHeight": 0.75,
+          "wallId": "t-south",
+          "width": 2
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 20,
+          "openingId": "t-win-b-living",
+          "sillHeight": 0.75,
+          "wallId": "t-south",
+          "width": 1.7
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 1.8,
+          "openingId": "t-win-b-living-e",
+          "sillHeight": 0.75,
+          "wallId": "t-east",
+          "width": 2.4
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 15.75,
+          "openingId": "t-win-c-bed",
+          "sillHeight": 0.75,
+          "wallId": "t-north",
+          "width": 2
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 21.7,
+          "openingId": "t-win-c-living",
+          "sillHeight": 0.75,
+          "wallId": "t-north",
+          "width": 1.7
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 1.8,
+          "openingId": "t-win-c-living-w",
+          "sillHeight": 0.75,
+          "wallId": "t-west",
+          "width": 2.4
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 6.25,
+          "openingId": "t-win-d-bed",
+          "sillHeight": 0.75,
+          "wallId": "t-north",
+          "width": 2
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 1.6,
+          "openingId": "t-win-d-living",
+          "sillHeight": 0.75,
+          "wallId": "t-north",
+          "width": 1.7
+        },
+        {
+          "height": 1.5,
+          "kind": "window",
+          "offset": 9.8,
+          "openingId": "t-win-d-living-e",
+          "sillHeight": 0.75,
+          "wallId": "t-east",
+          "width": 2.4
+        }
+      ],
+      "rooms": [
+        {
+          "label": "Flat TA bathroom",
+          "polygon": [
+            [
+              7.05,
+              3.65
+            ],
+            [
+              11.95,
+              3.65
+            ],
+            [
+              11.95,
+              5.95
+            ],
+            [
+              7.05,
+              5.95
+            ]
+          ],
+          "roomId": "t-a-bath",
+          "type": "bathroom"
+        },
+        {
+          "label": "Flat TA bedroom",
+          "polygon": [
+            [
+              7.05,
+              0.1
+            ],
+            [
+              11.95,
+              0.1
+            ],
+            [
+              11.95,
+              3.55
+            ],
+            [
+              7.05,
+              3.55
+            ]
+          ],
+          "roomId": "t-a-bed",
+          "type": "bedroom"
+        },
+        {
+          "label": "Flat TA living",
+          "polygon": [
+            [
+              0.1,
+              0.1
+            ],
+            [
+              6.95,
+              0.1
+            ],
+            [
+              6.95,
+              5.95
+            ],
+            [
+              0.1,
+              5.95
+            ]
+          ],
+          "roomId": "t-a-living",
+          "type": "living"
+        },
+        {
+          "label": "Flat TB bathroom",
+          "polygon": [
+            [
+              12.05,
+              3.65
+            ],
+            [
+              16.95,
+              3.65
+            ],
+            [
+              16.95,
+              5.95
+            ],
+            [
+              12.05,
+              5.95
+            ]
+          ],
+          "roomId": "t-b-bath",
+          "type": "bathroom"
+        },
+        {
+          "label": "Flat TB bedroom",
+          "polygon": [
+            [
+              12.05,
+              0.1
+            ],
+            [
+              16.95,
+              0.1
+            ],
+            [
+              16.95,
+              3.55
+            ],
+            [
+              12.05,
+              3.55
+            ]
+          ],
+          "roomId": "t-b-bed",
+          "type": "bedroom"
+        },
+        {
+          "label": "Flat TB living",
+          "polygon": [
+            [
+              17.05,
+              0.1
+            ],
+            [
+              23.9,
+              0.1
+            ],
+            [
+              23.9,
+              5.95
+            ],
+            [
+              17.05,
+              5.95
+            ]
+          ],
+          "roomId": "t-b-living",
+          "type": "living"
+        },
+        {
+          "label": "Flat TC bathroom",
+          "polygon": [
+            [
+              5.05,
+              8.05
+            ],
+            [
+              8.95,
+              8.05
+            ],
+            [
+              8.95,
+              10.35
+            ],
+            [
+              5.05,
+              10.35
+            ]
+          ],
+          "roomId": "t-c-bath",
+          "type": "bathroom"
+        },
+        {
+          "label": "Flat TC bedroom",
+          "polygon": [
+            [
+              5.05,
+              10.45
+            ],
+            [
+              8.95,
+              10.45
+            ],
+            [
+              8.95,
+              13.9
+            ],
+            [
+              5.05,
+              13.9
+            ]
+          ],
+          "roomId": "t-c-bed",
+          "type": "bedroom"
+        },
+        {
+          "label": "Flat TC living",
+          "polygon": [
+            [
+              0.1,
+              8.05
+            ],
+            [
+              4.95,
+              8.05
+            ],
+            [
+              4.95,
+              13.9
+            ],
+            [
+              0.1,
+              13.9
+            ]
+          ],
+          "roomId": "t-c-living",
+          "type": "living"
+        },
+        {
+          "label": "Flat TD bathroom",
+          "polygon": [
+            [
+              15.05,
+              8.05
+            ],
+            [
+              18.95,
+              8.05
+            ],
+            [
+              18.95,
+              10.35
+            ],
+            [
+              15.05,
+              10.35
+            ]
+          ],
+          "roomId": "t-d-bath",
+          "type": "bathroom"
+        },
+        {
+          "label": "Flat TD bedroom",
+          "polygon": [
+            [
+              15.05,
+              10.45
+            ],
+            [
+              18.95,
+              10.45
+            ],
+            [
+              18.95,
+              13.9
+            ],
+            [
+              15.05,
+              13.9
+            ]
+          ],
+          "roomId": "t-d-bed",
+          "type": "bedroom"
+        },
+        {
+          "label": "Flat TD living",
+          "polygon": [
+            [
+              19.05,
+              8.05
+            ],
+            [
+              23.9,
+              8.05
+            ],
+            [
+              23.9,
+              13.9
+            ],
+            [
+              19.05,
+              13.9
+            ]
+          ],
+          "roomId": "t-d-living",
+          "type": "living"
+        },
+        {
+          "label": "Lift",
+          "polygon": [
+            [
+              12.05,
+              8.05
+            ],
+            [
+              14.95,
+              8.05
+            ],
+            [
+              14.95,
+              13.9
+            ],
+            [
+              12.05,
+              13.9
+            ]
+          ],
+          "roomId": "t-lift",
+          "type": "lift"
+        },
+        {
+          "label": "Lift lobby",
+          "polygon": [
+            [
+              0.1,
+              6.05
+            ],
+            [
+              23.9,
+              6.05
+            ],
+            [
+              23.9,
+              7.95
+            ],
+            [
+              0.1,
+              7.95
+            ]
+          ],
+          "roomId": "t-lobby",
+          "type": "lobby"
+        },
+        {
+          "label": "Stair",
+          "polygon": [
+            [
+              9.05,
+              8.05
+            ],
+            [
+              11.95,
+              8.05
+            ],
+            [
+              11.95,
+              13.9
+            ],
+            [
+              9.05,
+              13.9
+            ]
+          ],
+          "roomId": "t-stair",
+          "type": "stair"
+        }
+      ],
+      "specId": "01J00000000000000000000006",
+      "unassigned": [],
+      "wallPolys": [
+        {
+          "polygon": [
+            [
+              7.05,
+              3.55
+            ],
+            [
+              11.95,
+              3.55
+            ],
+            [
+              12,
+              3.6
+            ],
+            [
+              11.95,
+              3.65
+            ],
+            [
+              7.05,
+              3.65
+            ]
+          ],
+          "wallId": "t-a-bed"
+        },
+        {
+          "polygon": [
+            [
+              7.05,
+              0.1
+            ],
+            [
+              7.05,
+              5.95
+            ],
+            [
+              6.95,
+              5.95
+            ],
+            [
+              6.95,
+              0.1
+            ]
+          ],
+          "wallId": "t-a-living"
+        },
+        {
+          "polygon": [
+            [
+              12.05,
+              3.55
+            ],
+            [
+              16.95,
+              3.55
+            ],
+            [
+              16.95,
+              3.65
+            ],
+            [
+              12.05,
+              3.65
+            ],
+            [
+              12,
+              3.6
+            ]
+          ],
+          "wallId": "t-b-bed"
+        },
+        {
+          "polygon": [
+            [
+              17.05,
+              0.1
+            ],
+            [
+              17.05,
+              5.95
+            ],
+            [
+              16.95,
+              5.95
+            ],
+            [
+              16.95,
+              0.1
+            ]
+          ],
+          "wallId": "t-b-living"
+        },
+        {
+          "polygon": [
+            [
+              5.05,
+              10.35
+            ],
+            [
+              8.95,
+              10.35
+            ],
+            [
+              8.95,
+              10.45
+            ],
+            [
+              5.05,
+              10.45
+            ]
+          ],
+          "wallId": "t-c-bath"
+        },
+        {
+          "polygon": [
+            [
+              5.05,
+              8.05
+            ],
+            [
+              5.05,
+              13.9
+            ],
+            [
+              4.95,
+              13.9
+            ],
+            [
+              4.95,
+              8.05
+            ]
+          ],
+          "wallId": "t-c-living"
+        },
+        {
+          "polygon": [
+            [
+              12.05,
+              8.05
+            ],
+            [
+              12.05,
+              13.9
+            ],
+            [
+              11.95,
+              13.9
+            ],
+            [
+              11.95,
+              8.05
+            ]
+          ],
+          "wallId": "t-core"
+        },
+        {
+          "polygon": [
+            [
+              15.05,
+              10.35
+            ],
+            [
+              18.95,
+              10.35
+            ],
+            [
+              18.95,
+              10.45
+            ],
+            [
+              15.05,
+              10.45
+            ]
+          ],
+          "wallId": "t-d-bath"
+        },
+        {
+          "polygon": [
+            [
+              19.05,
+              8.05
+            ],
+            [
+              19.05,
+              13.9
+            ],
+            [
+              18.95,
+              13.9
+            ],
+            [
+              18.95,
+              8.05
+            ]
+          ],
+          "wallId": "t-d-living"
+        },
+        {
+          "polygon": [
+            [
+              24.1,
+              -0.1
+            ],
+            [
+              24.1,
+              14.1
+            ],
+            [
+              23.9,
+              13.9
+            ],
+            [
+              23.9,
+              0.1
+            ]
+          ],
+          "wallId": "t-east"
+        },
+        {
+          "polygon": [
+            [
+              0.1,
+              7.95
+            ],
+            [
+              23.9,
+              7.95
+            ],
+            [
+              23.9,
+              8.05
+            ],
+            [
+              0.1,
+              8.05
+            ]
+          ],
+          "wallId": "t-lobby-n"
+        },
+        {
+          "polygon": [
+            [
+              0.1,
+              5.95
+            ],
+            [
+              23.9,
+              5.95
+            ],
+            [
+              23.9,
+              6.05
+            ],
+            [
+              0.1,
+              6.05
+            ]
+          ],
+          "wallId": "t-lobby-s"
+        },
+        {
+          "polygon": [
+            [
+              24.1,
+              14.1
+            ],
+            [
+              -0.1,
+              14.1
+            ],
+            [
+              0.1,
+              13.9
+            ],
+            [
+              23.9,
+              13.9
+            ]
+          ],
+          "wallId": "t-north"
+        },
+        {
+          "polygon": [
+            [
+              12.05,
+              0.1
+            ],
+            [
+              12.05,
+              3.55
+            ],
+            [
+              12,
+              3.6
+            ],
+            [
+              11.95,
+              3.55
+            ],
+            [
+              11.95,
+              0.1
+            ]
+          ],
+          "wallId": "t-party-ab-1"
+        },
+        {
+          "polygon": [
+            [
+              12.05,
+              3.65
+            ],
+            [
+              12.05,
+              5.95
+            ],
+            [
+              11.95,
+              5.95
+            ],
+            [
+              11.95,
+              3.65
+            ],
+            [
+              12,
+              3.6
+            ]
+          ],
+          "wallId": "t-party-ab-2"
+        },
+        {
+          "polygon": [
+            [
+              9.05,
+              8.05
+            ],
+            [
+              9.05,
+              13.9
+            ],
+            [
+              8.95,
+              13.9
+            ],
+            [
+              8.95,
+              8.05
+            ]
+          ],
+          "wallId": "t-party-c-core"
+        },
+        {
+          "polygon": [
+            [
+              15.05,
+              8.05
+            ],
+            [
+              15.05,
+              13.9
+            ],
+            [
+              14.95,
+              13.9
+            ],
+            [
+              14.95,
+              8.05
+            ]
+          ],
+          "wallId": "t-party-core-d"
+        },
+        {
+          "polygon": [
+            [
+              -0.1,
+              -0.1
+            ],
+            [
+              24.1,
+              -0.1
+            ],
+            [
+              23.9,
+              0.1
+            ],
+            [
+              0.1,
+              0.1
+            ]
+          ],
+          "wallId": "t-south"
+        },
+        {
+          "polygon": [
+            [
+              -0.1,
+              14.1
+            ],
+            [
+              -0.1,
+              -0.1
+            ],
+            [
+              0.1,
+              0.1
+            ],
+            [
+              0.1,
+              13.9
+            ]
+          ],
+          "wallId": "t-west"
+        }
+      ]
+    },
+    "schedule": {
+      "efficiency": 0.9232,
+      "rows": [
+        {
+          "area": 11.27,
+          "label": "Flat TA bathroom",
+          "perimeter": 14.4,
+          "roomId": "t-a-bath"
+        },
+        {
+          "area": 16.905,
+          "label": "Flat TA bedroom",
+          "perimeter": 16.7,
+          "roomId": "t-a-bed"
+        },
+        {
+          "area": 40.0725,
+          "label": "Flat TA living",
+          "perimeter": 25.4,
+          "roomId": "t-a-living"
+        },
+        {
+          "area": 11.27,
+          "label": "Flat TB bathroom",
+          "perimeter": 14.4,
+          "roomId": "t-b-bath"
+        },
+        {
+          "area": 16.905,
+          "label": "Flat TB bedroom",
+          "perimeter": 16.7,
+          "roomId": "t-b-bed"
+        },
+        {
+          "area": 40.0725,
+          "label": "Flat TB living",
+          "perimeter": 25.4,
+          "roomId": "t-b-living"
+        },
+        {
+          "area": 8.97,
+          "label": "Flat TC bathroom",
+          "perimeter": 12.4,
+          "roomId": "t-c-bath"
+        },
+        {
+          "area": 13.455,
+          "label": "Flat TC bedroom",
+          "perimeter": 14.7,
+          "roomId": "t-c-bed"
+        },
+        {
+          "area": 28.3725,
+          "label": "Flat TC living",
+          "perimeter": 21.4,
+          "roomId": "t-c-living"
+        },
+        {
+          "area": 8.97,
+          "label": "Flat TD bathroom",
+          "perimeter": 12.4,
+          "roomId": "t-d-bath"
+        },
+        {
+          "area": 13.455,
+          "label": "Flat TD bedroom",
+          "perimeter": 14.7,
+          "roomId": "t-d-bed"
+        },
+        {
+          "area": 28.3725,
+          "label": "Flat TD living",
+          "perimeter": 21.4,
+          "roomId": "t-d-living"
+        },
+        {
+          "area": 16.965,
+          "label": "Lift",
+          "perimeter": 17.5,
+          "roomId": "t-lift"
+        },
+        {
+          "area": 45.22,
+          "label": "Lift lobby",
+          "perimeter": 51.4,
+          "roomId": "t-lobby"
+        },
+        {
+          "area": 16.965,
+          "label": "Stair",
+          "perimeter": 17.5,
+          "roomId": "t-stair"
+        }
+      ],
+      "total": 317.24
+    }
+  }
+]

@@ -14,7 +14,7 @@ const MAX_RESULT_CHARS = 20000;
 const HISTORY_MESSAGES = 16;
 
 /** Filled in by the server, so a model cannot aim a tool at another project or pricing table. */
-const HIDDEN_INPUTS = new Set(['spec', 'specId', 'issues', 'draco', 'pricingTableId', 'units', 'constraints', 'logoDataUrl', 'callToAction', 'furnish', 'targetBuyer', 'goal']);
+const HIDDEN_INPUTS = new Set(['spec', 'specId', 'issues', 'draco', 'pricingTableId', 'units', 'constraints', 'logoDataUrl', 'callToAction', 'furnish', 'targetBuyer', 'goal', 'buildingId']);
 /** These tools start from what the user has saved for the project's marketing. */
 const USES_MARKETING_DEFAULTS = new Set(['create_marketing', 'compose_video', 'create_pictures']);
 /** The app's own Edit tab replaces this link, which is for outside clients. */
@@ -289,7 +289,7 @@ export async function runAgent(opts: {
     messages.push({
       role: 'assistant',
       content: reply.content || null,
-      tool_calls: reply.toolCalls.map((call) => ({ id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.arguments } })),
+      tool_calls: reply.toolCalls.map((call) => ({ id: call.id, type: 'function' as const, function: { name: call.name, arguments: call.arguments }, ...(call.extra !== undefined ? { extra_content: call.extra } : {}) })),
     });
 
     for (const call of reply.toolCalls) {

@@ -2,8 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defaultFurnishing, localItem } from '@openarch3d/assets';
-import { compilePlan, convexOverlap, doorGeometry } from '@openarch3d/compiler-2d';
-import { SpecError, type BuildingSpec } from '@openarch3d/spec';
+import { compilePlan, convexOverlap, doorGeometry, specIdOf } from '@openarch3d/compiler-2d';
+import { buildingSpec, parseSpec, SpecError, storeyCount, storeys, type BuildingSpec } from '@openarch3d/spec';
 import { validateBytes } from 'gltf-validator';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -26,7 +26,7 @@ import {
 
 const EXAMPLES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples');
 const fixtures = readdirSync(EXAMPLES, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
-const load = (name: string): BuildingSpec => JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'));
+const load = (name: string): BuildingSpec => buildingSpec(parseSpec(JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'))));
 const scene = (name: string): SceneGraph => {
   const spec = load(name);
   return buildBuilding(spec, compilePlan(spec));
@@ -39,9 +39,11 @@ describe('F-040 scene graph', () => {
   it('fixture 02 has the expected node count', () => {
     const spec = load('02-1br-55m2');
     const layout = compilePlan(spec)[0]!;
-    // Walls, openings, and a floor and a ceiling for each room.
-    const expected = layout.wallPolys.length + layout.openings.length + layout.rooms.length * 2;
-    expect(expected).toBe(7 + 7 + 8);
+    const exterior = spec.levels[0]!.walls.filter((wall) => wall.type === 'exterior').length;
+    // Each wall, with its outside face apart on an exterior wall; each opening and its frame; a
+    // floor and a ceiling for each room; and the roof, parapet and plinth.
+    const expected = layout.wallPolys.length + exterior + layout.openings.length * 2 + layout.rooms.length * 2 + 3;
+    expect(expected).toBe(7 + 4 + 14 + 8 + 3);
     expect(sceneStats(scene('02-1br-55m2')).nodes).toBe(expected);
   });
 
@@ -51,10 +53,14 @@ describe('F-040 scene graph', () => {
     const walls = new Set(spec.levels.flatMap((l) => l.walls.map((w) => w.wallId)));
     const openings = new Set(spec.levels.flatMap((l) => l.openings.map((o) => o.openingId)));
     const rooms = new Set(spec.program.rooms.map((r) => r.roomId));
+    const levels = new Set(spec.levels.map((l) => l.levelId));
+    const balconies = new Set(spec.levels.flatMap((l) => (l.balconies ?? []).map((b) => b.balconyId)));
+    const byKind: Record<string, Set<string>> = { wall: walls, opening: openings, level: levels, balcony: balconies };
     for (const n of s.nodes) {
       const [kind, id] = n.specRef.split(':') as [string, string];
-      const known = kind === 'wall' ? walls : kind === 'opening' ? openings : rooms;
-      expect(known.has(id), n.specRef).toBe(true);
+      const known = byKind[kind] ?? rooms;
+      // A copy of a repeated level (F-154) names the same entity, with the storey after "@".
+      expect(known.has(specIdOf(id)), n.specRef).toBe(true);
     }
     for (const wallId of walls) expect(s.nodes.some((n) => n.specRef === `wall:${wallId}`), wallId).toBe(true);
   });
@@ -83,8 +89,14 @@ describe('F-040 scene graph', () => {
 
 describe('F-041 opening cutouts', () => {
   it.each(fixtures)('%s: every mesh is manifold', (name) => {
-    for (const n of scene(name).nodes) {
-      expect(validateManifold(n.mesh), n.id).toEqual({ ok: true, badEdges: 0 });
+    const nodes = scene(name).nodes;
+    for (const n of nodes) {
+      if (/:b(@\d+)?$/.test(n.id)) continue;
+      // A wall whose faces differ is two nodes over one set of vertices; together they close.
+      const bId = n.id.replace(/(@\d+)?$/, ':b$1');
+      const b = nodes.find((other) => other.id === bId);
+      const mesh = b ? { positions: n.mesh.positions, indices: [...n.mesh.indices, ...b.mesh.indices] } : n.mesh;
+      expect(validateManifold(mesh), n.id).toEqual({ ok: true, badEdges: 0 });
     }
   });
 
@@ -232,9 +244,10 @@ describe('F-044 colliders', () => {
   it.each(fixtures)('%s: one wall collider per wall, and one door collider per door', (name) => {
     const spec = load(name);
     const colliders = extractColliders(scene(name));
-    expect(colliders.walls).toHaveLength(spec.levels.flatMap((l) => l.walls).length);
-    expect(colliders.doors).toHaveLength(spec.levels.flatMap((l) => l.openings).filter((o) => o.kind === 'door').length);
-    expect(colliders.bounds).toHaveLength(spec.levels.length);
+    // Every storey of a repeated level (F-154) has its own colliders.
+    expect(colliders.walls).toHaveLength(spec.levels.flatMap((l) => l.walls.map(() => storeyCount(l))).reduce((a, b) => a + b, 0));
+    expect(colliders.doors).toHaveLength(spec.levels.flatMap((l) => l.openings.filter((o) => o.kind === 'door').map(() => storeyCount(l))).reduce((a, b) => a + b, 0));
+    expect(colliders.bounds).toHaveLength(storeys(spec.levels).length);
   });
 
   it('leaves doorways open and windows solid', () => {
@@ -364,5 +377,72 @@ describe('F-045 furniture', () => {
     const room = layout.rooms.find((r) => r.roomId === 'master')!;
     const items = defaultFurnishing('bedroom').map(localItem);
     expect(placeFurniture(room, items, { layout })).toEqual(placeFurniture(room, items, { layout }));
+  });
+});
+
+describe('a model that reads as a real building', () => {
+  const ys = (mesh: { positions: number[] }) => mesh.positions.filter((_, i) => i % 3 === 1);
+
+  it('builds a stair you could climb, up to the floor above and no further', () => {
+    const duplex = scene('04-duplex-180m2');
+    const treads = node(duplex, 'stair:stair');
+    expect(treads.group).toBe('fixtures');
+    // Risers of at most 175 mm: the last tread is one riser under the floor above.
+    expect(Math.max(...ys(treads.mesh))).toBeGreaterThan(3 - 0.176);
+    expect(Math.max(...ys(treads.mesh))).toBeLessThan(3);
+    expect(Math.min(...ys(treads.mesh))).toBeCloseTo(0, 5);
+    expect(node(duplex, 'stair:stair:rail')).toBeDefined();
+    // The upper stair room is where you arrive: nothing climbs out of it.
+    expect(duplex.nodes.some((n) => n.id.startsWith('stair:stair-upper'))).toBe(false);
+  });
+
+  it('gives every storey of a tower a stair but the top one', () => {
+    const tower = scene('06-tower-20-storeys');
+    const stairs = tower.nodes.filter((n) => /^stair:[^:]+$/.test(n.id.replace(/@\d+$/, '')));
+    expect(stairs).toHaveLength(19);
+    expect(tower.nodes.some((n) => n.id === 'stair:t-stair@19')).toBe(false);
+  });
+
+  it('renders the outside face of exterior walls, and frames every door and window', () => {
+    const spec = load('03-2br-90m2');
+    const s = scene('03-2br-90m2');
+    for (const opening of spec.levels.flatMap((l) => l.openings)) expect(node(s, `frame:${opening.openingId}`), opening.openingId).toBeDefined();
+    expect(s.nodes.filter((n) => n.material === 'plaster-facade' && n.id.startsWith('wall:')).length).toBe(spec.levels[0]!.walls.filter((w) => w.type === 'exterior').length);
+  });
+
+  it('puts a roof and parapet on top, a plinth below, and a band at each floor above the ground', () => {
+    const tower = scene('06-tower-20-storeys');
+    const top = Math.max(...ys(node(tower, 'parapet:typical@19').mesh));
+    expect(top).toBeCloseTo(60 + 0.2 + 0.9, 3);
+    expect(Math.min(...ys(node(tower, 'plinth:ground').mesh))).toBeCloseTo(-0.45, 5);
+    expect(tower.nodes.filter((n) => n.id.startsWith('band:'))).toHaveLength(19);
+    // One storey's ceiling stays under the roof slab, so neither shows through the other.
+    const ceiling = Math.max(...ys(node(tower, 'ceiling:t-a-living@19').mesh)) + node(tower, 'ceiling:t-a-living@19').translation[1];
+    expect(ceiling).toBeLessThan(Math.min(...ys(node(tower, 'roof:typical@19').mesh)));
+  });
+
+  it('gives lift doors brushed steel', () => {
+    const tower = scene('06-tower-20-storeys');
+    expect(node(tower, 'door:t-door-lift').material).toBe('steel-lift');
+    expect(node(tower, 'door:t-door-stair').material).toBe('door-timber');
+  });
+
+  it('furnishes a repeated level alike on every storey, sharing its meshes', () => {
+    const spec = load('06-tower-20-storeys');
+    const layouts = compilePlan(spec);
+    const layout = layouts.find((l) => l.level.levelId === 'typical')!;
+    const room = layout.rooms.find((r) => r.roomId === 't-a-bed')!;
+    const items = defaultFurnishing('bedroom').map(localItem);
+    const { placed } = placeFurniture(room, items, { layout });
+    const s = addFurniture(buildBuilding(spec, layouts), room.roomId, 'typical', placed, items);
+    const beds = s.nodes.filter((n) => n.group === 'furniture' && n.specRef === 'furniture:bed.double');
+    const storeysWithBed = new Set(beds.map((n) => n.levelId));
+    expect(storeysWithBed.size).toBe(19);
+    const first = beds.filter((n) => n.levelId === 'typical');
+    const copy = beds.filter((n) => n.levelId === 'typical@7');
+    expect(copy.map((n) => n.mesh)).toEqual(first.map((n) => n.mesh));
+    expect(copy[0]!.mesh).toBe(first[0]!.mesh);
+    expect(copy[0]!.translation[1] - first[0]!.translation[1]).toBeCloseTo(18, 5);
+    expect(s.furniture!.filter((box) => box.levelId === 'typical@7')).toHaveLength(s.furniture!.filter((box) => box.levelId === 'typical').length);
   });
 });

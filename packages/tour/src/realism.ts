@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -21,6 +22,11 @@ export interface RealismOptions {
   fans?: THREE.Vector3[];
   /** Specks of dust drifting around the camera, for walking views. */
   dust?: boolean;
+  /**
+   * Where ceiling lights are, in world coordinates, one per room. The nearest few shine. A room
+   * with a pendant already has its fitting, so `fitting` is false there and only the light is added.
+   */
+  lamps?: { at: THREE.Vector3; fitting: boolean }[];
 }
 
 export interface Realism {
@@ -48,6 +54,26 @@ const SLOW_FRAME_SECONDS = 1 / 22;
 const SLOW_FRAME_WINDOW = 20;
 const SHADOW_REFRESH_SECONDS = 0.5;
 const SUN_ELEVATION = 0.72;
+/** A building wider or taller than this gets sharp shadows near the viewer instead of blurred ones over all of it. */
+const TIGHT_SHADOW_RADIUS = 18;
+const TIGHT_SHADOW_EXTENT = 14;
+const SHADOW_MOVE = 3;
+const LAMP_LIGHTS_DESKTOP = 4;
+const LAMP_LIGHTS_MOBILE = 2;
+/** How far the viewer walks before the light around them is captured again. */
+const PROBE_MOVE = 1.2;
+/** A second capture a moment later adds light that bounced twice. */
+const PROBE_SETTLE_SECONDS = 0.35;
+/** Light that has bounced once more counts for less, as paint and floors absorb some of it. */
+const BOUNCE = 0.5;
+const CAPTURED_LIGHT = 1.05;
+/** The most a floor of this kind may scatter, so it shows a soft reflection of the windows. */
+/** How far paving runs out from the walls, in metres. */
+const PAVING = 4;
+/** Seen from outside in daylight, glass mostly mirrors the sky, and the rooms behind it look dark. */
+const GLASS_INSIDE = { opacity: 0.14, color: 0xbfd9e6 };
+const GLASS_OUTSIDE = { opacity: 0.72, color: 0x1e2a33 };
+const FLOOR_GLOSS: Partial<Record<Family, number>> = { plank: 0.4, tile: 0.18 };
 
 /** The kind of surface a material id describes, or null for one that should stay plain. */
 export function surfaceFamily(id: string): Family | null {
@@ -270,6 +296,19 @@ function buildGarden(box: THREE.Box3, time: { value: number }, textureSize: numb
   grass.receiveShadow = true;
   garden.add(grass);
 
+  // Paving round the building, so grass does not run up to the walls.
+  const size0 = box.getSize(new THREE.Vector3());
+  const paving = new THREE.Mesh(
+    new THREE.PlaneGeometry(size0.x + 2 * PAVING, size0.z + 2 * PAVING),
+    new THREE.MeshStandardMaterial({ color: 0x9a968e, roughness: 0.85 }),
+  );
+  paving.rotation.x = -Math.PI / 2;
+  const middle = box.getCenter(new THREE.Vector3());
+  paving.position.set(middle.x, box.min.y - 0.08, middle.z);
+  paving.receiveShadow = true;
+  garden.add(paving);
+  owned.push(paving.geometry, paving.material as THREE.Material);
+
   const random = seeded(77);
   const center = box.getCenter(new THREE.Vector3());
   const size = box.getSize(new THREE.Vector3());
@@ -437,6 +476,8 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
   };
   const dress = (material: THREE.MeshStandardMaterial, id: string) => {
     const family = surfaceFamily(id);
+    const gloss = family ? FLOOR_GLOSS[family] : undefined;
+    if (gloss !== undefined && !lite) material.roughness = Math.min(material.roughness, gloss);
     material.map = family ? textureOf(family) : null;
     material.bumpMap = family && !software ? material.map : null;
     material.bumpScale = family ? BUMP[family] : 1;
@@ -444,6 +485,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
   };
 
   const windows: THREE.Mesh[] = [];
+  const glasses = new Set<THREE.MeshStandardMaterial>();
   const dressed = new Set<THREE.Material>();
   root.traverse((object) => {
     const mesh = object as THREE.Mesh;
@@ -452,12 +494,22 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     const id = material.name;
     if (id === 'glass') {
       windows.push(mesh);
+      glasses.add(material);
       material.transparent = true;
-      material.opacity = 0.14;
+      material.opacity = GLASS_INSIDE.opacity;
+      material.color.set(GLASS_INSIDE.color);
       material.roughness = 0.04;
       material.depthWrite = false;
       mesh.castShadow = false;
       mesh.receiveShadow = false;
+      return;
+    }
+    if (id === 'glass-balustrade') {
+      material.transparent = true;
+      material.opacity = 0.28;
+      material.roughness = 0.04;
+      material.depthWrite = false;
+      mesh.castShadow = false;
       return;
     }
     mesh.castShadow = true;
@@ -476,27 +528,47 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     dress(material, id);
   });
 
-  // Daylight: the sky all around, and the sun coming in through the windows.
+  // Daylight. On a graphics card, the light round the viewer is captured from the model itself:
+  // the bright window, the sunlit floor and the walls each light the room, so a corner far from
+  // the window is darker than one beside it, and floors and glass reflect what is really there.
+  // Until the first capture, a plain room stands in for it.
   const environmentSource = new RoomEnvironment();
-  if (!lite) {
-    const pmrem = new THREE.PMREMGenerator(renderer);
+  const pmrem = lite ? null : new THREE.PMREMGenerator(renderer);
+  if (pmrem) {
     const environment = pmrem.fromScene(environmentSource, 0.04);
-    pmrem.dispose();
     scene.environment = environment.texture;
     scene.environmentIntensity = 0.3;
-    owned.push(environment);
+    owned.push(environment, pmrem);
   }
   scene.fog = new THREE.FogExp2(0xdfe8ee, 0.0045);
 
   // Daylight bounces off pale floors, so light from below is nearly white. That is what lights a ceiling.
-  const hemisphere = new THREE.HemisphereLight(0xf4f8ff, 0xf1e8da, lite ? 2.5 : 2.0);
+  // With captured light, little of this is needed: too much of it is what makes a room look flat.
+  const hemisphere = new THREE.HemisphereLight(0xf4f8ff, 0xf1e8da, lite ? 2.5 : 0.55);
   const sun = new THREE.DirectionalLight(0xfff0d8, lite ? 0.9 : 3.4);
   const sunAzimuth = pickSunAzimuth(windows, center);
+  // In a tall building, one shadow map over all of it is too coarse to see. Shadows then cover
+  // the floor around the viewer, and follow them, unless the viewer stands outside.
+  const tight = radius > TIGHT_SHADOW_RADIUS;
+  const shadowFocus = center.clone();
+  let shadowExtent = radius * 1.15;
+  let azimuthNow = sunAzimuth;
   const placeSun = (azimuth: number) => {
-    sun.position.set(center.x + Math.cos(azimuth) * Math.cos(SUN_ELEVATION) * radius * 3, center.y + Math.sin(SUN_ELEVATION) * radius * 3, center.z + Math.sin(azimuth) * Math.cos(SUN_ELEVATION) * radius * 3);
+    azimuthNow = azimuth;
+    const reach = Math.max(shadowExtent, 10) * 3;
+    sun.position.set(shadowFocus.x + Math.cos(azimuth) * Math.cos(SUN_ELEVATION) * reach, shadowFocus.y + Math.sin(SUN_ELEVATION) * reach, shadowFocus.z + Math.sin(azimuth) * Math.cos(SUN_ELEVATION) * reach);
+    sun.target.position.copy(shadowFocus);
+  };
+  const frameShadows = (focus: THREE.Vector3, extent: number) => {
+    shadowFocus.copy(focus);
+    shadowExtent = extent;
+    sun.shadow.camera.left = sun.shadow.camera.bottom = -extent;
+    sun.shadow.camera.right = sun.shadow.camera.top = extent;
+    sun.shadow.camera.far = Math.max(extent, 10) * 6;
+    sun.shadow.camera.updateProjectionMatrix();
+    placeSun(azimuthNow);
   };
   placeSun(sunAzimuth);
-  sun.target.position.copy(center);
   sun.castShadow = !lite;
   sun.shadow.mapSize.setScalar(desktop ? 2048 : 1024);
   sun.shadow.camera.left = sun.shadow.camera.bottom = -radius * 1.15;
@@ -511,8 +583,109 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
   lights.add(hemisphere, sun, sun.target);
   scene.add(lights);
 
+  // Ceiling lights: a glowing fitting in every room, and warm light from the few nearest the viewer.
+  // A fixed number of lights keeps the shaders from being rebuilt as the viewer walks.
+  const lampSpots = (opts.lamps ?? []).map((lamp) => lamp.at);
+  const fitted = (opts.lamps ?? []).filter((lamp) => lamp.fitting).map((lamp) => lamp.at);
+  const lampLights: THREE.PointLight[] = [];
+  let lampFittings: THREE.InstancedMesh | null = null;
+  if (fitted.length > 0) {
+    const geometry = new THREE.CylinderGeometry(0.16, 0.16, 0.025, 24);
+    const material = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: new THREE.Color(0xfff1d8), emissiveIntensity: 1.2, roughness: 0.4 });
+    lampFittings = new THREE.InstancedMesh(geometry, material, fitted.length);
+    lampFittings.name = 'realism-lamps';
+    const matrix = new THREE.Matrix4();
+    fitted.forEach((spot, i) => lampFittings!.setMatrixAt(i, matrix.makeTranslation(spot.x, spot.y, spot.z)));
+    lampFittings.castShadow = false;
+    scene.add(lampFittings);
+    owned.push(geometry, material);
+  }
+  if (lampSpots.length > 0) {
+    // Drawn by the processor, each light costs every pixel, so there the fittings glow but cast no light.
+    const count = lite ? 0 : Math.min(lampSpots.length, desktop ? LAMP_LIGHTS_DESKTOP : LAMP_LIGHTS_MOBILE);
+    for (let i = 0; i < count; i++) {
+      const light = new THREE.PointLight(0xffe9cc, lite ? 3 : 2.2, 6, 2);
+      light.castShadow = false;
+      lampLights.push(light);
+      lights.add(light);
+    }
+  }
+  const lastLampCamera = new THREE.Vector3(Infinity, Infinity, Infinity);
+  const placeLamps = (camera: THREE.Camera) => {
+    if (lampLights.length === 0 || camera.position.distanceToSquared(lastLampCamera) < 0.25) return;
+    lastLampCamera.copy(camera.position);
+    // Only lights on the viewer's storey count: a lamp through a floor would light nothing seen.
+    const nearest = lampSpots
+      .map((spot, i) => ({ i, d: spot.distanceToSquared(camera.position) + (spot.y < camera.position.y || spot.y - camera.position.y > 2.5 ? 1e4 : 0) }))
+      .sort((a, b) => a.d - b.d || a.i - b.i);
+    lampLights.forEach((light, k) => {
+      const spot = lampSpots[nearest[k]!.i]!;
+      light.position.set(spot.x, spot.y - 0.08, spot.z);
+    });
+  };
+  const lastShadowCamera = new THREE.Vector3(Infinity, Infinity, Infinity);
+  let shadowsOutside: boolean | null = null;
+  const followShadows = (camera: THREE.Camera) => {
+    if (!tight || lite) return;
+    const outside = camera.position.distanceTo(center) > radius * 0.9;
+    if (outside) {
+      if (shadowsOutside !== true) {
+        frameShadows(center, radius * 1.15);
+        renderer.shadowMap.needsUpdate = true;
+      }
+    } else if (shadowsOutside !== false || camera.position.distanceTo(lastShadowCamera) > SHADOW_MOVE) {
+      lastShadowCamera.copy(camera.position);
+      frameShadows(camera.position, TIGHT_SHADOW_EXTENT);
+      renderer.shadowMap.needsUpdate = true;
+    }
+    shadowsOutside = outside;
+  };
+
   // Things that move.
   const sky = buildSky(time);
+
+  const probeTarget = pmrem ? new THREE.WebGLCubeRenderTarget(desktop ? 128 : 64, { type: THREE.HalfFloatType, generateMipmaps: false }) : null;
+  const probeCamera = probeTarget ? new THREE.CubeCamera(0.05, 400, probeTarget) : null;
+  if (probeTarget) owned.push(probeTarget);
+  let probeEnvironment: THREE.WebGLCubeRenderTarget | null = null;
+  const lastProbe = new THREE.Vector3(Infinity, Infinity, Infinity);
+  let probeSettle = -1;
+  const captureLight = (at: THREE.Vector3) => {
+    if (!pmrem || !probeTarget || !probeCamera) return;
+    // Labels and dust belong to the viewer, not the room.
+    const hidden: THREE.Object3D[] = [];
+    scene.traverse((object) => {
+      if (object.visible && ((object as THREE.Sprite).isSprite || object === dust)) {
+        object.visible = false;
+        hidden.push(object);
+      }
+    });
+    sky.position.copy(at);
+    probeCamera.position.copy(at);
+    if (probeEnvironment) scene.environmentIntensity = BOUNCE;
+    probeCamera.update(renderer, scene);
+    probeEnvironment = pmrem.fromCubemap(probeTarget.texture, probeEnvironment);
+    scene.environment = probeEnvironment.texture;
+    scene.environmentIntensity = CAPTURED_LIGHT;
+    for (const object of hidden) object.visible = true;
+  };
+  const followLight = (camera: THREE.Camera, dt: number) => {
+    if (!pmrem) return;
+    if (camera.position.distanceTo(lastProbe) > PROBE_MOVE) {
+      const first = !Number.isFinite(lastProbe.x);
+      lastProbe.copy(camera.position);
+      captureLight(lastProbe);
+      // At the start there is no light from earlier captures to bounce, so build it up at once.
+      if (first) {
+        captureLight(lastProbe);
+        captureLight(lastProbe);
+      }
+      probeSettle = PROBE_SETTLE_SECONDS;
+    } else if (probeSettle > 0) {
+      probeSettle -= dt;
+      if (probeSettle <= 0) captureLight(lastProbe);
+    }
+  };
   const garden = buildGarden(box, time, textureSize, owned);
   const curtains = buildCurtains(windows, center, time, owned);
   scene.add(sky, garden, curtains);
@@ -533,7 +706,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     for (let i = 0; i < DUST * 3; i++) dustSeeds[i] = random();
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(DUST * 3), 3));
-    const material = new THREE.PointsMaterial({ color: 0xfff1d6, size: 0.012, transparent: true, opacity: 0.4, depthWrite: false, sizeAttenuation: true });
+    const material = new THREE.PointsMaterial({ color: 0xfff1d6, size: 0.008, transparent: true, opacity: 0.22, depthWrite: false, sizeAttenuation: true });
     dust = new THREE.Points(geometry, material);
     dust.frustumCulled = false;
     scene.add(dust);
@@ -570,6 +743,8 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
       hiddenFromShading.length = 0;
     };
     composer.addPass(aoPass);
+    // A camera sees bright windows and lamps bleed a little into what is round them.
+    composer.addPass(new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.12, 0.5, 1.6));
     composer.addPass(new OutputPass());
     aoCamera = camera;
   };
@@ -582,6 +757,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
   let aoAllowed = desktop;
 
   let shadowClock = 0;
+  let glassOutside = false;
   let slowFrames = 0;
   let countedFrames = 0;
   renderer.shadowMap.needsUpdate = true;
@@ -589,6 +765,21 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
   return {
     update(dt, camera) {
       time.value += dt;
+      placeLamps(camera);
+      followLight(camera, dt);
+      // The sky is drawn round the viewer, so it never ends however far out they stand.
+      sky.position.copy(camera.position);
+      followShadows(camera);
+      const outside = camera.position.distanceTo(center) > radius * 0.9;
+      if (outside !== glassOutside) {
+        glassOutside = outside;
+        const look = outside ? GLASS_OUTSIDE : GLASS_INSIDE;
+        for (const glass of glasses) {
+          glass.opacity = look.opacity;
+          glass.color.set(look.color);
+        }
+        if (lampFittings) lampFittings.visible = !outside;
+      }
       for (const fan of fans) fan.blades.rotation.y += dt * 5.5;
       // The sun creeps, so light patches on the floor drift as they do in a real room.
       shadowClock += dt;
@@ -651,6 +842,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     hideAbove(y) {
       const at = new THREE.Vector3();
       for (const item of [...curtains.children, ...fans.map((fan) => fan.node)]) item.visible = y === undefined || new THREE.Box3().setFromObject(item).getCenter(at).y < y;
+      if (lampFittings) lampFittings.visible = y === undefined;
     },
     clearView(camera, target) {
       const { trunks, crowns, matrices } = garden.userData.trees as { trunks: THREE.InstancedMesh; crowns: THREE.InstancedMesh; matrices: THREE.Matrix4[] };
@@ -686,8 +878,10 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
       });
       for (const item of owned) item.dispose();
       scene.remove(sky, garden, curtains, lights);
+      if (lampFittings) scene.remove(lampFittings);
       for (const fan of fans) scene.remove(fan.node);
       if (dust) scene.remove(dust);
+      probeEnvironment?.dispose();
       scene.environment = null;
       scene.fog = null;
     },

@@ -66,7 +66,7 @@ describe('F-003 migrate', () => {
     expect(migrate({ version: '1.9' }, '1.10', { migrations: numeric, latest: '1.10' }).version).toBe('1.10');
   });
 
-  it('ships an empty real table while only 1.0 exists', () => {
-    expect(MIGRATIONS).toEqual({});
+  it('ships one real step, from 1.0 to 2.0 (F-154)', () => {
+    expect(Object.keys(MIGRATIONS)).toEqual(['1.0->2.0']);
   });
 });

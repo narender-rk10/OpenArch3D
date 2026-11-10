@@ -2,13 +2,37 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import type { Placement } from '@openarch3d/compiler-3d';
-import { newId, type BuildingSpec, type ErrorCode, type Job } from '@openarch3d/spec';
+import {
+  buildingSpec,
+  compareVersions,
+  migrate,
+  newId,
+  projectOf,
+  SPEC_VERSION,
+  withBuilding,
+  type BuildingSpec,
+  type ErrorCode,
+  type Job,
+  type ProjectSpec,
+} from '@openarch3d/spec';
 import { sign, verify } from './handoff.js';
 
+export type Furniture = Record<string, { levelId: string; placed: Placement[] }>;
+
+/** One building of a project, with its furniture: what tools work on. */
 export interface SpecRecord {
   spec: BuildingSpec;
   /** Placed furniture by room. It lives beside the spec, because the schema has no place for it. */
-  furniture: Record<string, { levelId: string; placed: Placement[] }>;
+  furniture: Furniture;
+}
+
+/**
+ * A whole project as it is kept. Furniture in the first building is keyed by room id, and in any
+ * other building by `<buildingId>/<roomId>`, so a plan of one building reads as it always did.
+ */
+export interface StoredProject {
+  spec: ProjectSpec;
+  furniture: Furniture;
 }
 
 /**
@@ -16,8 +40,62 @@ export interface SpecRecord {
  * file-backed version suits local MCP use. `@openarch3d/db` has the Postgres one (F-141).
  */
 export interface SpecStore {
-  get(orgId: string, specId: string): Promise<SpecRecord | undefined>;
+  /** One building of a project, the first when no id is given. */
+  get(orgId: string, specId: string, buildingId?: string): Promise<SpecRecord | undefined>;
+  /** Write one building into its project, leaving the other buildings as they are. */
   put(orgId: string, record: SpecRecord): Promise<void>;
+  getProject(orgId: string, specId: string): Promise<StoredProject | undefined>;
+  putProject(orgId: string, project: StoredProject): Promise<void>;
+}
+
+/** Read whatever was stored, from any spec version, as a current project. */
+export function storedProject(raw: { spec: any; furniture?: Furniture | null }): StoredProject {
+  let spec = raw.spec;
+  if (typeof spec?.version === 'string' && compareVersions(spec.version, SPEC_VERSION) < 0) spec = migrate(spec, SPEC_VERSION);
+  return { spec: spec as ProjectSpec, furniture: raw.furniture ?? {} };
+}
+
+const furniturePrefix = (project: ProjectSpec, buildingId: string) =>
+  project.buildings[0]?.buildingId === buildingId ? '' : `${buildingId}/`;
+
+/** One building and its furniture, out of a stored project. @deterministic */
+export function recordOf(stored: StoredProject, buildingId?: string): SpecRecord {
+  const spec = buildingSpec(stored.spec, buildingId);
+  const prefix = furniturePrefix(stored.spec, spec.building!.buildingId);
+  const furniture: Furniture = {};
+  for (const [key, value] of Object.entries(stored.furniture)) {
+    if (prefix === '' ? !key.includes('/') : key.startsWith(prefix)) furniture[key.slice(prefix.length)] = value;
+  }
+  return { spec, furniture };
+}
+
+/** Put one building and its furniture back into a stored project, or start a project with it. @deterministic */
+export function mergeRecord(previous: StoredProject | undefined, record: SpecRecord): StoredProject {
+  const project = previous && previous.spec.specId === record.spec.specId ? withBuilding(previous.spec, record.spec) : projectOf(record.spec);
+  const buildingId = record.spec.building?.buildingId ?? project.buildings[0]!.buildingId;
+  const prefix = furniturePrefix(project, buildingId);
+  const furniture: Furniture = {};
+  for (const [key, value] of Object.entries(previous?.furniture ?? {})) {
+    const mine = prefix === '' ? !key.includes('/') : key.startsWith(prefix);
+    if (!mine) furniture[key] = value;
+  }
+  for (const [roomId, value] of Object.entries(record.furniture)) furniture[`${prefix}${roomId}`] = value;
+  return { spec: project, furniture };
+}
+
+/** The building-level calls of a `SpecStore`, from a store that reads and writes whole projects. */
+export abstract class ProjectSpecStore implements SpecStore {
+  abstract getProject(orgId: string, specId: string): Promise<StoredProject | undefined>;
+  abstract putProject(orgId: string, project: StoredProject): Promise<void>;
+
+  async get(orgId: string, specId: string, buildingId?: string): Promise<SpecRecord | undefined> {
+    const stored = await this.getProject(orgId, specId);
+    return stored ? recordOf(stored, buildingId) : undefined;
+  }
+
+  async put(orgId: string, record: SpecRecord): Promise<void> {
+    await this.putProject(orgId, mergeRecord(await this.getProject(orgId, record.spec.specId), record));
+  }
 }
 
 const SAFE_SEGMENT = /^[A-Za-z0-9_-]+$/;
@@ -34,20 +112,22 @@ function writeAtomic(path: string, data: string | Uint8Array): void {
   renameSync(temporary, path);
 }
 
-export class FileSpecStore implements SpecStore {
-  constructor(private readonly dir: string) {}
+export class FileSpecStore extends ProjectSpecStore {
+  constructor(private readonly dir: string) {
+    super();
+  }
 
   private path(orgId: string, specId: string): string {
     return join(this.dir, 'org', safeSegment(orgId), 'specs', `${safeSegment(specId)}.json`);
   }
 
-  async get(orgId: string, specId: string): Promise<SpecRecord | undefined> {
+  async getProject(orgId: string, specId: string): Promise<StoredProject | undefined> {
     const path = this.path(orgId, specId);
-    return existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as SpecRecord) : undefined;
+    return existsSync(path) ? storedProject(JSON.parse(readFileSync(path, 'utf8'))) : undefined;
   }
 
-  async put(orgId: string, record: SpecRecord): Promise<void> {
-    writeAtomic(this.path(orgId, record.spec.specId), JSON.stringify(record));
+  async putProject(orgId: string, project: StoredProject): Promise<void> {
+    writeAtomic(this.path(orgId, project.spec.specId), JSON.stringify(project));
   }
 }
 

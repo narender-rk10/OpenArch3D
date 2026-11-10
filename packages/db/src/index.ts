@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
-import type { JobStore, SpecRecord, SpecStore } from '@openarch3d/mcp-router';
+import { ProjectSpecStore, storedProject, type JobStore, type StoredProject } from '@openarch3d/mcp-router';
 import { newId, type Job } from '@openarch3d/spec';
 import pg from 'pg';
 
@@ -220,16 +220,18 @@ export class Database {
   }
 }
 
-/** Specs and their furniture, kept per organization. */
-export class PgSpecStore implements SpecStore {
-  constructor(private readonly db: Database) {}
-
-  async get(orgId: string, specId: string): Promise<SpecRecord | undefined> {
-    const rows = await this.db.asOrg(orgId, (query) => query<{ spec: SpecRecord['spec']; furniture: SpecRecord['furniture'] }>('SELECT spec, furniture FROM specs WHERE spec_id = $1', [specId]));
-    return rows[0];
+/** Specs and their furniture, kept per organization. A row holds a whole project (F-154). */
+export class PgSpecStore extends ProjectSpecStore {
+  constructor(private readonly db: Database) {
+    super();
   }
 
-  async put(orgId: string, record: SpecRecord): Promise<void> {
+  async getProject(orgId: string, specId: string): Promise<StoredProject | undefined> {
+    const rows = await this.db.asOrg(orgId, (query) => query<{ spec: unknown; furniture: StoredProject['furniture'] }>('SELECT spec, furniture FROM specs WHERE spec_id = $1', [specId]));
+    return rows[0] ? storedProject(rows[0]) : undefined;
+  }
+
+  async putProject(orgId: string, record: StoredProject): Promise<void> {
     await this.db.asOrg(orgId, (query) =>
       query(
         `INSERT INTO specs (org_id, spec_id, spec, furniture) VALUES ($1, $2, $3::jsonb, $4::jsonb)

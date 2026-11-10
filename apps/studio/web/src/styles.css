@@ -380,6 +380,26 @@ select.plain {
   letter-spacing: -0.01em;
 }
 
+.section-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 44px 0 14px;
+}
+
+.section-row .section-title {
+  margin: 0;
+}
+
+.section-row label.button {
+  cursor: pointer;
+}
+
+.button.disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
 .project-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));

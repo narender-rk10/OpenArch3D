@@ -13,6 +13,18 @@ export interface Joint {
   type: 'L' | 'T' | 'X';
 }
 
+/** A balcony as placed on the plan. */
+export interface BalconyPlan {
+  balconyId: string;
+  wallId: string;
+  /** The slab outside the wall: wall-side corners first, then the outer edge. */
+  polygon: Polygon;
+  /** Unit vector pointing away from the building. */
+  outward: Point;
+  /** The slab and the wall it stands on, to the wall's centre line, where a person can walk. */
+  walkable: Polygon;
+}
+
 /** A dimension end point. Nothing else may be dimensioned, so every value traces to the spec. */
 export type Ref = { wall: string; offset: number } | { room: string; vertex: number };
 
@@ -36,5 +48,9 @@ export interface Layout2D {
   openings: Opening[];
   /** Outer wall faces. Used for gross area. */
   footprint: Polygon[];
+  /** Balconies outside the footprint. They add no floor area. */
+  balconies?: BalconyPlan[];
   issues: Issue[];
+  /** Set on a copy of a repeated level (F-154): the level it copies, and how far above it this storey is. */
+  copyOf?: { levelId: string; rise: number; storey: number };
 }

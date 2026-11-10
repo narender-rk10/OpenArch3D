@@ -32,7 +32,7 @@ import { mergeEditorSave, specToScene } from '@openarch3d/pascal-bridge';
 import type { RenderClient } from '@openarch3d/render-client';
 import { checkEdited, editPlan, type PlanEdit } from '@openarch3d/solver';
 import { compilePlan, areaSchedule } from '@openarch3d/compiler-2d';
-import { applyOps, canonicalJson, newId, SpecError, validateSpec, type BuildingSpec, type JsonPatchOp } from '@openarch3d/spec';
+import { applyOps, canonicalJson, newId, SpecError, validateBuilding, validateSpec, type BuildingSpec, type JsonPatchOp } from '@openarch3d/spec';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
@@ -104,6 +104,10 @@ const CredentialsSchema = z.object({
 });
 const LoginSchema = z.object({ email: z.string().trim().toLowerCase().max(254), password: z.string().max(200) });
 const NewProjectSchema = z.object({ title: z.string().trim().min(1).max(200), region: z.string().default(DEFAULT_REGION) });
+const ImportSchema = z.object({ title: z.string().trim().max(200).optional(), region: z.string().default(DEFAULT_REGION), spec: z.unknown() });
+/** A spec file of a large project, such as a tower with many storeys, is well under this. */
+const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+const MAX_IMPORT_ISSUES = 5;
 const MessageSchema = z.object({ text: z.string().trim().min(1).max(20000) });
 const SHARE_SECONDS = 30 * 24 * 3600;
 const SHARE_CACHE_MS = 10 * 60 * 1000;
@@ -133,7 +137,8 @@ const MarketingSchema = z.object({
   targetBuyer: text(200),
   goal: text(200),
 });
-const PictureSchema = z.object({ label: z.string().trim().min(1).max(80), dataUrl: z.string().max(MAX_PICTURE_BYTES * 1.4) });
+/** `photo` is a path-traced photo the walkthrough took of the model; anything else is the user's own picture. */
+const PictureSchema = z.object({ label: z.string().trim().min(1).max(80), dataUrl: z.string().max(MAX_PICTURE_BYTES * 1.4), source: z.enum(['upload', 'photo']).default('upload') });
 const EditSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('moveWall'), wallId: z.string().max(200), by: z.number().min(-50).max(50) }),
   z.object({ type: z.literal('moveOpening'), openingId: z.string().max(200), offset: z.number().min(0).max(200) }),
@@ -259,7 +264,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const outputs = latestPictures(await projects.outputs(orgId, specId));
     return outputs.flatMap((output) => {
       const [source, label] = splitPicture(output.format);
-      if (source !== 'ai' && source !== 'upload') return [];
+      if (source !== 'ai' && source !== 'upload' && source !== 'photo') return [];
       const data = deps.artifacts.read(orgId, output.relative);
       if (!data) return [];
       return [{ source, label, dataUrl: `data:image/${output.relative.endsWith('.png') ? 'png' : 'jpeg'};base64,${data.toString('base64')}` }];
@@ -393,6 +398,32 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const region = REGIONS[parsed.data.region] ? parsed.data.region : DEFAULT_REGION;
     return c.json({ project: await projects.create(c.get('account').orgId, parsed.data.title, region) }, 201);
   });
+
+  // A spec file made elsewhere, such as one of the examples. Old versions are migrated, and every
+  // check a saved spec passes applies. It gets its own specId, so importing a file twice makes two
+  // separate projects.
+  auth.post(
+    '/projects/import',
+    bodyLimit({ maxSize: MAX_IMPORT_BYTES, onError: (c) => c.json({ error: { message: 'That file is over 5 MB.' } }, 413) }),
+    async (c) => {
+      const { orgId } = c.get('account');
+      const body = ImportSchema.safeParse(await c.req.json().catch(() => null));
+      if (!body.success) return c.json({ error: { message: 'That file could not be read.' } }, 400);
+      const result = validateSpec(body.data.spec);
+      if (!result.ok || !result.spec) {
+        const issues = result.issues.slice(0, MAX_IMPORT_ISSUES).map((issue) => `${issue.path || 'spec'}: ${issue.message}`);
+        return c.json({ error: { message: 'That file is not a valid OpenArch3D spec.', hint: issues.join(' ') } }, 422);
+      }
+      const spec = { ...result.spec, specId: newId() };
+      const brief = spec.metadata.brief.trim();
+      const title = body.data.title || (brief.length > 70 ? `${brief.slice(0, 67)}…` : brief) || spec.buildings[0]!.name;
+      const region = REGIONS[body.data.region] ? body.data.region : DEFAULT_REGION;
+      await specs.putProject(orgId, { spec, furniture: {} });
+      const project = await projects.create(orgId, title, region);
+      await projects.setSpec(orgId, project.id, spec.specId);
+      return c.json({ project: { ...project, specId: spec.specId } }, 201);
+    },
+  );
 
   /** Load the caller's project, or answer 404, including when it belongs to someone else. */
   const withProject = async (c: Context<{ Variables: Variables }>) => {
@@ -586,8 +617,9 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     if (!parsed.success || !validLogo(parsed.data.dataUrl)) return c.json({ error: { message: 'A picture must be a PNG or JPEG of at most 8 MB.' } }, 400);
     const isPng = parsed.data.dataUrl.startsWith('data:image/png');
     const bytes = Buffer.from(parsed.data.dataUrl.slice(parsed.data.dataUrl.indexOf(',') + 1), 'base64');
-    const stored = deps.artifacts.put(orgId, project.specId, isPng ? 'upload.png' : 'upload.jpg', bytes, 7 * 24 * 3600);
-    await onOutput({ orgId, specId: project.specId, kind: 'picture', format: `upload|${parsed.data.label}`, relative: stored.relative });
+    const { source, label } = parsed.data;
+    const stored = deps.artifacts.put(orgId, project.specId, `${source}.${isPng ? 'png' : 'jpg'}`, bytes, 7 * 24 * 3600);
+    await onOutput({ orgId, specId: project.specId, kind: 'picture', format: `${source}|${label}`, relative: stored.relative });
     return c.json({ ok: true });
   });
 
@@ -678,7 +710,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     if (!current) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
     const body = z.object({ base: z.unknown(), patch: z.array(z.object({ op: z.enum(['add', 'remove', 'replace']), path: z.string(), value: z.unknown().optional() })), force: z.boolean().optional() }).safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: { message: 'That change could not be read.' } }, 400);
-    const base = validateSpec(body.data.base).spec;
+    const base = validateBuilding(body.data.base).spec;
     if (!base || base.specId !== current.spec.specId) return c.json({ error: { message: 'That change belongs to another plan.' } }, 400);
     try {
       const mine = applyOps(base, body.data.patch as JsonPatchOp[]);

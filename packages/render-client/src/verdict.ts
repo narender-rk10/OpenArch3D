@@ -1,4 +1,4 @@
-import { applyOps, validateSpec, type BuildingSpec, type JsonPatchOp } from '@openarch3d/spec';
+import { applyOps, validateBuilding, type BuildingSpec, type JsonPatchOp } from '@openarch3d/spec';
 import { PNG } from 'pngjs';
 
 export interface VerdictHint {
@@ -56,7 +56,7 @@ function sunPatch(spec: BuildingSpec, factor: number): JsonPatchOp[] | undefined
   if (next === current) return undefined;
   const patch: JsonPatchOp[] = spec.render ? [{ op: 'replace', path: '/render/sunIntensity', value: next }] : [{ op: 'add', path: '/render', value: { sunIntensity: next } }];
   // A hint only carries a patch that really produces a valid spec.
-  return validateSpec(applyOps(spec, patch)).spec ? patch : undefined;
+  return validateBuilding(applyOps(spec, patch)).spec ? patch : undefined;
 }
 
 /** Judge a preview image against its spec. */

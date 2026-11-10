@@ -1,5 +1,5 @@
 import { materialFor, SWATCHES, type Material } from '@openarch3d/assets';
-import { centroid, dimension, openingSides, pointInPolygon, resolveRef, type Layout2D } from '@openarch3d/compiler-2d';
+import { centroid, dimension, openingSides, pointInPolygon, resolveRef, specIdOf, type Layout2D } from '@openarch3d/compiler-2d';
 import { extractColliders } from '@openarch3d/compiler-3d/colliders';
 import type { SceneGraph } from '@openarch3d/compiler-3d';
 import type { BuildingSpec, Point } from '@openarch3d/spec';
@@ -41,7 +41,8 @@ export function buildTourData(spec: BuildingSpec, scene: SceneGraph): TourData {
       label: dim.value.toFixed(2),
     })),
     rooms: layout.rooms.map((room) => {
-      const programIndex = spec.program.rooms.findIndex((entry) => entry.roomId === room.roomId);
+      // A room on a copy of a repeated level is the same program room (F-154).
+      const programIndex = spec.program.rooms.findIndex((entry) => entry.roomId === specIdOf(room.roomId));
       const finishes = spec.program.rooms[programIndex]?.finishes;
       const material = (surface: 'floors' | 'ceilings') =>
         scene.nodes.find((node) => node.group === surface && node.specRef === `room:${room.roomId}`)?.material ?? LABEL_FALLBACK_MATERIAL;

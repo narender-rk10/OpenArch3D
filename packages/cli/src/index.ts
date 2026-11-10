@@ -11,7 +11,7 @@ import { areaSchedule, compilePlan, renderLevelSVG, toDXF, type Layout2D } from 
 import { addFurniture, buildBuilding, exportGLB, extractColliders, placeFurniture } from '@openarch3d/compiler-3d';
 import { buildClientDeck, buildDrawingSet, buildSpecBook, drawingSetPaper, PRICING_TABLES } from '@openarch3d/compiler-pdf';
 import { solveLayout } from '@openarch3d/solver';
-import { canonicalJson, ENV_PREFIX, PACKAGE_NAME, SpecError, validateSpec, type BuildingSpec } from '@openarch3d/spec';
+import { canonicalJson, ENV_PREFIX, PACKAGE_NAME, SpecError, validateAnyBuilding, type BuildingSpec } from '@openarch3d/spec';
 import { buildTourData } from '@openarch3d/tour/data';
 import { standaloneHtml } from '@openarch3d/tour/standalone';
 import { lintPlan, PROFILES, type LintResult } from '@openarch3d/validate';
@@ -74,7 +74,7 @@ function loadSpec(path: string | undefined): BuildingSpec {
   } catch (error) {
     throw new Usage(`"${path}" is not valid JSON: ${(error as Error).message}`);
   }
-  const checked = validateSpec(raw);
+  const checked = validateAnyBuilding(raw);
   if (!checked.spec) {
     const first = checked.issues[0]!;
     throw new SpecError('SPEC_INVALID', `${first.path}: ${first.message}`, first.hint ? { hint: first.hint } : {});

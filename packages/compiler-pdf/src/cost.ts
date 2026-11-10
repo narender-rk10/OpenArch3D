@@ -1,4 +1,4 @@
-import { areaSchedule, type Layout2D } from '@openarch3d/compiler-2d';
+import { areaSchedule, type Layout2D, storeyLayouts } from '@openarch3d/compiler-2d';
 import { segmentLength, type BuildingSpec } from '@openarch3d/spec';
 import EU_SAMPLE from './data/pricing-eu-sample.json' with { type: 'json' };
 import IN_SAMPLE from './data/pricing-in-sample.json' with { type: 'json' };
@@ -51,7 +51,8 @@ const cents = (value: number) => Math.round(value * 100) / 100;
  * @deterministic
  */
 export function costSummary(_spec: BuildingSpec, layout: Layout2D | Layout2D[], pricing: PricingTable): CostSummary {
-  const layouts = Array.isArray(layout) ? layout : [layout];
+  // Every storey is built, so a repeated level is priced once per storey it stands for (F-154).
+  const layouts = storeyLayouts(Array.isArray(layout) ? layout : [layout]);
   const { rates } = pricing;
   const lines: CostLine[] = [];
   const add = (item: string, qty: number, unit: string, rate: number) => {

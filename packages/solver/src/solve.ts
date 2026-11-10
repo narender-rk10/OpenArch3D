@@ -1,5 +1,5 @@
 import { area, compilePlan, pointInPolygon } from '@openarch3d/compiler-2d';
-import { validateSpec, type BuildingSpec, type Issue, type Level, type Point, type RoomProgram } from '@openarch3d/spec';
+import { validateBuilding, type BuildingSpec, type Issue, type Level, type Point, type RoomProgram } from '@openarch3d/spec';
 import { lintPlan } from '@openarch3d/validate';
 import { anchorOf, buildLevel, hasExitRoom } from './build.js';
 import { makeRng, meetsFacing, searchLevel, targetOf, type LevelPlan } from './candidates.js';
@@ -115,7 +115,7 @@ function solveTurned(input: BuildingSpec, opts: SolveOptions): SolveResult | nul
     levels: result.spec.levels.map((level) => ({ ...level, walls: level.walls.map((wall) => ({ ...wall, start: turn(wall.start), end: turn(wall.end) })) })),
     program: { rooms: result.spec.program.rooms.map((room) => (room.anchor ? { ...room, anchor: turn(room.anchor) } : room)) },
   };
-  const checked = validateSpec(candidate);
+  const checked = validateBuilding(candidate);
   if (!checked.spec) return null;
   const lint = lintPlan(compilePlan(checked.spec), checked.spec);
   if (lint.issues.some((issue) => issue.severity === 'error')) return null;
@@ -275,7 +275,7 @@ function solveProgram(input: BuildingSpec, opts: SolveOptions): SolveResult {
       },
     };
 
-    const checked = validateSpec(candidate);
+    const checked = validateBuilding(candidate);
     if (!checked.spec) {
       closest ??= { errors: checked.issues.map((issue) => ({ code: issue.code, severity: 'error' as const, message: issue.message })) };
       continue;

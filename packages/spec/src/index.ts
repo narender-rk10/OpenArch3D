@@ -6,3 +6,4 @@ export * from './geometry.js';
 export * from './migrate.js';
 export * from './schema.js';
 export * from './validate.js';
+export * from './project.js';

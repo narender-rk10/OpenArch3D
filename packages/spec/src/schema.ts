@@ -23,7 +23,14 @@ export const RoomTypeSchema = z.enum([
   'office',
   'meeting',
   'reception',
+  'lift',
+  'shaft',
+  'lobby',
+  'parking',
 ]);
+
+/** Room types that serve a whole building, such as a stair and lift core, rather than one unit in it. */
+export const SHARED_ROOM_TYPES: readonly RoomType[] = ['stair', 'lift', 'shaft', 'lobby', 'parking'];
 
 export const AdjacencySchema = z.strictObject({
   to: SlugSchema,
@@ -83,6 +90,20 @@ export const OpeningSchema = z.strictObject({
   swing: z.enum(['in-left', 'in-right', 'out-left', 'out-right']).optional(),
 });
 
+/**
+ * A balcony standing out from an exterior wall, with a slab and a balustrade on its open sides.
+ * It is open to the sky or to the balcony above, so it is not a room and adds no floor area.
+ */
+export const BalconySchema = z.strictObject({
+  balconyId: SlugSchema,
+  wallId: SlugSchema,
+  /** Where it starts along the wall, from the wall's start point, as for an opening. */
+  offset: nonNegative,
+  width: positive,
+  /** How far it reaches out from the outside face of the wall. */
+  depth: positive,
+});
+
 export const LevelSchema = z.strictObject({
   levelId: SlugSchema,
   name: z.string().min(1),
@@ -91,6 +112,12 @@ export const LevelSchema = z.strictObject({
   walls: z.array(WallSchema),
   rooms: z.array(RoomSchema),
   openings: z.array(OpeningSchema),
+  balconies: z.array(BalconySchema).optional(),
+  /**
+   * This level is the typical floor for storeys `from` to `to`, counted from 0 at the bottom. Its
+   * elevation is that of storey `from`, and each copy sits one `height` above the one below it.
+   */
+  repeat: z.strictObject({ from: z.int().min(0), to: z.int().min(1) }).optional(),
 });
 
 const HexColorSchema = z.string().regex(/^#[0-9a-f]{6}$/i, 'must be a colour such as #a1b2c3');
@@ -128,34 +155,99 @@ export const DecorSchema = z.strictObject({
     .optional(),
 });
 
+export const BuildingUseSchema = z.enum([
+  'residential',
+  'office',
+  'retail',
+  'hospitality',
+  'clinic',
+  'school',
+  'warehouse',
+  'mixed',
+]);
+
+/** A flat, an office suite or a shop: rooms that are sold or let together. */
+export const UnitSchema = z.strictObject({
+  unitId: SlugSchema,
+  name: z.string().min(1),
+  kind: z.enum(['home', 'flat', 'office', 'shop', 'suite']),
+  /** Program rooms in this unit. A room in no unit is a shared part of the building. */
+  roomIds: z.array(SlugSchema).min(1),
+});
+
+/** Which building of a project a `BuildingSpec` is, and what it holds besides rooms. */
+export const BuildingContextSchema = z.strictObject({
+  buildingId: SlugSchema,
+  name: z.string().min(1),
+  use: BuildingUseSchema,
+  /** Where the building's own [0, 0] sits on the site, in metres east and north. */
+  origin: PointSchema,
+  units: z.array(UnitSchema),
+});
+
+const metadataShape = z.strictObject({
+  brief: z.string(),
+  assumptions: z.array(z.string()),
+  unresolved: z.array(z.string()),
+});
+const siteShape = z.strictObject({
+  width: positive,
+  depth: positive,
+  setbacks: z.strictObject({ n: nonNegative, s: nonNegative, e: nonNegative, w: nonNegative }),
+  orientation: finite,
+});
+const constraintsShape = z.strictObject({
+  budget: z.strictObject({ amount: nonNegative, currency: z.string().min(1) }).optional(),
+  code: z.enum(['IRC2021', 'NBC2016', 'IBC2021', 'custom']).optional(),
+  style: z.string().optional(),
+  accessibility: z.enum(['ADA', 'none']).optional(),
+  /** Most floor area allowed per unit of site area (FSI or FAR), from the user's local rules. */
+  maxFsi: positive.optional(),
+});
+/** Settings for photo-real renders (F-063). They change nothing about the building. */
+const renderShape = z.strictObject({ sunIntensity: positive.max(20) });
+
+/** One building of a project, as it is stored. */
+export const BuildingSchema = z.strictObject({
+  buildingId: SlugSchema,
+  name: z.string().min(1),
+  use: BuildingUseSchema,
+  origin: PointSchema,
+  levels: z.array(LevelSchema),
+  program: z.strictObject({ rooms: z.array(RoomProgramSchema) }),
+  units: z.array(UnitSchema),
+  decor: DecorSchema.optional(),
+});
+
+/**
+ * The stored document (v2): a site holding one or more buildings. Compilers take one building at
+ * a time, as a `BuildingSpec` from `buildingSpec()`.
+ */
+export const ProjectSpecSchema = z.strictObject({
+  version: z.literal(SPEC_VERSION),
+  specId: UlidSchema,
+  units: z.enum(['metric', 'imperial']),
+  site: siteShape,
+  buildings: z.array(BuildingSchema),
+  constraints: constraintsShape,
+  metadata: metadataShape,
+  render: renderShape.optional(),
+});
+
+/** One building with the project fields it needs: what every compiler takes. */
 export const BuildingSpecSchema = z.strictObject({
   version: z.literal(SPEC_VERSION),
   specId: UlidSchema,
   units: z.enum(['metric', 'imperial']),
-  site: z.strictObject({
-    width: positive,
-    depth: positive,
-    setbacks: z.strictObject({ n: nonNegative, s: nonNegative, e: nonNegative, w: nonNegative }),
-    orientation: finite,
-  }),
+  site: siteShape,
   levels: z.array(LevelSchema),
   program: z.strictObject({ rooms: z.array(RoomProgramSchema) }),
-  constraints: z.strictObject({
-    budget: z.strictObject({ amount: nonNegative, currency: z.string().min(1) }).optional(),
-    code: z.enum(['IRC2021', 'NBC2016', 'IBC2021', 'custom']).optional(),
-    style: z.string().optional(),
-    accessibility: z.enum(['ADA', 'none']).optional(),
-    /** Most floor area allowed per unit of site area (FSI or FAR), from the user's local rules. */
-    maxFsi: positive.optional(),
-  }),
-  metadata: z.strictObject({
-    brief: z.string(),
-    assumptions: z.array(z.string()),
-    unresolved: z.array(z.string()),
-  }),
-  /** Settings for photo-real renders (F-063). They change nothing about the building. */
-  render: z.strictObject({ sunIntensity: positive.max(20) }).optional(),
+  constraints: constraintsShape,
+  metadata: metadataShape,
+  render: renderShape.optional(),
   decor: DecorSchema.optional(),
+  /** Which building this is. Absent on a spec made for one building that is not yet in a project. */
+  building: BuildingContextSchema.optional(),
 });
 
 export type Point = z.infer<typeof PointSchema>;
@@ -165,6 +257,12 @@ export type Wall = z.infer<typeof WallSchema>;
 export type Room = z.infer<typeof RoomSchema>;
 export type Opening = z.infer<typeof OpeningSchema>;
 export type Level = z.infer<typeof LevelSchema>;
+export type Balcony = z.infer<typeof BalconySchema>;
 export type Decor = z.infer<typeof DecorSchema>;
 export type DecorObject = z.infer<typeof DecorObjectSchema>;
 export type BuildingSpec = z.infer<typeof BuildingSpecSchema>;
+export type BuildingUse = z.infer<typeof BuildingUseSchema>;
+export type Unit = z.infer<typeof UnitSchema>;
+export type BuildingContext = z.infer<typeof BuildingContextSchema>;
+export type Building = z.infer<typeof BuildingSchema>;
+export type ProjectSpec = z.infer<typeof ProjectSpecSchema>;

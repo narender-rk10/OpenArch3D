@@ -6,9 +6,10 @@ import { fileURLToPath } from 'node:url';
 import type { BuildingSpec } from '@openarch3d/spec';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Accounts, Database, PgJobStore, PgSpecStore, Projects, type Account } from '../src/index.js';
+import { buildingSpec, parseSpec } from '@openarch3d/spec';
 
 const fixture = (name: string): BuildingSpec =>
-  JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples', name, 'spec.json'), 'utf8'));
+  buildingSpec(parseSpec(JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples', name, 'spec.json'), 'utf8'))));
 
 let db: Database;
 let accounts: Accounts;

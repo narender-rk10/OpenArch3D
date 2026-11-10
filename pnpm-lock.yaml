@@ -247,6 +247,12 @@ importers:
 
   apps/pascal-editor:
     dependencies:
+      '@openarch3d/pascal-bridge':
+        specifier: workspace:*
+        version: link:../../packages/pascal-bridge
+      '@openarch3d/spec':
+        specifier: workspace:*
+        version: link:../../packages/spec
       '@pascal-app/core':
         specifier: 1.0.6
         version: 1.0.6(@react-three/drei@10.7.9(@react-three/fiber@9.8.2(@types/react@19.2.14)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1))(@types/react@19.2.14)(@types/three@0.186.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1))(@react-three/fiber@9.8.2(@types/react@19.2.14)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1))(@types/react@19.2.14)(react@19.3.1)(three@0.186.1)(use-sync-external-store@1.7.0(react@19.3.1))
@@ -259,12 +265,6 @@ importers:
       '@pascal-app/viewer':
         specifier: 1.0.6
         version: 1.0.6(@pascal-app/core@1.0.6(@react-three/drei@10.7.9(@react-three/fiber@9.8.2(@types/react@19.2.14)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1))(@types/react@19.2.14)(@types/three@0.186.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1))(@react-three/fiber@9.8.2(@types/react@19.2.14)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1))(@types/react@19.2.14)(react@19.3.1)(three@0.186.1)(use-sync-external-store@1.7.0(react@19.3.1)))(@react-three/drei@10.7.9(@react-three/fiber@9.8.2(@types/react@19.2.14)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1))(@types/react@19.2.14)(@types/three@0.186.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1))(@react-three/fiber@9.8.2(@types/react@19.2.14)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1))(@types/react@19.2.14)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1)(use-sync-external-store@1.7.0(react@19.3.1))
-      '@openarch3d/pascal-bridge':
-        specifier: workspace:*
-        version: link:../../packages/pascal-bridge
-      '@openarch3d/spec':
-        specifier: workspace:*
-        version: link:../../packages/spec
       '@react-three/drei':
         specifier: 10.7.9
         version: 10.7.9(@react-three/fiber@9.8.2(@types/react@19.2.14)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1))(@types/react@19.2.14)(@types/three@0.186.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(three@0.186.1)
@@ -476,9 +476,6 @@ importers:
       '@fontsource/noto-sans-devanagari':
         specifier: 5.3.0
         version: 5.3.0
-      '@pdf-lib/fontkit':
-        specifier: 1.1.1
-        version: 1.1.1
       '@openarch3d/assets':
         specifier: workspace:*
         version: link:../assets
@@ -488,6 +485,9 @@ importers:
       '@openarch3d/spec':
         specifier: workspace:*
         version: link:../spec
+      '@pdf-lib/fontkit':
+        specifier: 1.1.1
+        version: 1.1.1
       pdf-lib:
         specifier: 1.17.1
         version: 1.17.1
@@ -654,6 +654,15 @@ importers:
       three:
         specifier: 0.187.0
         version: 0.187.0
+      three-gpu-pathtracer:
+        specifier: 0.0.27
+        version: 0.0.27(three-mesh-bvh@0.9.16(three@0.187.0))(three@0.187.0)(xatlas-web@0.1.0)
+      three-mesh-bvh:
+        specifier: 0.9.16
+        version: 0.9.16(three@0.187.0)
+      xatlas-web:
+        specifier: 0.1.0
+        version: 0.1.0
     devDependencies:
       '@types/three':
         specifier: 0.187.0
@@ -3430,8 +3439,20 @@ packages:
       three: '>=0.179.0'
       three-mesh-bvh: '>=0.9.7'
 
+  three-gpu-pathtracer@0.0.27:
+    resolution: {integrity: sha512-NLUYnL9nSLcUFurIHHLHbnmpKLaXi8JbGqfTeWRSx4h+l7Ndpllwj2DK2uOYTSUaN5+PuZ1JRqv1ynHEB1XCwQ==}
+    peerDependencies:
+      three: '>=0.185.0'
+      three-mesh-bvh: '>=0.9.15'
+      xatlas-web: ^0.1.0
+
   three-mesh-bvh@0.8.3:
     resolution: {integrity: sha512-4G5lBaF+g2auKX3P0yqx+MJC6oVt6sB5k+CchS6Ob0qvH0YIhuUk1eYr7ktsIpY+albCqE80/FVQGV190PmiAg==}
+    peerDependencies:
+      three: '>= 0.159.0'
+
+  three-mesh-bvh@0.9.16:
+    resolution: {integrity: sha512-2RK+5MJOaiHJhopURn2CUkOHiF3tFloD0uZBfhebV0CKB7mgVLpWUWaDpOyhNJRDkKKe7x4rRfTHZ32GwpXdkw==}
     peerDependencies:
       three: '>= 0.159.0'
 
@@ -3695,6 +3716,9 @@ packages:
 
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
+
+  xatlas-web@0.1.0:
+    resolution: {integrity: sha512-PprVfuXbaIskxLTLBUQRaWfgSy9xUQqAMIRooOw0P6NYqwgh6T0voeer6+Z5M7AFt5SGXUybuww/uDGs1yw8vQ==}
 
   xml-naming@0.3.0:
     resolution: {integrity: sha512-ghig2TBE/H11aOVgmahA3MhimvkBr6JIYknH/Dhdk10nXwdbIqBJsbfMxpvFPG8bAw77gN29aQWvKpmVoPlvPQ==}
@@ -6410,9 +6434,19 @@ snapshots:
       three: 0.186.1
       three-mesh-bvh: 0.9.18(three@0.186.1)
 
+  three-gpu-pathtracer@0.0.27(three-mesh-bvh@0.9.16(three@0.187.0))(three@0.187.0)(xatlas-web@0.1.0):
+    dependencies:
+      three: 0.187.0
+      three-mesh-bvh: 0.9.16(three@0.187.0)
+      xatlas-web: 0.1.0
+
   three-mesh-bvh@0.8.3(three@0.186.1):
     dependencies:
       three: 0.186.1
+
+  three-mesh-bvh@0.9.16(three@0.187.0):
+    dependencies:
+      three: 0.187.0
 
   three-mesh-bvh@0.9.18(three@0.186.1):
     dependencies:
@@ -6610,6 +6644,8 @@ snapshots:
   word-wrap@1.2.5: {}
 
   wrappy@1.0.2: {}
+
+  xatlas-web@0.1.0: {}
 
   xml-naming@0.3.0: {}
 

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Accounts, Database, PgSpecStore, Projects } from '@openarch3d/db';
 import { ArtifactStore, GatewayLlm, handoffLink, NoLlm, type ChatLlm, type ChatMessage, type ChatReply, type Llm } from '@openarch3d/mcp-router';
-import { newId, parseSpec, type BuildingSpec } from '@openarch3d/spec';
+import { newId, buildingSpec, parseSpec, type BuildingSpec } from '@openarch3d/spec';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp, hashPassword, verifyPassword, type StudioDeps } from '../server/index.js';
 
@@ -227,6 +227,51 @@ describe('the requirement becomes a plan', () => {
     const us = await designed(user, 'us');
     expect((await (await user.request(`/api/projects/${us.id}/cost`)).json()).cost.currency).toBe('USD');
     expect(JSON.stringify(model.chats.at(-1)![0])).toContain('square feet');
+  });
+
+  it('imports a spec file as a new project, plan and tour included', async () => {
+    const user = await signedIn();
+    const file = JSON.parse(readFileSync(join('examples', '06-tower-20-storeys', 'spec.json'), 'utf8'));
+    const response = await user.request('/api/projects/import', { json: { title: 'Tower', spec: file } });
+    expect(response.status).toBe(201);
+    const { project } = await response.json();
+    expect(project.title).toBe('Tower');
+    expect(project.specId).not.toBe(file.specId);
+    const { plan } = await (await user.request(`/api/projects/${project.id}/plan`)).json();
+    expect(plan.levels).toHaveLength(2);
+    expect((await user.request(`/api/projects/${project.id}/tour`, { json: {} })).status).toBe(200);
+    // Importing the same file again makes a second, separate project.
+    const again = (await (await user.request('/api/projects/import', { json: { spec: file } })).json()).project;
+    expect(again.specId).not.toBe(project.specId);
+    expect(again.title).toContain('20-storey');
+  });
+
+  it('imports an old v1 spec, and refuses a file that is not a spec', async () => {
+    const user = await signedIn();
+    const v1 = JSON.parse(readFileSync(join('packages', 'spec', 'test', 'v1', '02-1br-55m2.json'), 'utf8'));
+    expect((await user.request('/api/projects/import', { json: { spec: v1 } })).status).toBe(201);
+    const bad = await user.request('/api/projects/import', { json: { spec: { hello: 'world' } } });
+    expect(bad.status).toBe(422);
+    const { error } = await bad.json();
+    expect(error.message).toContain('not a valid OpenArch3D spec');
+    expect(error.hint).toBeTruthy();
+  });
+
+  it('keeps a photo from the walkthrough with the project pictures, marked as a photo', async () => {
+    const user = await signedIn();
+    const file = JSON.parse(readFileSync(join('examples', '02-1br-55m2', 'spec.json'), 'utf8'));
+    const { project } = await (await user.request('/api/projects/import', { json: { title: 'Flat', spec: file } })).json();
+    // The smallest real JPEG: its start marker is what the check reads.
+    const jpeg = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9]).toString('base64')}`;
+    const saved = await user.request(`/api/projects/${project.id}/pictures/upload`, { json: { dataUrl: jpeg, label: 'Photo · Living', source: 'photo' } });
+    expect(saved.status).toBe(200);
+    expect((await user.request(`/api/projects/${project.id}/pictures/upload`, { json: { dataUrl: jpeg, label: 'Mine' } })).status).toBe(200);
+    const { pictures } = await (await user.request(`/api/projects/${project.id}/marketing`)).json();
+    expect(pictures).toEqual(
+      expect.arrayContaining([expect.objectContaining({ source: 'photo', label: 'Photo · Living' }), expect.objectContaining({ source: 'upload', label: 'Mine' })]),
+    );
+    // Nothing but a photo or an upload may be claimed.
+    expect((await user.request(`/api/projects/${project.id}/pictures/upload`, { json: { dataUrl: jpeg, label: 'x', source: 'ai' } })).status).toBe(400);
   });
 
   it('an unknown region falls back safely', async () => {
@@ -621,7 +666,7 @@ describe('F-082 the Pascal editor routes', () => {
     const cookie = signup.headers.get('set-cookie')!.split(';')[0]!;
     const { project } = (await (await local.request('/api/projects', json({ title: 'Home', region: 'generic' }, cookie))).json()) as { project: { id: string } };
     const account = await new Accounts(db).findSession(createHash('sha256').update(cookie.split('=')[1]!).digest('hex'));
-    const spec = parseSpec(JSON.parse(readFileSync(join('examples', '03-2br-90m2', 'spec.json'), 'utf8')));
+    const spec = buildingSpec(parseSpec(JSON.parse(readFileSync(join('examples', '03-2br-90m2', 'spec.json'), 'utf8'))));
     const specId = newId();
     const owned = { ...spec, specId };
     await new PgSpecStore(db).put(account!.orgId, { spec: owned, furniture: {} });

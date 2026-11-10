@@ -9,7 +9,7 @@ const SPEC_ID = newId();
 
 function draft(rooms: RoomProgram[], site: Partial<BuildingSpec['site']> = {}, constraints: BuildingSpec['constraints'] = {}): BuildingSpec {
   return {
-    version: '1.0',
+    version: '2.0',
     specId: SPEC_ID,
     units: 'metric',
     site: { width: 20, depth: 20, setbacks: { n: 1, s: 1, e: 1, w: 1 }, orientation: 0, ...site },

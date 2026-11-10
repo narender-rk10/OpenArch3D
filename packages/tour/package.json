@@ -42,7 +42,10 @@
     "@openarch3d/compiler-2d": "workspace:*",
     "@openarch3d/compiler-3d": "workspace:*",
     "@openarch3d/spec": "workspace:*",
-    "three": "0.187.0"
+    "three": "0.187.0",
+    "three-gpu-pathtracer": "0.0.27",
+    "three-mesh-bvh": "0.9.16",
+    "xatlas-web": "0.1.0"
   },
   "devDependencies": {
     "@types/three": "0.187.0",

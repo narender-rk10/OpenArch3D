@@ -251,6 +251,21 @@ export function roomAt(level: TourLevel, position: Point): TourRoom | undefined 
   return level.rooms.find((room) => pointInPolygon(position, room.polygon));
 }
 
+const LANDING_STEP = 0.7;
+
+/**
+ * Where you arrive in a stair room: just inside its door, on the landing, and not in the middle
+ * of the flights. The room's centre when no door leads in.
+ * @deterministic
+ */
+export function stairLanding(level: TourLevel, stair: TourRoom): Point {
+  const link = level.links.find((candidate) => candidate.a === stair.roomId || candidate.b === stair.roomId);
+  if (!link) return stair.center;
+  const toward = link.a === stair.roomId ? 1 : -1;
+  const spot: Point = [link.at[0] + link.normal[0] * LANDING_STEP * toward, link.at[1] + link.normal[1] * LANDING_STEP * toward];
+  return pointInPolygon(spot, stair.polygon) ? spot : stair.center;
+}
+
 /** The rooms a player can walk to right now, through open doors only. @deterministic */
 export function reachableRooms(level: TourLevel, from: string | undefined, doors: DoorSet): Set<string> {
   const seen = new Set<string>(from ? [from] : []);

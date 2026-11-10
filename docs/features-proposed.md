@@ -217,11 +217,13 @@ planAd(levels, seconds): { shots, closingSeconds, seconds }
 
 The owner chose these on 2026-11-09 for the product direction: generate a room, flat, building, office or
 city from a prompt; walk it with a real feeling; add any object; make motion-graphics and real videos and
-promotional PDFs from prompts; and work on an infinite canvas. None of these is built. The rules already in
+promotional PDFs from prompts; and work on an infinite canvas. F-154 is built; the rest are not. The rules already in
 place still hold: a model never authors coordinates, nothing is shown that fails lint, and marketing never
 contradicts the plan.
 
-## F-154 · Spec hierarchy (packages/spec, every compiler)
+## F-154 · Spec hierarchy (packages/spec, every compiler) · built
+
+Built on 2026-11-09. Decisions are in `docs/decisions.md` under "Spec v2". The proposal as written:
 
 Purpose: one spec that can hold a single room, a flat, a building with many units, or several buildings on a site.
 
@@ -498,3 +500,90 @@ Acceptance
 - In a labelled set of site photos, the stage is right for at least 80%.
 
 Deps: F-168.
+
+## F-170 · Every object in the project, inside and outside (packages/spec, packages/assets, every compiler)
+
+Purpose: one object model for everything that is not a wall, a room or an opening, so a project can
+hold every object a builder would list, from a tap to a railway line, and each one is drawn, modelled,
+checked and costed.
+
+1. Three shapes of object, each stored with an id, a kind from the catalog and its own fields:
+   - **Point**: one position and a turn, such as a tap, a sofa, a street light, a tree, a manhole or a
+     transformer.
+   - **Run**: a polyline with a size, such as a pipe, a duct, a cable tray, a road, a railway track, a
+     drain or a fence. A run may be buried (a depth below ground), at ground, or raised.
+   - **Area**: a polygon, such as parking, a lawn, paving, a pool or a playground.
+2. Where an object lives sets its coordinates: a **level** (inside, in building metres, repeated with the
+   level as F-154 does) or the **site** (outside, in site metres). Objects inside move with their
+   building; objects outside are part of the site.
+3. The catalog (packages/assets) grows from 24 items to every common object, each with its category,
+   size, whether it blocks walking, a plan symbol, a 3D model built in code (as F-146 does), a cost per
+   item or per metre, and whether it belongs inside, outside or both. Groups to start with: furniture per
+   room type, kitchen and appliances, sanitary fittings, lighting and electrical points, building
+   services (F-171), landscape, vehicles and parking, street furniture, utilities and infrastructure (F-172).
+4. Existing furniture placements and decor objects become point objects, migrated in place.
+5. Every object can be added, moved and removed from all three places: chat (through `update_spec`
+   patches, so the tool list does not grow), the portal's editor, and the walkthrough's toolbox (an
+   **Add** tool that places a catalog item where the walker looks).
+
+Acceptance
+
+- Each catalog item has a model, a plan symbol and a cost, and a project holding one of every item
+  compiles, draws, lints and costs.
+- An object added in chat appears in the plan, the 3D model and the bill of quantities.
+
+Deps: F-154, F-146.
+
+## F-171 · Building services: plumbing, drainage, electrical, HVAC, fire (packages/solver, every compiler)
+
+Purpose: the pipes, ducts and cables inside a building, routed from what they serve to the shafts, and
+checked the way a services engineer would.
+
+1. Systems: cold and hot water, soil and waste drainage, rainwater, gas, fire sprinklers and hydrants,
+   HVAC supply and return, power, lighting and data. Each is a run (F-170) with a system, a size and a
+   height above the floor or below the ceiling.
+2. Terminals are point objects on the same system: taps, WCs, floor traps, sprinkler heads, AC units,
+   switchboards, sockets and lights.
+3. A deterministic router lays the runs: every wet fitting drains to the nearest soil stack in a shaft;
+   water and power come from the shaft or the distribution board; risers pass through the shafts on
+   every storey of a repeated level. The model asks for systems; it never draws a run.
+4. Drawings per level and system (plumbing, drainage, electrical, HVAC), and a services view in 3D: an
+   X-ray toggle in the toolbox that shows runs through walls and ceilings.
+5. Checks: drains fall at 1 in 40 to 1 in 60; no fitting is further from its stack than the code allows;
+   no run crosses a door or window opening; runs of different systems keep their clearances; every room
+   has light and power points for its type.
+6. Costs: pipe, duct and cable by system, size and metre, and each terminal, in the bill of quantities.
+
+Acceptance
+
+- The tower (fixture 06) gets every system routed on every storey, lints clean, and its bill lists
+  services by system.
+
+Deps: F-170, F-154.
+
+## F-172 · Site infrastructure: roads, railway tracks, pipelines and utilities (packages/spec, packages/lint, every compiler)
+
+Purpose: everything outside the buildings, from the compound wall to a railway line passing the site,
+as site objects (F-170).
+
+1. Runs: roads and footpaths (with widths and kerbs), railway and metro tracks (gauge, sleepers and
+   ballast), water mains, sewers and storm drains (buried, with depth and fall), gas pipelines, power
+   and telecom cables, nalas and open drains, compound walls, fences and boundary railings.
+2. Points: gates, guard rooms, street lights, transformers, DG sets, overhead and underground water
+   tanks, septic tanks and STPs, borewells, manholes and inspection chambers, hydrants, trees, benches,
+   bus stops.
+3. Areas: parking with bays, driveways, lawns, paving, pools, play areas, solar arrays.
+4. A site plan sheet and a utilities sheet, with a legend, in the drawing set; buried runs drawn dashed.
+5. 3D: everything on the site is modelled; buried runs show under an X-ray ground in the toolbox.
+6. Checks: setbacks from railway tracks, high-tension lines and road widths (from F-167 when there is a
+   bylaw profile); water and sewer kept apart (sewer below, at least 3 m across or 0.3 m below); no
+   building over a buried main; trees clear of pipelines; every parking bay reachable from the gate.
+7. Costs per metre and per item, in the bill of quantities.
+
+Acceptance
+
+- A site with a road, a railway line beyond its boundary, water and sewer connections to the building,
+  a compound wall, parking and trees compiles, draws on the site sheet, lints with the expected
+  clearance results, and costs.
+
+Deps: F-170, F-155 (shares roads with the master plan), F-167.

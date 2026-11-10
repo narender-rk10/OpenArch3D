@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseSpec } from '@openarch3d/spec';
+import { buildingSpec, parseSpec } from '@openarch3d/spec';
 import { buildBundle, tourHtml } from './build-tour.js';
 
 const CANDIDATES = [
@@ -39,8 +39,8 @@ function check(name: string, ok: boolean, detail: unknown = ''): void {
 
 const pages = new Map<string, string>();
 const bundle = await buildBundle();
-for (const fixture of ['03-2br-90m2', '04-duplex-180m2']) {
-  const spec = parseSpec(JSON.parse(readFileSync(join('examples', fixture, 'spec.json'), 'utf8')));
+for (const fixture of ['03-2br-90m2', '04-duplex-180m2', '06-tower-20-storeys']) {
+  const spec = buildingSpec(parseSpec(JSON.parse(readFileSync(join('examples', fixture, 'spec.json'), 'utf8'))));
   pages.set(`/${fixture}`, await tourHtml(spec, fixture, bundle));
 }
 const server = createServer((req, res) => {
@@ -115,8 +115,9 @@ class Page {
     return result.result.value;
   }
 
-  async key(code: string, type: 'keyDown' | 'keyUp'): Promise<void> {
-    await this.send('Input.dispatchKeyEvent', { type, code, key: code.replace('Key', '').toLowerCase(), windowsVirtualKeyCode: code.startsWith('Key') ? code.charCodeAt(3) : 0 });
+  /** `modifiers` is the CDP bit mask: 8 holds Shift. */
+  async key(code: string, type: 'keyDown' | 'keyUp', modifiers = 0): Promise<void> {
+    await this.send('Input.dispatchKeyEvent', { type, code, modifiers, key: code.replace('Key', '').toLowerCase(), windowsVirtualKeyCode: code.startsWith('Key') ? code.charCodeAt(3) : 0 });
   }
 
   async hold(code: string, ms: number): Promise<void> {
@@ -125,8 +126,10 @@ class Page {
     await this.key(code, 'keyUp');
   }
 
-  async tap(code: string): Promise<void> {
-    await this.hold(code, 60);
+  async tap(code: string, modifiers = 0): Promise<void> {
+    await this.key(code, 'keyDown', modifiers);
+    await sleep(60);
+    await this.key(code, 'keyUp', modifiers);
   }
 
   async waitFor(expression: string, ms = 30000): Promise<boolean> {
@@ -183,6 +186,8 @@ try {
     let s = await state(page);
     check('starts in the entry room', s.roomId === 'living', s.roomId);
     check('desktop quality on a non-touch device', s.quality === 'desktop', s.quality);
+    const tools = await page.eval<string[]>("[...document.querySelectorAll('.tour-tools .tour-tool')].map((b) => b.firstChild.textContent)");
+    check('the toolbox offers photo, outside, dimensions and materials', JSON.stringify(tools) === JSON.stringify(['Photo', 'Outside', 'Dimensions', 'Materials']), tools);
     const framesAt = s.frames;
     const timedAt = Date.now();
     await sleep(2000);
@@ -289,7 +294,8 @@ try {
     await page.tap('KeyG');
     await sleep(200);
     s = await state(page);
-    check('G goes up to the same stair', s.levelId === 'upper' && s.position[0] === stairs.upper![0], s.levelId);
+    // You arrive on the landing inside the stair door, not among the flights.
+    check('G goes up to the same stair, onto its landing', s.levelId === 'upper' && s.roomId === 'stair-upper', s);
     await page.shot('duplex-upper');
     await page.hold('KeyW', 300);
     check('walks on the upper level', (await state(page)).levelId === 'upper');
@@ -298,6 +304,40 @@ try {
     await page.tap('KeyG');
     await sleep(200);
     check('G comes back down', (await state(page)).levelId === 'ground');
+    check('no console warnings or errors', page.problems.length === 0, page.problems);
+    page.close();
+  }
+
+  console.log('F-154 a 20-storey tower');
+  {
+    const page = await Page.open();
+    await page.send('Page.navigate', { url: url('06-tower-20-storeys') });
+    check('ready fires', await page.waitFor('window.tourEvents?.ready === 1'));
+    const levels = await page.eval<{ id: string; stair: [number, number] }[]>(`(() => {
+      const { data } = JSON.parse(document.getElementById('tour-payload').textContent);
+      return data.levels.map((l) => ({ id: l.levelId, stair: l.rooms.find((r) => r.type === 'stair').center }));
+    })()`);
+    check('has 20 storeys', levels.length === 20, levels.length);
+    await page.eval(`window.tour.moveTo(${levels[0]!.stair[0]}, ${levels[0]!.stair[1]}, 0)`);
+    check('prompts up and down in a stair room', await page.waitFor("document.querySelector('.tour-prompt').textContent.includes('Shift+G')", 5000));
+    const visited: string[] = [(await state(page)).levelId];
+    for (let i = 1; i < levels.length; i++) {
+      await page.tap('KeyG');
+      await sleep(120);
+      visited.push((await state(page)).levelId);
+    }
+    check('G climbs every storey in order', visited.join(' ') === levels.map((l) => l.id).join(' '), visited);
+    await page.shot('tower-top');
+    await page.tap('KeyG', 8);
+    await sleep(120);
+    check('Shift+G goes down a storey', (await state(page)).levelId === levels[18]!.id, (await state(page)).levelId);
+    await page.hold('KeyW', 300);
+    check('walks on a copied storey', (await state(page)).levelId === levels[18]!.id);
+    await page.tap('KeyO');
+    check('O steps outside to see the whole building', await page.waitFor("document.querySelector('.tour-room').textContent === 'Outside'", 5000));
+    await page.shot('tower-outside');
+    await page.tap('KeyO');
+    check('O again goes back in, to the same storey', await page.waitFor("document.querySelector('.tour-room').textContent !== 'Outside'", 5000) && (await state(page)).levelId === levels[18]!.id);
     check('no console warnings or errors', page.problems.length === 0, page.problems);
     page.close();
   }
@@ -355,7 +395,7 @@ try {
     s = await state(page);
     check('dragging the right side looks', s.yaw !== yawBefore, s.yaw);
     const buttons = await page.eval<string[]>("[...document.querySelectorAll('.tour-button')].filter(b => b.style.display === 'block').map(b => b.textContent)");
-    check('door, materials, dimensions and stairs are all reachable by touch', buttons.length === 4, buttons);
+    check('door, materials, dimensions, stairs, the outside view and photo are all reachable by touch', buttons.length === 6, buttons);
     const overlapping = await page.eval<string[]>(`(() => {
       const items = [...document.querySelectorAll('.tour-room, .tour-help, .tour-prompt, .tour-stick, .tour-button')].filter((e) => getComputedStyle(e).display !== 'none');
       const hits = [];

@@ -7,4 +7,4 @@ export const NPM_SCOPE = '@openarch3d';
 export const ENV_PREFIX = 'OPENARCH3D_';
 
 /** The newest spec version this library understands. */
-export const SPEC_VERSION = '1.0';
+export const SPEC_VERSION = '2.0';

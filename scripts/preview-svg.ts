@@ -3,14 +3,14 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compilePlan, renderLevelSVG } from '@openarch3d/compiler-2d';
-import { parseSpec } from '@openarch3d/spec';
+import { buildingSpec, parseSpec } from '@openarch3d/spec';
 
 const [fixture, outDir, theme = 'presentation'] = process.argv.slice(2);
 if (!fixture || !outDir) {
   console.error('usage: preview-svg <fixture> <outDir> [blueprint|presentation]');
   process.exit(2);
 }
-const spec = parseSpec(JSON.parse(readFileSync(join('examples', fixture, 'spec.json'), 'utf8')));
+const spec = buildingSpec(parseSpec(JSON.parse(readFileSync(join('examples', fixture, 'spec.json'), 'utf8'))));
 mkdirSync(outDir, { recursive: true });
 for (const layout of compilePlan(spec)) {
   const file = join(outDir, `${fixture}-${layout.level.levelId}.svg`);

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { BuildingSpec } from '@openarch3d/spec';
+import { buildingSpec, parseSpec } from '@openarch3d/spec';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   ArtifactStore,
@@ -25,7 +26,7 @@ import {
 } from '../src/index.js';
 
 const EXAMPLES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples');
-const load = (name: string): BuildingSpec => JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'));
+const load = (name: string): BuildingSpec => buildingSpec(parseSpec(JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'))));
 
 const PROGRAM = {
   rooms: [
@@ -219,6 +220,14 @@ describe('recovering from mistakes', () => {
     const result = await run(llm, 'go');
     expect(result.tools).toEqual([{ name: 'design_house', ok: false }]);
     expect((llm.seen[1]!.messages.at(-1) as { content: string }).content).toContain('parse_brief');
+  });
+
+  it('sends back what the provider attached to a tool call, such as the thought signature Gemini needs', async () => {
+    const signature = { google: { thought_signature: 'abc123' } };
+    const llm = new ScriptedChat([() => ({ content: '', toolCalls: [{ id: 'x', name: 'parse_brief', arguments: '{not json', extra: signature }] }), () => say('Done.')]);
+    await run(llm, 'go');
+    const replayed = llm.seen[1]!.messages.find((m) => m.role === 'assistant' && m.tool_calls) as { tool_calls: { extra_content?: unknown }[] };
+    expect(replayed.tool_calls[0]!.extra_content).toEqual(signature);
   });
 
   it('broken arguments are reported rather than crashing', async () => {

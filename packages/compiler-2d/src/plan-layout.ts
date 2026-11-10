@@ -29,7 +29,7 @@ export interface PlanFrame {
 
 /** Centre a level inside an area of the paper at true scale. @deterministic */
 export function planFrame(layout: Layout2D, scale: number, area: Area): PlanFrame {
-  const outline = layout.footprint.flat();
+  const outline = [...layout.footprint.flat(), ...(layout.balconies ?? []).flatMap((balcony) => balcony.polygon)];
   const points = outline.length > 0 ? outline : layout.wallPolys.flatMap((w) => w.polygon);
   const xs = points.map((p) => p[0]);
   const ys = points.map((p) => p[1]);
@@ -83,7 +83,8 @@ export interface PlacedDim {
  */
 export function placeDimensions(layout: Layout2D, dims: Dim[], frame: PlanFrame): PlacedDim[] {
   const { X, Y, mm, center } = frame;
-  const walls = new Map(layout.level.walls.map((w) => [w.wallId, w]));
+  const level = layout.level;
+  const walls = new Map(level.walls.map((w) => [w.wallId, w]));
   const placed: Box[] = layout.rooms.map((room) => {
     const c = centroid(room.polygon);
     const halfWidth = (room.label.length * LABEL_TEXT_MM * 0.6) / 2;
@@ -111,7 +112,10 @@ export function placeDimensions(layout: Layout2D, dims: Dim[], frame: PlanFrame)
         const mid = [(fx + tx) / 2 - X(center[0]), (fy + ty) / 2 - Y(center[1])] as const;
         if (mid[0] * nx + mid[1] * ny < 0) [nx, ny] = [-nx, -ny];
         const wall = walls.get(dim.from.wall)!;
-        base = CHAIN_BASE_MM + (wall.thickness / 2) * mm + dim.chain * CHAIN_STEP_MM;
+        // Clear of any balcony on this wall, so the chain does not run across it.
+        const fromWall = dim.from.wall;
+        const balcony = Math.max(0, ...(layout.balconies ?? []).filter((b) => b.wallId === fromWall).map((b) => level.balconies!.find((spec) => spec.balconyId === b.balconyId)!.depth));
+        base = CHAIN_BASE_MM + (wall.thickness / 2 + balcony) * mm + dim.chain * CHAIN_STEP_MM;
       } else {
         // Point into the room.
         const room = layout.rooms.find((r) => r.roomId === (dim.from as { room: string }).room)!;

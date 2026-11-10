@@ -1,5 +1,5 @@
 import { compilePlan, openingSides, pointInPolygon } from '@openarch3d/compiler-2d';
-import { SpecError, validateSpec, type BuildingSpec, type Level, type Opening, type Point, type Wall } from '@openarch3d/spec';
+import { SpecError, validateBuilding, type BuildingSpec, type Level, type Opening, type Point, type Wall } from '@openarch3d/spec';
 import { lintPlan, type LintResult } from '@openarch3d/validate';
 
 /** One change made by hand. Coordinates are never sent: only which thing moved, and how far. */
@@ -162,7 +162,7 @@ function stayInBuildableArea(spec: BuildingSpec): void {
 
 /** Check a spec fully. Returns its lint when it is at least as sound as `before`, and throws otherwise. */
 export function checkEdited(next: BuildingSpec, before?: BuildingSpec): { spec: BuildingSpec; lint: LintResult } {
-  const checked = validateSpec(next);
+  const checked = validateBuilding(next);
   if (!checked.spec) {
     const first = checked.issues[0]!;
     throw new SpecError(first.code === 'OPENING_OUT_OF_BOUNDS' || first.code === 'GEOMETRY_SELF_INTERSECT' ? first.code : 'SPEC_INVALID', first.message, {

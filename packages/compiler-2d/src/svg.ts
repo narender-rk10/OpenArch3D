@@ -89,6 +89,15 @@ export function renderSVG(layout: Layout2D, dims: Dim[], opts: SvgOptions): stri
     ];
   });
 
+  // A balcony: its slab, and the balustrade along its three open edges.
+  const balconyEls = (layout.balconies ?? []).map(({ balconyId, polygon }) => {
+    const [a, b, c, d] = polygon;
+    return (
+      `<g class="balcony" data-ref="balcony:${balconyId}"><polygon points="${polygon.map(P).join(' ')}"/>` +
+      `<polyline class="rail" points="${[b!, c!, d!, a!].map(P).join(' ')}"/></g>`
+    );
+  });
+
   const dimEls = placeDimensions(layout, dims, frame).map((placed) => {
     const { dim, from, to, a, b, u, n: normal, textAt, angle, label } = placed;
     const tick = 1;
@@ -126,6 +135,7 @@ export function renderSVG(layout: Layout2D, dims: Dim[], opts: SvgOptions): stri
     // Longhand only: not every renderer honours the `font` shorthand.
     `.dim text{fill:${theme.dim};font-family:sans-serif;font-size:${DIM_TEXT_MM}px;text-anchor:middle}`,
     `.room-label{fill:${theme.ink};font-family:sans-serif;font-size:3px;text-anchor:middle}`,
+    ...(balconyEls.length > 0 ? [`.balcony polygon{fill:${theme.room};stroke:${theme.int};stroke-width:.18}`, `.balcony .rail{fill:none;stroke:${theme.ink};stroke-width:.35}`] : []),
   ].join('');
 
   return [
@@ -133,6 +143,7 @@ export function renderSVG(layout: Layout2D, dims: Dim[], opts: SvgOptions): stri
     `<style>${style}</style>`,
     `<rect class="bg" width="${paperW}" height="${paperH}"/>`,
     `<g id="rooms">${rooms.join('')}</g>`,
+    ...(balconyEls.length > 0 ? [`<g id="balconies">${balconyEls.join('')}</g>`] : []),
     `<g id="walls">${wallEls.join('')}</g>`,
     `<g id="openings">${openingEls.join('')}</g>`,
     `<g id="dims">${dimEls.join('')}</g>`,

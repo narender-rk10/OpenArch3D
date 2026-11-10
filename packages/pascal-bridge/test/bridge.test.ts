@@ -2,12 +2,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compilePlan } from '@openarch3d/compiler-2d';
 import { checkEdited } from '@openarch3d/solver';
-import { applyOps, applySpec, diffSpec, parseSpec, type BuildingSpec } from '@openarch3d/spec';
+import { applyOps, applySpec, diffSpec, buildingSpec, parseBuilding, parseSpec, type BuildingSpec } from '@openarch3d/spec';
 import { lintPlan } from '@openarch3d/validate';
 import { describe, expect, it, vi } from 'vitest';
 import { createSpecBridge, mergeEditorSave, patchBetween, sceneToSpec, specToScene, type SceneGraph } from '../src/index.js';
 
-const load = (name: string): BuildingSpec => parseSpec(JSON.parse(readFileSync(join('examples', name, 'spec.json'), 'utf8')));
+const load = (name: string): BuildingSpec => buildingSpec(parseSpec(JSON.parse(readFileSync(join('examples', name, 'spec.json'), 'utf8'))));
 const FIXTURES = readdirSync('examples', { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
 
 /** Move one wall end in a scene, as dragging it in the editor would. */
@@ -319,6 +319,6 @@ describe('paint and placed objects', () => {
   it('refuses a model from an unknown address', () => {
     const next = sceneToSpec(spec, decorated());
     next.decor!.objects![0]!.src = 'https://evil.test/track.glb';
-    expect(() => parseSpec(next)).toThrow();
+    expect(() => parseBuilding(next)).toThrow();
   });
 });

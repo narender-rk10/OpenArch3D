@@ -16,7 +16,7 @@ export interface Llm {
 /** A message in the OpenAI-compatible format that LiteLLM accepts for every provider. */
 export type ChatMessage =
   | { role: 'system' | 'user'; content: string }
-  | { role: 'assistant'; content: string | null; tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[] }
+  | { role: 'assistant'; content: string | null; tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string }; extra_content?: unknown }[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 
 export interface ChatTool {
@@ -26,7 +26,11 @@ export interface ChatTool {
 
 export interface ChatReply {
   content: string;
-  toolCalls: { id: string; name: string; arguments: string }[];
+  /**
+   * `extra` is whatever else the provider attached to a call, such as Gemini's thought signature.
+   * It goes back with the call on the next turn, because Gemini refuses a follow-up without it.
+   */
+  toolCalls: { id: string; name: string; arguments: string; extra?: unknown }[];
 }
 
 /** A model that can choose tools. Client sampling cannot, so the web agent needs a gateway. */
@@ -54,7 +58,7 @@ export interface GatewayConfig {
 
 interface GatewayMessage {
   content?: string | null;
-  tool_calls?: { id: string; function: { name: string; arguments: string } }[];
+  tool_calls?: { id: string; function: { name: string; arguments: string }; extra_content?: unknown }[];
   images?: { image_url?: { url?: string } }[];
   /** "length" means the answer hit max_tokens and stops part way through. */
   finishReason?: string;
@@ -99,7 +103,7 @@ export class GatewayLlm implements Llm, ChatLlm, ImageLlm {
     });
     return {
       content: message.content ?? '',
-      toolCalls: (message.tool_calls ?? []).map((call) => ({ id: call.id, name: call.function.name, arguments: call.function.arguments })),
+      toolCalls: (message.tool_calls ?? []).map((call) => ({ id: call.id, name: call.function.name, arguments: call.function.arguments, ...(call.extra_content !== undefined ? { extra: call.extra_content } : {}) })),
     };
   }
 
@@ -143,7 +147,7 @@ export class GatewayLlm implements Llm, ChatLlm, ImageLlm {
         }
         // The cause never includes the key, because the key is only ever in a request header.
         throw new SpecError('INTERNAL', `The LLM gateway at ${url} could not be reached: ${(error as Error).message}.`, {
-          hint: `Start the LiteLLM proxy, or set ${ENV_PREFIX}LLM_BASE_URL.`,
+          hint: `Start the LLM gateway (docker compose up -d litellm), or set ${ENV_PREFIX}LLM_BASE_URL to any OpenAI-compatible endpoint.`,
         });
       }
 
