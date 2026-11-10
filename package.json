@@ -19,6 +19,7 @@
     "e2e:tour": "tsx --conditions=workspace-source scripts/e2e-tour.ts",
     "mcp": "tsx --env-file-if-exists=.env --conditions=workspace-source scripts/mcp.ts",
     "mcp:smoke": "tsx --conditions=workspace-source scripts/mcp-smoke.ts",
+    "world": "node apps/world/serve.mjs",
     "studio": "tsx --env-file-if-exists=.env --conditions=workspace-source scripts/studio.ts",
     "e2e:studio": "tsx --conditions=workspace-source scripts/e2e-studio.ts",
     "e2e:media": "tsx --conditions=workspace-source scripts/e2e-media.ts",
