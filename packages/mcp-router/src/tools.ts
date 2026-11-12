@@ -197,8 +197,17 @@ const TraceSchema = z.strictObject({
       }),
     )
     .min(1),
-  doors: z.array(z.strictObject({ between: z.tuple([z.string(), z.string()]).describe('Two roomIds, or a roomId and "outside"') })),
-  windows: z.array(z.strictObject({ room: z.string(), side: z.enum(['north', 'south', 'east', 'west']).optional(), width: z.number().positive().optional() })),
+  doors: z.array(
+    z.strictObject({
+      between: z.tuple([z.string(), z.string()]).describe('Two roomIds, or a roomId and "outside"'),
+      at: z.number().min(0).max(1).optional().describe('Where along the wall they share: 0 at its west or south end, 1 at its east or north end'),
+    }),
+  ),
+  windows: z.array(
+    z.strictObject({ room: z.string(), side: z.enum(['north', 'south', 'east', 'west']).optional(), width: z.number().positive().optional(), at: z.number().min(0).max(1).optional() }),
+  ),
+  /** Where the outer walls are in the picture, as shares of its width and height from its top left. */
+  imageBox: z.strictObject({ left: z.number().min(0).max(1), top: z.number().min(0).max(1), right: z.number().min(0).max(1), bottom: z.number().min(0).max(1) }).optional(),
 });
 
 export const BriefSchema = z.strictObject({
@@ -243,7 +252,9 @@ the picture. Say in assumptions which sizes you read and which you estimated.
 If the picture is a one-storey plan with dimensions, also give trace: every room of rooms as a rectangle in metres, with
 [0, 0] at the building's south-west (bottom-left) corner and y growing up the drawing, measured from the dimension chains
 and running wall to wall so that rooms touch without gaps or overlaps; each door, as the two rooms it joins or a room and
-"outside"; and each window, by its room and the side it is on. Leave trace out for a sketch with no dimensions.`;
+"outside", with at: where along that wall it is (0 at the wall's west or south end, 1 at its east or north end); each window,
+by its room, side and at; and imageBox: where the building's outer walls are in the picture, as shares of its width and
+height measured from the top left. A sketch with a few sizes written on it counts: estimate the rest from its proportions.`;
 
 /** A picture a user attached, as a data URL. About 6 MB is the most a message carries. */
 const ImagesSchema = z.array(z.string().regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, 'must be a PNG, JPEG or WebP data URL').max(8_000_000)).max(4);
@@ -348,6 +359,13 @@ async function parseBrief(input: { brief: string; units?: 'metric' | 'imperial' 
     metadata: { brief: input.brief, assumptions, unresolved },
   };
   if (traced) {
+    // Keep the picture with the plan, to show faded under it while it is corrected.
+    const box = answer.trace?.imageBox;
+    const picture = input.images?.[0];
+    if (box && picture && box.right > box.left && box.bottom > box.top) {
+      const stored = ctx.artifacts.put(ctx.orgId, spec.specId, `reference.${picture.startsWith('data:image/png') ? 'png' : 'jpg'}`, Buffer.from(picture.slice(picture.indexOf(',') + 1), 'base64'), 365 * 24 * 3600);
+      spec.metadata.reference = { src: stored.relative, levelId: 'ground', box: [box.left, box.top, box.right, box.bottom], outline: [SETBACK, SETBACK, SETBACK + traced.width, SETBACK + traced.depth] };
+    }
     spec.levels[0] = { ...spec.levels[0]!, walls: traced.walls, openings: traced.openings };
     spec.site = { ...spec.site, width: traced.width + SETBACK * 2, depth: traced.depth + SETBACK * 2 };
     spec.program.rooms = spec.program.rooms.map((room) => {

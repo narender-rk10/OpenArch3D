@@ -189,6 +189,18 @@ const metadataShape = z.strictObject({
   brief: z.string(),
   assumptions: z.array(z.string()),
   unresolved: z.array(z.string()),
+  /** F-160: the picture a plan was read from, to show faded under it while it is corrected. */
+  reference: z
+    .strictObject({
+      /** The stored file. */
+      src: z.string().min(1),
+      levelId: SlugSchema,
+      /** Where the building's outer walls are in the picture, as shares of its width and height from the top left. */
+      box: z.tuple([finite, finite, finite, finite]),
+      /** The same walls in the plan, metres: west, south, east, north. */
+      outline: z.tuple([finite, finite, finite, finite]),
+    })
+    .optional(),
 });
 const siteShape = z.strictObject({
   width: positive,

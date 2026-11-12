@@ -14,9 +14,9 @@ export interface TracedRoom {
 
 export interface TracedPlan {
   rooms: TracedRoom[];
-  /** Doors between two rooms, or from a room to "outside". */
-  doors: { between: [string, string] }[];
-  windows: { room: string; side?: 'north' | 'south' | 'east' | 'west'; width?: number }[];
+  /** Doors between two rooms, or from a room to "outside"; `at` is where along the shared wall, 0 at its west or south end. */
+  doors: { between: [string, string]; at?: number }[];
+  windows: { room: string; side?: 'north' | 'south' | 'east' | 'west'; width?: number; at?: number }[];
 }
 
 export interface TracedLevel {
@@ -120,7 +120,12 @@ export function buildFromRectangles(plan: TracedPlan, levelHeight: number, prefi
         const mid = (points[k]! + points[k + 1]!) / 2;
         const low = run.axis === 'h' ? roomAt(mid, run.at - eps) : roomAt(run.at - eps, mid);
         const high = run.axis === 'h' ? roomAt(mid, run.at + eps) : roomAt(run.at + eps, mid);
-        if ((low === a && high === b) || (low === b && high === a)) found.push({ wall: w, from: points[k]!, to: points[k + 1]! });
+        if ((low === a && high === b) || (low === b && high === a)) {
+          // Pieces of one wall facing the same room are one stretch: a 7 m wall cut at a corner across the room is still 7 m.
+          const last = found.at(-1);
+          if (last && last.wall === w && Math.abs(last.to - points[k]!) < 1e-9) last.to = points[k + 1]!;
+          else found.push({ wall: w, from: points[k]!, to: points[k + 1]! });
+        }
       }
     });
     return found.sort((x, y) => y.to - y.from - (x.to - x.from));
@@ -128,7 +133,12 @@ export function buildFromRectangles(plan: TracedPlan, levelHeight: number, prefi
 
   const openings: Opening[] = [];
   const doorWidth = (a: string, b: string) => (b === 'outside' || a === 'outside' ? 1.0 : [a, b].some((id) => plan.rooms.find((r) => r.roomId === id)?.type === 'bathroom') ? 0.8 : 0.9);
-  plan.doors.forEach(({ between: [a, b] }, i) => {
+  /** A centre `at` of the way along a stretch, kept far enough from its ends for an opening `width` wide. */
+  const placeOn = (from: number, to: number, width: number, at: number | undefined) => {
+    const centre = at === undefined ? (from + to) / 2 : from + (to - from) * Math.max(0, Math.min(1, at));
+    return Math.max(from + width / 2 + 0.1, Math.min(to - width / 2 - 0.1, centre));
+  };
+  plan.doors.forEach(({ between: [a, b], at }, i) => {
     const outside = b === 'outside' ? a : a === 'outside' ? b : null;
     const stretch = outside ? between(outside, null)[0] : between(a, b)[0];
     const width = doorWidth(a, b);
@@ -137,10 +147,19 @@ export function buildFromRectangles(plan: TracedPlan, levelHeight: number, prefi
       return;
     }
     const run = runs[stretch.wall]!;
-    const centre = (stretch.from + stretch.to) / 2;
+    const centre = placeOn(stretch.from, stretch.to, width, at);
     openings.push({ openingId: `${prefix}door-${i + 1}`, kind: 'door', wallId: walls[stretch.wall]!.wallId, offset: r3(centre - width / 2 - run.from), width, height: DOOR_HEIGHT, swing: 'in-left' });
   });
-  plan.windows.forEach(({ room, side, width }, i) => {
+  // A drawing often leaves windows out. Rooms people live and sleep in get one on an outside wall.
+  const lit = new Set(plan.windows.map((w) => w.room));
+  const windows = [...plan.windows];
+  for (const room of plan.rooms) {
+    if (!lit.has(room.roomId) && ['bedroom', 'living', 'kitchen', 'dining', 'study', 'office'].includes(room.type) && between(room.roomId, null).length > 0) {
+      windows.push({ room: room.roomId });
+      notes.push(`added a window to ${room.label}, which the drawing showed without one`);
+    }
+  }
+  windows.forEach(({ room, side, width, at }, i) => {
     const r = rects.find((rect) => rect.id === room);
     if (!r) return;
     const outer = between(room, null).filter((s) => {
@@ -155,9 +174,24 @@ export function buildFromRectangles(plan: TracedPlan, levelHeight: number, prefi
       return;
     }
     const run = runs[stretch.wall]!;
-    const w = Math.min(width ?? 1.5, stretch.to - stretch.from - 0.6);
-    if (w < 0.5) return;
-    const centre = (stretch.from + stretch.to) / 2;
+    // The largest clear part of the stretch, beside any door or window already on it.
+    const taken = openings
+      .filter((o) => o.wallId === walls[stretch.wall]!.wallId)
+      .map((o) => [run.from + o.offset - 0.3, run.from + o.offset + o.width + 0.3] as const)
+      .sort((x, y) => x[0] - y[0]);
+    let clear: [number, number] = [stretch.from, stretch.from];
+    let cursor = stretch.from;
+    for (const [a0, a1] of [...taken, [stretch.to, stretch.to] as const]) {
+      const end = Math.min(a0, stretch.to);
+      if (end - cursor > clear[1] - clear[0]) clear = [cursor, end];
+      cursor = Math.max(cursor, a1);
+    }
+    const w = Math.min(width ?? 1.5, clear[1] - clear[0] - 0.6);
+    if (w < 0.5) {
+      notes.push(`left out a window of ${room}: its outside wall has no clear space`);
+      return;
+    }
+    const centre = placeOn(clear[0], clear[1], w, at);
     openings.push({ openingId: `${prefix}window-${i + 1}`, kind: 'window', wallId: walls[stretch.wall]!.wallId, offset: r3(centre - w / 2 - run.from), width: r3(w), height: WINDOW_HEIGHT, sillHeight: SILL });
   });
   return { walls, openings, width: r3(Math.max(...rects.map((r) => r.x1))), depth: r3(Math.max(...rects.map((r) => r.y1))), notes };

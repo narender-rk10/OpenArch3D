@@ -55,6 +55,9 @@ export function EditTab({ project, version, onChanged }: { project: Project; ver
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState<{ wallId: string; by: number } | { openingId: string; offset: number } | null>(null);
   const [rename, setRename] = useState('');
+  /** The picture the plan was read from, shown faded under it so the plan can be corrected against it. */
+  const [reference, setReference] = useState<{ url: string; levelId: string; box: [number, number, number, number]; outline: [number, number, number, number] } | null>(null);
+  const [showReference, setShowReference] = useState(true);
   const history = useRef<unknown[]>([]);
   const spec = useRef<unknown>(null);
   const svg = useRef<SVGSVGElement>(null);
@@ -73,6 +76,7 @@ export function EditTab({ project, version, onChanged }: { project: Project; ver
       .then((result) => {
         if (!live) return;
         setLevels(result.levels);
+        setReference(result.reference ?? null);
         spec.current = result.spec;
         history.current = [];
       })
@@ -234,6 +238,11 @@ export function EditTab({ project, version, onChanged }: { project: Project; ver
         <button className="button" disabled={busy || history.current.length === 0} onClick={undo}>
           Undo
         </button>
+        {reference && (
+          <label className="small">
+            <input type="checkbox" checked={showReference} onChange={(event) => setShowReference(event.target.checked)} /> Show sketch
+          </label>
+        )}
         <a className="button" href={`/editor/${project.id}`}>
           Open in 3D editor
         </a>
@@ -264,6 +273,26 @@ export function EditTab({ project, version, onChanged }: { project: Project; ver
           if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') { event.preventDefault(); nudge(-1); }
         }}
       >
+        {reference && showReference && reference.levelId === level.levelId && (() => {
+          // Stretch the whole picture so the walls drawn in it land on the plan's walls.
+          const [left, top, right, bottom] = reference.box;
+          const [west, south, east, north] = reference.outline;
+          const width = (east - west) / (right - left);
+          const height = (north - south) / (bottom - top);
+          return (
+            <image
+              className="pe-reference"
+              href={reference.url}
+              x={west - left * width}
+              y={Y(north) - top * height}
+              width={width}
+              height={height}
+              preserveAspectRatio="none"
+              opacity={0.35}
+              pointerEvents="none"
+            />
+          );
+        })()}
         {level.rooms.map((room) => {
           const center = centroid(room.polygon);
           return (

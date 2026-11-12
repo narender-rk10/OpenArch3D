@@ -59,7 +59,30 @@ describe('F-160 a plan read off a picture', () => {
       const after = layouts[0]!.rooms.find((r) => r.roomId === room.roomId)!;
       expect(Math.abs(polygonArea(after.polygon) - polygonArea(room.polygon)) / polygonArea(room.polygon)).toBeLessThan(0.01);
     }
-    expect(lintPlan(layouts, rebuilt).passed).toBe(true);
+    const lint = lintPlan(layouts, rebuilt);
+    expect(lint.issues.filter((i) => i.severity === 'error').map((i) => `${i.rule}: ${i.message}`)).toEqual([]);
+  });
+
+  it('puts a door where along the wall the drawing shows it, and gives lived-in rooms a window', () => {
+    const plan: TracedPlan = {
+      rooms: [
+        { roomId: 'living', label: 'Living', type: 'living', x: 0, y: 0, width: 7, depth: 5 },
+        { roomId: 'store', label: 'Store', type: 'storage', x: 7, y: 0, width: 2, depth: 5 },
+      ],
+      doors: [{ between: ['living', 'outside'], at: 0.25 }],
+      windows: [],
+    };
+    // A bedroom over part of the living room cuts the living room's north wall, and a hall its south side's line.
+    plan.rooms.push({ roomId: 'bed', label: 'Bed', type: 'bedroom', x: 0, y: 5, width: 4, depth: 4 });
+    const built = buildFromRectangles(plan, 2.7);
+    const door = built.openings.find((o) => o.kind === 'door')!;
+    const wall = built.walls.find((w) => w.wallId === door.wallId)!;
+    // The living room's south wall runs 0 to 7 m; a quarter of the way is 1.75 m.
+    expect(wall.start[1]).toBe(0);
+    expect(door.offset + door.width / 2).toBeCloseTo(1.75, 2);
+    // Living and bedroom each get a window; the store does not need one.
+    expect(built.openings.filter((o) => o.kind === 'window')).toHaveLength(2);
+    expect(built.notes).toContain('added a window to Living, which the drawing showed without one');
   });
 
   it('refuses rooms that overlap, saying which, and notes a door it cannot place', () => {

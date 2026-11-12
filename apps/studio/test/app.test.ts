@@ -678,6 +678,17 @@ describe('F-144 F-148 F-149 marketing, hand edits and sharing', () => {
     expect((await undone.json()).levels[0].rooms.some((room: any) => room.label === 'Renamed')).toBe(false);
   });
 
+  it('hands the editor the picture a plan was read from, placed by where its walls are', async () => {
+    const { spec } = await (await mediaApp.request(`/api/projects/${projectId}/editor`, get())).json();
+    const stored = artifacts.put('org-test', spec.specId, 'reference.jpg', Buffer.from([0xff, 0xd8, 0xff]));
+    const reference = { src: stored.relative, levelId: spec.levels[0].levelId, box: [0.1, 0.1, 0.9, 0.9], outline: [1, 1, 11, 10] };
+    expect((await mediaApp.request(`/api/projects/${projectId}/edit`, json({ restore: { ...spec, metadata: { ...spec.metadata, reference } } }))).status).toBe(200);
+    const view = await (await mediaApp.request(`/api/projects/${projectId}/editor`, get())).json();
+    expect(view.reference).toMatchObject({ levelId: spec.levels[0].levelId, box: [0.1, 0.1, 0.9, 0.9], outline: [1, 1, 11, 10] });
+    expect(view.reference.url).toContain('reference.jpg');
+    expect((await mediaApp.request(`/api/projects/${projectId}/edit`, json({ restore: spec }))).status).toBe(200);
+  });
+
   it('refuses an edit of an unknown type, and an undo to another plan', async () => {
     expect((await mediaApp.request(`/api/projects/${projectId}/edit`, json({ edit: { type: 'dropTables' } }))).status).toBe(400);
     const { spec } = await (await mediaApp.request(`/api/projects/${projectId}/editor`, get())).json();
