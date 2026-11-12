@@ -51,6 +51,19 @@ export function renderDistrictSVG(plan: DistrictPlan, opts: DistrictSvgOptions =
     `<polygon points="${pts(plan.boundary)}" fill="#eef0e6"/>`,
   );
 
+  // F-172: what stands there already, under everything designed: parks, water, platforms, buildings.
+  const context = plan.context;
+  if (context) {
+    const fills = { park: '#c3e2b3', water: '#a9cde6', platform: '#d8d4ca' } as const;
+    for (const area of context.areas) out.push(`<polygon points="${pts(area.polygon)}" fill="${fills[area.kind]}" stroke="${area.kind === 'platform' ? '#9a958a' : 'none'}" stroke-width="${n(0.3 * unit)}"/>`);
+    for (const b of context.buildings) {
+      // Darker is taller, so the skyline reads from above.
+      const shade = Math.max(0.35, 0.82 - b.height / 160);
+      const grey = Math.round(255 * shade);
+      out.push(`<polygon points="${pts(b.outline)}" fill="rgb(${grey},${grey - 4},${grey - 10})" stroke="#6f6a60" stroke-width="${n(0.25 * unit)}"/>`);
+    }
+  }
+
   // Parcels: plot, setback line, building footprint.
   for (const parcel of plan.parcels) {
     const colour = ZONE_COLOURS[parcel.zone];
@@ -125,10 +138,24 @@ export function renderDistrictSVG(plan: DistrictPlan, opts: DistrictSvgOptions =
     const at: Point = [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f];
     out.push(`<text transform="translate(${X(at[0])} ${Y(at[1])}) rotate(${n(angle)})" font-size="${n(Math.min(road.width * 0.3, 5 * unit))}" fill="#ffffff" text-anchor="middle" dominant-baseline="middle" letter-spacing="0.5">${esc(road.name.toUpperCase())}</text>`);
   }
+  // A line mapped track by track has one name on many pieces: label it once, on its longest.
+  const lengthOf = (line: readonly Point[]) => line.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - line[i]![0], p[1] - line[i]![1]), 0);
+  const named = new Map<string, (typeof plan.rails)[number]>();
   for (const rail of plan.rails) {
     if (!rail.name) continue;
+    const best = named.get(rail.name);
+    if (!best || lengthOf(rail.centerline) > lengthOf(best.centerline)) named.set(rail.name, rail);
+  }
+  for (const [name, rail] of named) {
     const [a] = longestSegment(rail.centerline);
-    out.push(`<text x="${X(a[0] + 8)}" y="${n(+Y(a[1]) - rail.corridor / 2 - 1.5)}" font-size="${n(4 * unit)}" fill="#4a4036" font-style="italic">${esc(rail.name)}${rail.level === 'elevated' ? ' (elevated)' : rail.level === 'underground' ? ' (underground)' : ''}</text>`);
+    out.push(`<text x="${X(a[0] + 8)}" y="${n(+Y(a[1]) - rail.corridor / 2 - 1.5)}" font-size="${n(4 * unit)}" fill="#4a4036" font-style="italic">${esc(name)}${rail.level === 'elevated' ? ' (elevated)' : rail.level === 'underground' ? ' (underground)' : ''}</text>`);
+  }
+  if (context) {
+    for (const label of context.labels) {
+      out.push(`<text x="${X(label.at[0])}" y="${Y(label.at[1])}" font-size="${n(7 * unit)}" font-weight="700" text-anchor="middle" fill="#1f1f1c" paint-order="stroke" stroke="#ffffff" stroke-width="${n(1.4 * unit)}">${esc(label.text)}</text>`);
+    }
+    // The map's credit, which its licence asks for wherever it is shown.
+    out.push(`<text x="${X(maxX - 4 * unit)}" y="${Y(minY + 4 * unit)}" font-size="${n(5 * unit)}" text-anchor="end" fill="#333" paint-order="stroke" stroke="#ffffff" stroke-width="${n(unit)}">${esc(context.source)}</text>`);
   }
   out.push(`<polygon points="${pts(plan.boundary)}" fill="none" stroke="#c0392b" stroke-width="${n(0.8 * unit)}" stroke-dasharray="${n(8 * unit)} ${n(3 * unit)} ${n(1.5 * unit)} ${n(3 * unit)}"/>`);
 
@@ -153,6 +180,7 @@ export function renderDistrictSVG(plan: DistrictPlan, opts: DistrictSvgOptions =
     ['Open space', `${(t.openSpaceShare * 100).toFixed(1)} %`],
     ['Roads', `${plan.roads.length}`],
     ['Rail lines', `${plan.rails.length}`],
+    ...(context ? ([['Existing buildings', `${context.buildings.length}${context.buildings.some((b) => b.estimated) ? ` (${context.buildings.filter((b) => b.estimated).length} heights estimated)` : ''}`]] as const) : []),
   ] as const) {
     text(left + pad, y, k, fs * 0.85, 'fill="#555"');
     text(left + panel - pad, y, v, fs * 0.85, 'text-anchor="end" font-weight="700"');

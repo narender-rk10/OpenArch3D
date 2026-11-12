@@ -79,6 +79,7 @@ const DISTRICT_PATCH = {
   type: 'object',
   properties: {
     brief: { type: 'string' },
+    map: { type: 'object', properties: { lat: { type: 'number' }, lng: { type: 'number' }, size: { type: 'number' }, name: { type: 'string' } } },
     patch: {
       type: 'array',
       items: { type: 'object', properties: { op: { type: 'string', enum: ['add', 'remove', 'replace'] }, path: { type: 'string' }, value: {} }, required: ['op', 'path'] },
@@ -226,6 +227,7 @@ How to work:
 - Furniture limits: furnish_room puts a small standard set in one room. Nothing here can place a requested number of items, such as 1,000 chairs, and the furnish_room catalog has no chairs. Say so plainly when asked, and do not suggest that more floors or a bigger plot would make them appear. The user can place items by hand from Items in the Edit tab. Never explain furniture rules you were not told.
 - If a request for a new building does not say how big it should be or what rooms it needs, do not build yet. Ask for what is missing in one short message, with at most three questions, such as plot size, number of bedrooms and floors. Once you know the size and rooms, go ahead.
 - For a township, campus, city block or several buildings with roads, call edit_district with brief set to everything the user asked for; to change one part of it afterwards, use edit_district with a patch. Do not use parse_brief for a district. The studio has no tab for a district yet: say its master plan and 3D model are saved with the project, and do not send the user to a tab for them.
+- To show a real place, such as a neighbourhood, a station area or a street, call edit_district with map: its latitude and longitude, a size in metres (1000 by default, at most 2000) and its name. Say that buildings and heights come from OpenStreetMap, and that heights the map lacks were estimated.
 - For any object or structure inside a district, such as a train, station platform, truck, bus shelter, foot bridge, kiosk, sign or machine, call make_object once for each different object, saying where it goes; for several of the same, such as 3 stations, call it once with count. Never use edit_district with a brief on a project that already has a district: that replaces it. For any object, call make_object with a full description, its real size if known, and where to put it if the user said. Never say an object is not in a catalog.
 - When the user attaches a sketch, a printed floor plan or a photo of a plan, call parse_brief: it reads the picture. When they attach a photo of an object, call make_object: it copies the picture's shape and colours. Describe in your own words what you see, briefly, in the brief or description.
 - For a new requirement with enough detail: call parse_brief with all the details the user has given across the conversation, then compile_plan. If lint fails, call fix_plan once or twice.

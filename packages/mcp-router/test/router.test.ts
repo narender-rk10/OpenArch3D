@@ -997,6 +997,39 @@ describe('F-170 make_object', () => {
   });
 });
 
+describe('F-172 a real place in chat', () => {
+  const answer = {
+    elements: [
+      { type: 'way', id: 1, tags: { highway: 'primary', name: 'Main Road' }, geometry: [{ lat: 19.02, lon: 72.835 }, { lat: 19.02, lon: 72.845 }] },
+      { type: 'way', id: 2, tags: { building: 'yes', 'building:levels': '12' }, geometry: [[19.0193, 72.8392], [19.0193, 72.8394], [19.0195, 72.8394], [19.0195, 72.8392], [19.0193, 72.8392]].map(([lat, lon]) => ({ lat, lon })) },
+    ],
+  };
+
+  it('imports the map round a point as a district, with its credit, and will not replace one', async () => {
+    const asked: string[] = [];
+    const ctx = { ...context(), fetch: (async (url: string, init: { body: string }) => {
+      asked.push(`${url} ${decodeURIComponent(init.body)}`);
+      return new Response(JSON.stringify(answer), { status: 200 });
+    }) as unknown as typeof fetch };
+    const out = await value('edit_district', { map: { lat: 19.02, lng: 72.84, size: 600, name: 'Dadar' } }, ctx);
+    expect(asked[0]).toContain('overpass');
+    expect(asked[0]).toMatch(/way\["building"\]\(19\.017/);
+    const stored = (await ctx.specs.getProject('org-a', out.specId))!.spec;
+    expect(stored.district!.name).toBe('Dadar');
+    expect(stored.district!.context!.buildings[0]!.height).toBeCloseTo(38.4);
+    expect(stored.district!.context!.source).toMatch(/OpenStreetMap/);
+    expect(out.masterPlanUrl).toContain('masterplan.svg');
+    const again = await failure('edit_district', { specId: out.specId, map: { lat: 19.02, lng: 72.84, name: 'Dadar' } }, ctx);
+    expect(again.message).toMatch(/already has a district/);
+  });
+
+  it('says plainly when the map servers cannot be reached', async () => {
+    const ctx = { ...context(), fetch: (async () => new Response('busy', { status: 504 })) as unknown as typeof fetch };
+    const error = await failure('edit_district', { map: { lat: 19.02, lng: 72.84, name: 'Dadar' } }, ctx);
+    expect(error.message).toMatch(/OpenStreetMap could not be reached: the map server answered 504/);
+  });
+});
+
 describe('F-155 edit_district', () => {
   const district = () => JSON.parse(readFileSync(join(EXAMPLES, '07-township', 'spec.json'), 'utf8')).district;
 

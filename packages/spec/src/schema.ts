@@ -354,6 +354,25 @@ export const PlacementSchema = z.strictObject({
   elevation: finite.optional(),
 });
 
+/** F-172: what already stands round a site, as imported from a map: kept apart from what is designed. */
+export const ContextSchema = z.strictObject({
+  /** Where it came from, as the credit to show, such as "© OpenStreetMap contributors". */
+  source: z.string().min(1),
+  /** The map point at the district's [0, 0], so imports line up with each other. */
+  origin: z.strictObject({ lat: finite, lng: finite }).optional(),
+  buildings: z.array(
+    z.strictObject({
+      outline: z.array(PointSchema).min(3),
+      height: positive.refine((n) => n <= 500, 'must be at most 500 m'),
+      /** True when the map gave no height and one was estimated. */
+      estimated: z.boolean().optional(),
+      name: z.string().optional(),
+    }),
+  ),
+  areas: z.array(z.strictObject({ kind: z.enum(['park', 'water', 'platform']), polygon: z.array(PointSchema).min(3), name: z.string().optional() })),
+  labels: z.array(z.strictObject({ text: z.string().min(1), at: PointSchema })),
+});
+
 /** F-155: a township, campus or city block. Coordinates are metres east and north. */
 export const DistrictSchema = z.strictObject({
   name: z.string().min(1),
@@ -363,6 +382,8 @@ export const DistrictSchema = z.strictObject({
   parcels: z.array(ParcelSchema),
   /** F-170: objects placed in the district, such as trains, vehicles and street furniture. */
   objects: z.array(PlacementSchema).optional(),
+  /** F-172: real surroundings imported from a map. */
+  context: ContextSchema.optional(),
 });
 
 /**
@@ -422,6 +443,7 @@ export type Rail = z.infer<typeof RailSchema>;
 export type Massing = z.infer<typeof MassingSchema>;
 export type Parcel = z.infer<typeof ParcelSchema>;
 export type District = z.infer<typeof DistrictSchema>;
+export type DistrictContext = z.infer<typeof ContextSchema>;
 export type Recipe = z.infer<typeof RecipeSchema>;
 export type RecipePart = z.infer<typeof RecipePartSchema>;
 export type ObjectDef = z.infer<typeof ObjectDefSchema>;

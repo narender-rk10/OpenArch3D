@@ -7,6 +7,7 @@ import {
   railCorridor,
   signedArea,
   type District,
+  type DistrictContext,
   type Point,
   type ProjectSpec,
   type Rail,
@@ -71,6 +72,8 @@ export interface DistrictPlan {
   maxFsi?: number;
   totals: { builtArea: number; fsi: number; openSpaceShare: number; parcelArea: number; roadArea: number };
   objects: ObjectPlan[];
+  /** F-172: what already stands there, from a map. */
+  context?: DistrictContext;
 }
 
 /** The point `t` of the way along a polyline, moved `offset` metres to its left, and its direction there. */
@@ -268,5 +271,6 @@ export function compileDistrict(project: ProjectSpec): DistrictPlan | null {
       roadArea: district.roads.reduce((s, r) => s + polylineLength(r.centerline) * r.width, 0),
     },
     objects: placeObjects(project, district),
+    ...(district.context ? { context: district.context } : {}),
   };
 }

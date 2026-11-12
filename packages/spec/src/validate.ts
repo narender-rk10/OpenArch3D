@@ -463,7 +463,8 @@ function inBuilding(issue: ValidationIssue, b: number): ValidationIssue {
 function checkProject(project: ProjectSpec): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   // A district may hold only massing, before any building is designed, and a project may hold only objects.
-  if (project.buildings.length === 0 && !(project.district && project.district.parcels.length > 0) && !(project.catalog && project.catalog.length > 0)) {
+  const hasContext = Boolean(project.district?.context && (project.district.context.buildings.length > 0 || project.district.roads.length > 0));
+  if (project.buildings.length === 0 && !(project.district && project.district.parcels.length > 0) && !(project.catalog && project.catalog.length > 0) && !hasContext) {
     issues.push({
       path: 'buildings',
       code: 'SPEC_INCOMPLETE',

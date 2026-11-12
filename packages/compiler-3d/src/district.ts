@@ -245,6 +245,40 @@ export function buildDistrictScene(plan: DistrictPlan, specId: string, catalog: 
     add(`parcel:${parcel.parcelId}:roof`, 'walls', 'concrete-band', solids.roof.translate([0, 0, KERB]), `parcel:${parcel.parcelId}`);
   }
 
+  // F-172: what stands there already: each building as storeys, and parks, water and platforms.
+  const context = plan.context;
+  if (context) {
+    const bodies: Solid[] = [];
+    const bands: Solid[] = [];
+    const roofs: Solid[] = [];
+    for (const b of context.buildings) {
+      const outline = section(b.outline);
+      const inner = outline.offset(-0.3, 'Miter');
+      const floors = Math.max(1, Math.round(b.height / 3.2));
+      const storey = b.height / floors;
+      const body = slab(inner, 0, b.height);
+      if (!body) continue;
+      bodies.push(body);
+      for (let f = 0; f < floors; f++) {
+        const band = slab(outline, f * storey, f * storey + storey * 0.42);
+        if (band) bands.push(band);
+      }
+      const roof = slab(outline, b.height - 0.05, b.height + 0.25);
+      if (roof) roofs.push(roof);
+    }
+    if (bodies.length > 0) {
+      add('context:glazing', 'walls', 'glass-curtain', Manifold.compose(bodies), 'district:context');
+      add('context:walls', 'walls', 'plaster-facade', Manifold.compose(bands), 'district:context');
+      add('context:roofs', 'walls', 'concrete-band', Manifold.compose(roofs), 'district:context');
+    }
+    const kinds = { park: { material: 'lawn', z0: -0.02, z1: KERB }, water: { material: 'paint-#4f7f99', z0: -0.4, z1: -0.05 }, platform: { material: 'concrete-band', z0: 0, z1: 0.9 } } as const;
+    for (const kind of ['park', 'water', 'platform'] as const) {
+      const shapes = context.areas.filter((a) => a.kind === kind).map((a) => section(a.polygon));
+      if (shapes.length === 0) continue;
+      add(`context:${kind}`, 'floors', kinds[kind].material, slab(CrossSection.union(shapes), kinds[kind].z0, kinds[kind].z1), 'district:context');
+    }
+  }
+
   // Trees: in parks, and along footpaths where no junction or rail is.
   const spots: Point[] = plan.parcels.flatMap((p) => p.trees);
   const roadOutlines = carriageways.flatMap((c) => c.offset(1.2, 'Miter').toPolygons().map((poly) => poly.map((q) => [q[0], q[1]] as Point)));
