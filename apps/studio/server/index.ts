@@ -7,6 +7,7 @@ import { DEFAULT_REGION, REGIONS } from '@openarch3d/assets';
 import { PRICING_TABLES } from '@openarch3d/compiler-pdf';
 import { Accounts, PgJobStore, PgSpecStore, Projects, type Account, type Database } from '@openarch3d/db';
 import {
+  districtView,
   callTool,
   decodeState,
   describePlan,
@@ -840,6 +841,19 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   });
 
   // The hand editor. Every change goes through the same compiler and lint as everything else.
+  // F-155: the district, for the District tab.
+  auth.get('/projects/:id/district', async (c) => {
+    const { orgId } = c.get('account');
+    const project = await withProject(c);
+    if (!project) return c.json({ error: 'Project not found.' }, 404);
+    if (!project.specId) return c.json({ district: null });
+    const stored = await specs.getProject(orgId, project.specId);
+    const view = stored ? await districtView(stored.spec, deps.artifacts, orgId) : null;
+    if (!view) return c.json({ district: null });
+    const { modelRelative, ...rest } = view;
+    return c.json({ district: { ...rest, modelUrl: deps.artifacts.signedUrl(modelRelative).url } });
+  });
+
   auth.get('/projects/:id/editor', async (c) => {
     const { orgId } = c.get('account');
     const project = await withProject(c);

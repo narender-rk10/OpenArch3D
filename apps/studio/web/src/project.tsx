@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, sendMessage, TOOL_LABELS, type Message, type Project, type Status } from './api.js';
 import { parseChatText, type ChatInline } from './chat-text.js';
 import { useConfirm } from './confirm.js';
@@ -13,6 +13,7 @@ const Viewer3D = lazy(() => import('./viewer.js'));
 const SQFT_PER_M2 = 10.7639;
 const TABS = [
   ['plan', 'Plan'],
+  ['district', 'District'],
   ['edit', 'Edit'],
   ['3d', '3D'],
   ['tour', 'Tour'],
@@ -20,7 +21,7 @@ const TABS = [
   ['exports', 'Exports'],
 ] as const;
 /** After these succeed, what the tabs show is out of date. */
-const CHANGES_PLAN = new Set(['parse_brief', 'compile_plan', 'fix_plan', 'update_spec', 'furnish_room']);
+const CHANGES_PLAN = new Set(['parse_brief', 'compile_plan', 'fix_plan', 'update_spec', 'furnish_room', 'edit_district', 'make_object']);
 
 interface Step {
   name: string;
@@ -392,6 +393,101 @@ function PlanTab({ project, version }: { project: Project; version: number }) {
   );
 }
 
+interface DistrictView {
+  name: string;
+  svg: string;
+  modelUrl: string;
+  totals: { builtArea: number; fsi: number; openSpaceShare: number };
+  maxFsi?: number;
+  roads: { name: string; kind: string; width: number }[];
+  rails: { name: string; kind: string; level: string }[];
+  parcels: { name: string; zone: string; area: number; floors: number; fsi: number; building?: string }[];
+  objects: { name: string; placeId: string; elevation: number }[];
+}
+
+/** F-155: a township, campus or city block: its master plan, numbers, plots, objects and model. */
+function DistrictTab({ project, version }: { project: Project; version: number }) {
+  const [data, setData] = useState<{ district: DistrictView | null; error?: string } | null>(null);
+  const [view, setView] = useState<'plan' | '3d'>('plan');
+  useEffect(() => {
+    let live = true;
+    setData(null);
+    api<{ district: DistrictView | null }>(`/projects/${project.id}/district`)
+      .then((result) => live && setData(result))
+      .catch((error: Error) => live && setData({ district: null, error: error.message }));
+    return () => {
+      live = false;
+    };
+  }, [project.id, version]);
+  // The sheet is drawn on the server; showing it as a picture keeps its text from ever running as markup.
+  const sheet = useMemo(() => (data?.district ? URL.createObjectURL(new Blob([data.district.svg], { type: 'image/svg+xml' })) : ''), [data]);
+  useEffect(() => () => void (sheet && URL.revokeObjectURL(sheet)), [sheet]);
+
+  if (!data) return <div className="placeholder">Drawing the district…</div>;
+  if (data.error) return <div className="placeholder">{data.error}</div>;
+  const d = data.district;
+  if (!d) {
+    return (
+      <div className="placeholder">
+        No district yet. Ask in the chat, for example: "Plan a 25 acre township with 5 towers of 20 floors, a school, two parks and a metro line."
+      </div>
+    );
+  }
+  const pct = (n: number) => `${(n * 100).toFixed(1)} %`;
+  return (
+    <div className="district">
+      <div className="district-head">
+        <h2>{d.name}</h2>
+        <div className="tabs small" role="tablist">
+          <button role="tab" className="tab" aria-selected={view === 'plan'} onClick={() => setView('plan')}>Master plan</button>
+          <button role="tab" className="tab" aria-selected={view === '3d'} onClick={() => setView('3d')}>3D</button>
+        </div>
+      </div>
+      <p className="muted small">
+        Built-up {Math.round(d.totals.builtArea).toLocaleString()} m² · district FSI {d.totals.fsi.toFixed(2)}{d.maxFsi !== undefined ? ` of ${d.maxFsi}` : ''} · open space {pct(d.totals.openSpaceShare)} · {d.roads.length} roads · {d.rails.length} rail lines · {d.objects.length} objects
+      </p>
+      {view === 'plan' ? (
+        <img className="district-sheet" src={sheet} alt={`Master plan of ${d.name}`} />
+      ) : (
+        <div className="district-model">
+          <Suspense fallback={<div className="placeholder">Loading the viewer…</div>}>
+            <Viewer3D url={d.modelUrl} />
+          </Suspense>
+        </div>
+      )}
+      <h3>Plots</h3>
+      <table className="schedule">
+        <thead>
+          <tr><th>Plot</th><th>Use</th><th>Area</th><th>Floors</th><th>FSI</th><th>Building</th></tr>
+        </thead>
+        <tbody>
+          {d.parcels.map((p) => (
+            <tr key={p.name}>
+              <td>{p.name}</td>
+              <td>{p.zone}</td>
+              <td>{p.area.toLocaleString()} m²</td>
+              <td>{p.floors || '–'}</td>
+              <td className={d.maxFsi !== undefined && p.fsi > d.maxFsi ? 'bad' : ''}>{p.floors ? p.fsi.toFixed(2) : '–'}</td>
+              <td>{p.building ?? ''}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {d.objects.length > 0 && (
+        <>
+          <h3>Objects</h3>
+          <ul className="district-objects">
+            {d.objects.map((o) => (
+              <li key={o.placeId}>{o.name}{o.elevation > 3 ? ' (on the viaduct)' : ''}</li>
+            ))}
+          </ul>
+        </>
+      )}
+      <p className="muted small">Change it in the chat: add a road or a metro line, make a plot taller, or add a train, station or kiosk.</p>
+    </div>
+  );
+}
+
 function ThreeTab({ project, version }: { project: Project; version: number }) {
   const [scene, setScene] = useState<{ glbUrl?: string; error?: string } | null>(null);
   useEffect(() => {
@@ -686,6 +782,7 @@ export function ProjectPage({ id, tab, go, status }: { id: string; tab: string; 
               </p>
             )}
             {tab === 'plan' && <PlanTab project={project} version={version} />}
+            {tab === 'district' && <DistrictTab project={project} version={version} />}
             {tab === 'edit' && <EditTab project={project} version={version} onChanged={onPlanChanged} />}
             {tab === 'marketing' && <MarketingTab project={project} version={version} />}
             {tab === '3d' && <ThreeTab project={project} version={version} />}

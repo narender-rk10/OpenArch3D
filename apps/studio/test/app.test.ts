@@ -678,6 +678,23 @@ describe('F-144 F-148 F-149 marketing, hand edits and sharing', () => {
     expect((await undone.json()).levels[0].rooms.some((room: any) => room.label === 'Renamed')).toBe(false);
   });
 
+  it('the District tab: nothing for a home, and the plan, numbers, plots and model for a township', async () => {
+    expect((await (await mediaApp.request(`/api/projects/${projectId}/district`, get())).json()).district).toBeNull();
+    const { spec } = await (await mediaApp.request(`/api/projects/${projectId}/editor`, get())).json();
+    const town = JSON.parse(readFileSync(join('examples', '07-township', 'spec.json'), 'utf8')).district;
+    // Give the home a district round it, as edit_district would, through the store the studio reads.
+    const orgId = (await new Accounts(db).findSession(createHash('sha256').update(cookie.split('=')[1]!).digest('hex')))!.orgId;
+    const stored = await new PgSpecStore(db).getProject(orgId, spec.specId);
+    expect(stored).toBeDefined();
+    await new PgSpecStore(db).putProject(orgId, { ...stored!, spec: { ...stored!.spec, district: town } });
+    const view = (await (await mediaApp.request(`/api/projects/${projectId}/district`, get())).json()).district;
+    expect(view.name).toBe('Riverside Township');
+    expect(view.svg).toContain('<svg');
+    expect(view.modelUrl).toContain('district.glb');
+    expect(view.parcels.map((p: { name: string }) => p.name)).toContain('Central Park');
+    expect((await mediaApp.request(`/api/projects/${projectId}/district`, get(other))).status).toBe(404);
+  });
+
   it('hands the editor the picture a plan was read from, placed by where its walls are', async () => {
     const { spec } = await (await mediaApp.request(`/api/projects/${projectId}/editor`, get())).json();
     const stored = artifacts.put('org-test', spec.specId, 'reference.jpg', Buffer.from([0xff, 0xd8, 0xff]));

@@ -96,4 +96,6 @@ export const TOOL_LABELS: Record<string, string> = {
   create_pictures: 'Making realistic pictures',
   get_spec: 'Reading the current plan',
   update_spec: 'Updating the plan',
+  edit_district: 'Planning the district',
+  make_object: 'Designing the object',
 };

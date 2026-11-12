@@ -764,6 +764,36 @@ const slugOf = (text: string) =>
     .slice(0, 40)
     .replace(/^-+|-+$/g, '') || 'object';
 
+/**
+ * What the studio's District tab shows: the master plan sheet, the numbers, every plot and
+ * placed object, and the district model kept as a file. Null for a project with no district.
+ */
+export async function districtView(project: ProjectSpec, artifacts: ArtifactStore, orgId: string) {
+  const plan = compileDistrict(project);
+  if (!plan) return null;
+  const glb = await exportGLB(buildDistrictScene(plan, project.specId, project.catalog), { draco: false, embedTextures: 'auto' });
+  const model = artifacts.put(orgId, project.specId, 'district.glb', glb.bytes);
+  const buildings = new Map(project.buildings.map((b) => [b.buildingId, b.name]));
+  return {
+    name: plan.name,
+    svg: renderDistrictSVG(plan),
+    modelRelative: model.relative,
+    totals: plan.totals,
+    ...(plan.maxFsi !== undefined ? { maxFsi: plan.maxFsi } : {}),
+    roads: plan.roads.map((r) => ({ name: r.name ?? r.roadId, kind: r.kind, width: r.width })),
+    rails: plan.rails.map((r) => ({ name: r.name ?? r.railId, kind: r.kind, level: r.level ?? 'ground' })),
+    parcels: plan.parcels.map((p) => ({
+      name: p.name,
+      zone: p.zone,
+      area: Math.round(p.area),
+      floors: p.floors,
+      fsi: Math.round(p.fsi * 100) / 100,
+      ...(p.buildingId ? { building: buildings.get(p.buildingId) ?? p.buildingId } : {}),
+    })),
+    objects: plan.objects.map((o) => ({ name: o.name, placeId: o.placeId, elevation: Math.round(o.elevation * 100) / 100 })),
+  };
+}
+
 /** The master plan and district model of a project, kept as artifacts. */
 async function drawDistrict(ctx: ToolContext, project: ProjectSpec) {
   const plan = compileDistrict(project);

@@ -997,3 +997,12 @@ tfoot td {
 .chat-picture { position: relative; display: inline-block; }
 .chat-picture img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line, #ccc); }
 .chat-picture button { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: #222; color: #fff; cursor: pointer; line-height: 22px; padding: 0; }
+
+/* The District tab. */
+.district { display: flex; flex-direction: column; gap: 10px; padding: 12px 0; }
+.district-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.district-head h2 { margin: 0; }
+.district-sheet { width: 100%; height: auto; border: 1px solid var(--line, #ddd); border-radius: 8px; background: #fbfaf6; }
+.district-model { height: min(70vh, 640px); border-radius: 8px; overflow: hidden; }
+.district-objects { margin: 0; padding-left: 18px; }
+td.bad { color: #b3261e; font-weight: 600; }
