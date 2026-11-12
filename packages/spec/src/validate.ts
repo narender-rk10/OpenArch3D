@@ -3,6 +3,7 @@ import { SPEC_VERSION } from './constants.js';
 import { SpecError } from './contracts.js';
 import { isEndpoint, relateSegments, samePoint, segmentLength } from './geometry.js';
 import { compareVersions, migrate } from './migrate.js';
+import { checkDistrict } from './district.js';
 import { buildingSpec, storeyCount } from './project.js';
 import { BuildingSpecSchema, ProjectSpecSchema, type BuildingSpec, type Level, type ProjectSpec } from './schema.js';
 
@@ -460,14 +461,16 @@ function inBuilding(issue: ValidationIssue, b: number): ValidationIssue {
 
 function checkProject(project: ProjectSpec): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
-  if (project.buildings.length === 0) {
+  // A district may hold only massing, before any building is designed.
+  if (project.buildings.length === 0 && !(project.district && project.district.parcels.length > 0)) {
     issues.push({
       path: 'buildings',
       code: 'SPEC_INCOMPLETE',
       message: 'The project has no buildings.',
-      hint: 'Add at least one entry to buildings.',
+      hint: 'Add at least one entry to buildings, or a district with parcels.',
     });
   }
+  issues.push(...checkDistrict(project));
   checkUnique(
     project.buildings.map((building, b) => ({ id: building.buildingId, path: `buildings[${b}].buildingId` })),
     'buildingId',

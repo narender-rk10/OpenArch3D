@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compilePlan, pointInPolygon } from '@openarch3d/compiler-2d';
@@ -26,7 +26,8 @@ import { buildTourData } from '../src/data.js';
 import { standaloneHtml } from '../src/standalone.js';
 
 const EXAMPLES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples');
-const fixtures = readdirSync(EXAMPLES, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
+// A building fixture has goldens under expected/; a district-only fixture such as 07-township is tested on its own.
+const fixtures = readdirSync(EXAMPLES, { withFileTypes: true }).filter((e) => e.isDirectory() && existsSync(join(EXAMPLES, e.name, 'expected'))).map((e) => e.name).sort();
 const load = (name: string): BuildingSpec => buildingSpec(parseSpec(JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'))));
 const dataFor = (name: string, spec = load(name)): TourData => buildTourData(spec, buildBuilding(spec, compilePlan(spec)));
 

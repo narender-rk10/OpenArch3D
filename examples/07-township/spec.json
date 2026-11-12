@@ -1,0 +1,330 @@
+{
+  "version": "2.0",
+  "specId": "01K9T0WNSHP000000000000007",
+  "units": "metric",
+  "site": {
+    "width": 400,
+    "depth": 300,
+    "setbacks": {
+      "n": 0,
+      "s": 0,
+      "e": 0,
+      "w": 0
+    },
+    "orientation": 0
+  },
+  "buildings": [],
+  "constraints": {
+    "code": "NBC2016",
+    "maxFsi": 4
+  },
+  "metadata": {
+    "brief": "A 12 hectare township: towers and flats, offices, shops, a school and two parks, on an avenue with an elevated metro and a rail line along the north edge.",
+    "assumptions": [
+      "Massing only: each parcel can be opened and designed as a full building."
+    ],
+    "unresolved": []
+  },
+  "district": {
+    "name": "Riverside Township",
+    "boundary": [
+      [
+        0,
+        0
+      ],
+      [
+        400,
+        0
+      ],
+      [
+        400,
+        300
+      ],
+      [
+        0,
+        300
+      ]
+    ],
+    "roads": [
+      {
+        "roadId": "avenue",
+        "name": "Central Avenue",
+        "kind": "avenue",
+        "centerline": [
+          [
+            0,
+            150
+          ],
+          [
+            400,
+            150
+          ]
+        ],
+        "width": 30,
+        "lanes": 6
+      },
+      {
+        "roadId": "west-street",
+        "name": "West Street",
+        "kind": "street",
+        "centerline": [
+          [
+            130,
+            0
+          ],
+          [
+            130,
+            280
+          ]
+        ],
+        "width": 18,
+        "lanes": 2
+      },
+      {
+        "roadId": "east-street",
+        "name": "East Street",
+        "kind": "street",
+        "centerline": [
+          [
+            270,
+            0
+          ],
+          [
+            270,
+            280
+          ]
+        ],
+        "width": 18,
+        "lanes": 2
+      }
+    ],
+    "rails": [
+      {
+        "railId": "metro",
+        "name": "Metro Line 1",
+        "kind": "metro",
+        "centerline": [
+          [
+            0,
+            150
+          ],
+          [
+            400,
+            150
+          ]
+        ],
+        "tracks": 2,
+        "level": "elevated"
+      },
+      {
+        "railId": "rail",
+        "name": "Coastal Railway",
+        "kind": "rail",
+        "centerline": [
+          [
+            0,
+            288
+          ],
+          [
+            400,
+            288
+          ]
+        ],
+        "tracks": 2
+      }
+    ],
+    "parcels": [
+      {
+        "parcelId": "towers-a",
+        "name": "Towers A",
+        "polygon": [
+          [
+            0,
+            0
+          ],
+          [
+            121,
+            0
+          ],
+          [
+            121,
+            135
+          ],
+          [
+            0,
+            135
+          ]
+        ],
+        "zone": "residential",
+        "setback": 8,
+        "massing": {
+          "floors": 24,
+          "coverage": 0.2
+        }
+      },
+      {
+        "parcelId": "school",
+        "name": "School",
+        "polygon": [
+          [
+            139,
+            0
+          ],
+          [
+            200,
+            0
+          ],
+          [
+            200,
+            135
+          ],
+          [
+            139,
+            135
+          ]
+        ],
+        "zone": "school",
+        "setback": 6,
+        "massing": {
+          "floors": 3,
+          "coverage": 0.45
+        }
+      },
+      {
+        "parcelId": "south-park",
+        "name": "South Park",
+        "polygon": [
+          [
+            200,
+            0
+          ],
+          [
+            261,
+            0
+          ],
+          [
+            261,
+            135
+          ],
+          [
+            200,
+            135
+          ]
+        ],
+        "zone": "park"
+      },
+      {
+        "parcelId": "market",
+        "name": "Market Square",
+        "polygon": [
+          [
+            279,
+            0
+          ],
+          [
+            400,
+            0
+          ],
+          [
+            400,
+            110
+          ],
+          [
+            375,
+            135
+          ],
+          [
+            279,
+            135
+          ]
+        ],
+        "zone": "commercial",
+        "setback": 4,
+        "massing": {
+          "floors": 5,
+          "coverage": 0.6
+        }
+      },
+      {
+        "parcelId": "flats-b",
+        "name": "Flats B",
+        "polygon": [
+          [
+            0,
+            165
+          ],
+          [
+            121,
+            165
+          ],
+          [
+            121,
+            278
+          ],
+          [
+            0,
+            278
+          ]
+        ],
+        "zone": "residential",
+        "setback": 6,
+        "massing": {
+          "floors": 12,
+          "coverage": 0.4
+        }
+      },
+      {
+        "parcelId": "central-park",
+        "name": "Central Park",
+        "polygon": [
+          [
+            139,
+            165
+          ],
+          [
+            261,
+            165
+          ],
+          [
+            261,
+            278
+          ],
+          [
+            139,
+            278
+          ]
+        ],
+        "zone": "park"
+      },
+      {
+        "parcelId": "offices",
+        "name": "Business Park",
+        "polygon": [
+          [
+            279,
+            165
+          ],
+          [
+            400,
+            165
+          ],
+          [
+            400,
+            278
+          ],
+          [
+            279,
+            278
+          ]
+        ],
+        "zone": "office",
+        "setback": 8,
+        "massing": {
+          "floors": 20,
+          "coverage": 0.25,
+          "floorHeight": 3.8
+        }
+      }
+    ]
+  }
+}

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compilePlan } from '@openarch3d/compiler-2d';
@@ -9,7 +9,7 @@ const EXAMPLES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '
 
 export function fixtureNames(): string[] {
   return readdirSync(EXAMPLES_DIR, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
+    .filter((entry) => entry.isDirectory() && existsSync(join(EXAMPLES_DIR, entry.name, 'expected')))
     .map((entry) => entry.name)
     .sort();
 }

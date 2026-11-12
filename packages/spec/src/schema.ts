@@ -219,6 +219,61 @@ export const BuildingSchema = z.strictObject({
   decor: DecorSchema.optional(),
 });
 
+/** What a parcel of a district is for (F-155). */
+export const ZoneSchema = z.enum(['residential', 'commercial', 'office', 'mixed', 'school', 'civic', 'industrial', 'park', 'parking']);
+
+/** A road by its centre line, in metres east and north on the district. */
+export const RoadSchema = z.strictObject({
+  roadId: SlugSchema,
+  name: z.string().min(1).optional(),
+  kind: z.enum(['highway', 'avenue', 'street', 'lane']),
+  centerline: z.array(PointSchema).min(2),
+  /** Kerb to kerb, footpaths included. */
+  width: positive.refine((n) => n <= 80, 'must be at most 80 m'),
+  lanes: z.number().int().min(1).max(12).optional(),
+});
+
+/** A rail, metro or tram line by its centre line. */
+export const RailSchema = z.strictObject({
+  railId: SlugSchema,
+  name: z.string().min(1).optional(),
+  kind: z.enum(['rail', 'metro', 'tram']),
+  centerline: z.array(PointSchema).min(2),
+  tracks: z.number().int().min(1).max(4),
+  /** A line in the air or under the ground may cross parcels; one on the ground may not. */
+  level: z.enum(['ground', 'elevated', 'underground']).optional(),
+});
+
+/** Building massing on a parcel before it is designed: how much of the plot it covers, and how high. */
+export const MassingSchema = z.strictObject({
+  floors: z.number().int().min(1).max(200),
+  /** Share of the plot, inside its setback, that the building covers. */
+  coverage: positive.refine((n) => n <= 1, 'must be at most 1'),
+  floorHeight: positive.refine((n) => n <= 10, 'must be at most 10 m').optional(),
+});
+
+/** A plot of a district: its outline, zone, setback and either massing or a designed building. */
+export const ParcelSchema = z.strictObject({
+  parcelId: SlugSchema,
+  name: z.string().min(1).optional(),
+  polygon: z.array(PointSchema).min(3),
+  zone: ZoneSchema,
+  /** Distance kept clear of building along every edge. */
+  setback: nonNegative.refine((n) => n <= 50, 'must be at most 50 m').optional(),
+  massing: MassingSchema.optional(),
+  /** A building of this project designed in full on this parcel. */
+  buildingId: SlugSchema.optional(),
+});
+
+/** F-155: a township, campus or city block. Coordinates are metres east and north. */
+export const DistrictSchema = z.strictObject({
+  name: z.string().min(1),
+  boundary: z.array(PointSchema).min(3),
+  roads: z.array(RoadSchema),
+  rails: z.array(RailSchema),
+  parcels: z.array(ParcelSchema),
+});
+
 /**
  * The stored document (v2): a site holding one or more buildings. Compilers take one building at
  * a time, as a `BuildingSpec` from `buildingSpec()`.
@@ -232,6 +287,8 @@ export const ProjectSpecSchema = z.strictObject({
   constraints: constraintsShape,
   metadata: metadataShape,
   render: renderShape.optional(),
+  /** The district round the buildings, when the project is a township or city block. */
+  district: DistrictSchema.optional(),
 });
 
 /** One building with the project fields it needs: what every compiler takes. */
@@ -266,3 +323,9 @@ export type Unit = z.infer<typeof UnitSchema>;
 export type BuildingContext = z.infer<typeof BuildingContextSchema>;
 export type Building = z.infer<typeof BuildingSchema>;
 export type ProjectSpec = z.infer<typeof ProjectSpecSchema>;
+export type Zone = z.infer<typeof ZoneSchema>;
+export type Road = z.infer<typeof RoadSchema>;
+export type Rail = z.infer<typeof RailSchema>;
+export type Massing = z.infer<typeof MassingSchema>;
+export type Parcel = z.infer<typeof ParcelSchema>;
+export type District = z.infer<typeof DistrictSchema>;

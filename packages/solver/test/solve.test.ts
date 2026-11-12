@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { area, compilePlan, pointInPolygon } from '@openarch3d/compiler-2d';
@@ -12,7 +12,7 @@ const EXAMPLES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..',
 const load = (name: string): BuildingSpec => buildingSpec(parseSpec(JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'))));
 // The solver lays out one home or office. A floor of flats is drawn by hand until building types (F-156).
 const fixtures = readdirSync(EXAMPLES, { withFileTypes: true })
-  .filter((e) => e.isDirectory())
+  .filter((e) => e.isDirectory() && existsSync(join(EXAMPLES, e.name, 'expected')))
   .map((e) => e.name)
   .filter((name) => (load(name).building?.units.length ?? 1) <= 1)
   .sort();

@@ -76,7 +76,8 @@ const fail = (message: string) => {
   console.error(`  ✗ ${message}`);
 };
 
-for (const name of readdirSync(EXAMPLES, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
+// Building fixtures only: a district-only fixture such as 07-township has no building goldens yet.
+for (const name of readdirSync(EXAMPLES, { withFileTypes: true }).filter((e) => e.isDirectory() && existsSync(join(EXAMPLES, e.name, 'expected'))).map((e) => e.name).sort()) {
   console.log(name);
   const specText = readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8');
   const result = validateSpec(JSON.parse(specText));

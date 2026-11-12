@@ -21,7 +21,19 @@
     "steel-lift": { "name": "Brushed steel lift door", "color": [0.62, 0.63, 0.64], "roughness": 0.4, "metalness": 0.45 },
     "aluminium-frame": { "name": "Powder-coated aluminium frame", "color": [0.06, 0.06, 0.07], "roughness": 0.45, "metalness": 0.6 },
     "door-frame": { "name": "Timber door frame", "color": [0.36, 0.25, 0.16], "roughness": 0.5, "metalness": 0 },
-    "glass-balustrade": { "name": "Toughened glass balustrade", "color": [0.7, 0.82, 0.8], "roughness": 0.05, "metalness": 0, "alpha": 0.35 }
+    "glass-balustrade": { "name": "Toughened glass balustrade", "color": [0.7, 0.82, 0.8], "roughness": 0.05, "metalness": 0, "alpha": 0.35 },
+    "asphalt": { "name": "Asphalt", "color": [0.0497, 0.0545, 0.0612], "roughness": 0.92, "metalness": 0 },
+    "footpath-paving": { "name": "Footpath paving", "color": [0.4851, 0.4621, 0.4072], "roughness": 0.85, "metalness": 0 },
+    "road-marking": { "name": "Road marking paint", "color": [0.855, 0.855, 0.8228], "roughness": 0.6, "metalness": 0 },
+    "lawn": { "name": "Lawn", "color": [0.159, 0.3231, 0.0782], "roughness": 0.95, "metalness": 0 },
+    "site-ground": { "name": "Graded ground", "color": [0.3916, 0.3813, 0.2705], "roughness": 0.95, "metalness": 0 },
+    "plaza-paving": { "name": "Plaza paving", "color": [0.624, 0.5776, 0.4793], "roughness": 0.8, "metalness": 0 },
+    "ballast": { "name": "Track ballast", "color": [0.2051, 0.1812, 0.15], "roughness": 0.98, "metalness": 0 },
+    "sleeper-concrete": { "name": "Concrete sleeper", "color": [0.3864, 0.3663, 0.3231], "roughness": 0.85, "metalness": 0 },
+    "viaduct-concrete": { "name": "Viaduct concrete", "color": [0.552, 0.5333, 0.4793], "roughness": 0.8, "metalness": 0 },
+    "glass-curtain": { "name": "Curtain wall glazing", "color": [0.1, 0.17, 0.25], "roughness": 0.06, "metalness": 0.35 },
+    "foliage": { "name": "Tree foliage", "color": [0.0704, 0.1946, 0.0382], "roughness": 0.9, "metalness": 0 },
+    "bark": { "name": "Bark", "color": [0.1022, 0.0612, 0.0369], "roughness": 0.95, "metalness": 0 }
   },
   "default": {
     "floor": "oak-floor",
