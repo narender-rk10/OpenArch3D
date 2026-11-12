@@ -351,3 +351,16 @@ A 30 s film is about 720 frames. Rendering time depends on the GPU, so the `draf
 | Where photos go | In the portal, a photo is kept with the project's pictures as `photo`, shown in the Marketing tab as a photo-real render and usable in adverts. From chat, `queue_render` keeps its photo there too. A standalone tour offers a download. |
 | Chat | `queue_render` takes an optional `roomId`. With Blender set up nothing else changes. Without it, if the server has Chrome, the walkthrough takes the photo in headless Chrome: a preview at 800 by 500 and 48 samples, which answers in the same call when it can, or a final at 1600 by 1000 and 512 samples. No new tool was added, and the tool list stays under its size limit. |
 
+## Districts (F-155, first part)
+
+| Topic | Decision |
+| --- | --- |
+| Where it lives | An optional `district` on the project, beside `buildings`. Coordinates are metres east and north on the district; a building's `origin` places it there. A project with a district may have no buildings yet. Saving one building keeps the district. |
+| Parcels | A parcel holds either massing (floors, the share of its plot inside the setback it covers, and a storey height, 3.2 m by default) or a `buildingId`, not both. A park holds neither. FSI is the massing's floor area over the plot's area; the project's `maxFsi` marks a plot over it in red on the plan. That the designed building fits inside its plot is not checked yet. |
+| Roads and rail | Roads and lines are centre lines with a width or a number of tracks. A rail corridor is 4 m a track and 1 m each side. A line in the air or under the ground may pass over plots; one on the ground may not. Junctions are not modelled: crossing roads simply overlap. |
+| Model | The district is drawn from scratch with the same solid library as buildings. Massing reads as storeys: glass inside, a slab band at each floor for offices and shops, a solid band under each ribbon window for the rest. Trees stand in parks and along footpaths at least 2 m wide. |
+| Walking | The district model loads beside the building, moved back by the building's origin, so the building's own plan and tour code are unchanged. Only the ground storey reaches the street. Other buildings are solid until designed; viaduct piers and the railway's fences stop the walker; roads can be crossed anywhere. |
+| Lifts and stairs | G in a lift opens a panel of every floor; the ride takes 2.5 s plus 0.6 s a storey. G on a stair climbs to the floor above in about 4 s a storey, by the half landing. You cannot walk during either. |
+| Chat | `edit_district` takes a JSON Patch on the project, so the same tool creates a district and changes one part of it. In chat it can start a project before there is a plan. The chat tool list's size limit was raised from 8,000 to 8,500 characters for it. |
+| Not yet | No district page in the studio, no drawing tools for roads or plots in the toolbox, no master-plan PDF, no stations, no level crossings, no traffic. |
+

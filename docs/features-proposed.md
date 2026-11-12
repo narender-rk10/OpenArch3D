@@ -249,7 +249,7 @@ Acceptance
 
 Deps: F-001, F-003. Every later feature here that goes beyond one home depends on this one.
 
-## F-155 · Master plan and city scale (packages/spec, packages/solver, apps/studio)
+## F-155 · Master plan and city scale (packages/spec, packages/solver, apps/studio) · part built
 
 Purpose: prompt for a township, campus or city block and get roads, plots, zoning and building massing.
 

@@ -11,6 +11,8 @@ recompile every fixture and fail on any byte of drift.
 | `04-duplex-180m2` | Three-bedroom duplex, connected by a stair | 2 |
 | `05-small-office-120m2` | Reception, meeting room and offices | 1 |
 | `06-tower-20-storeys` | Four flats a floor around a stair and lift core; the typical floor repeats for storeys 1 to 19 | 2 (20 storeys) |
+| `07-township` | A 12 ha district: roads, an elevated metro, a railway, and seven zoned parcels with massing only | district |
+| `08-township-tower` | The township with the 20-storey tower designed in full on one parcel, to walk from the street to a flat | district, 1 building |
 
 Any of these can be opened in the studio with Import spec on the projects page.
 

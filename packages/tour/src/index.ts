@@ -13,8 +13,9 @@ import {
   doorInFocus,
   EYE_HEIGHT,
   guidedPath,
-  levelBoxes,
+  groundLevel,
   movePlayer,
+  placeAt,
   ReachabilityTracker,
   reachableRooms,
   roomAt,
@@ -22,6 +23,7 @@ import {
   sampleSpline,
   SPRINT_SPEED,
   swatchPatch,
+  walkArea,
   WALK_SPEED,
   type CameraSpline,
   type Surface,
@@ -48,6 +50,8 @@ export interface TourOptions {
   quality?: 'auto' | 'desktop' | 'mobile';
   /** Needed only if the GLB uses Draco. */
   dracoDecoderPath?: string;
+  /** The district round the building (F-155), when `TourData.site` is set. */
+  siteGlbUrl?: string;
   headBob?: boolean;
   onSpecPatch?: (op: JsonPatchOp) => void;
   /** For making videos and pictures: no HUD and no labels, and frames advance only when asked. */
@@ -158,6 +162,9 @@ const HUD_CSS = `
 .tour-tool:hover{background:#000d;border-color:#fff}
 .tour-tool kbd{float:right;margin-left:10px;opacity:.7;font:12px system-ui,sans-serif}
 .tour-tool:disabled{opacity:.5;cursor:default}
+.tour-lift{position:absolute;left:50%;bottom:90px;transform:translateX(-50%);display:none;flex-wrap:wrap;justify-content:center;gap:6px;max-width:min(560px,92vw);padding:10px;background:#101418e6;border-radius:10px;pointer-events:auto;font:14px system-ui,sans-serif;color:#fff}
+.tour-lift button{min-width:44px;min-height:38px;border-radius:8px;border:1px solid #fff6;background:#000a;color:#fff;font:14px system-ui,sans-serif;cursor:pointer}
+.tour-lift button[aria-current]{background:#e8b04a;color:#101418}
 .tour-photo{position:absolute;inset:0;margin:auto;width:min(720px,92vw);height:fit-content;padding:14px;background:#101418f2;border-radius:10px;display:none;pointer-events:auto}
 .tour-photo img{display:block;width:100%;border-radius:6px;margin-bottom:10px}
 .tour-photo p{margin:0 0 10px}
@@ -242,6 +249,8 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   const dimGroups = new Map<string, THREE.Group>();
   const surfaces = new Map<string, THREE.Mesh>();
   let root: THREE.Object3D | null = null;
+  /** The district round the building, when it has one. */
+  let siteRoot: THREE.Object3D | null = null;
 
   // Guided playback: one route per level, visited in turn.
   let segments: { level: TourLevel; spline: CameraSpline; start: number }[] = [];
@@ -293,19 +302,110 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       tracker.notifyChange();
     }
   };
-  const canChangeLevel = () => data !== null && data.levels.length > 1 && roomAt(level, position)?.type === 'stair';
-  /** Up a storey, or round to the ground from the top; down with `-1` (Shift+G). */
+  const coreHere = () => {
+    const type = roomAt(level, position)?.type;
+    return type === 'stair' || type === 'lift' ? type : null;
+  };
+  const canChangeLevel = () => data !== null && data.levels.length > 1 && coreHere() !== null;
+  /**
+   * A climb or a lift ride under way: the walker moves from one storey to another over `duration`
+   * seconds and cannot walk meanwhile.
+   */
+  let move: { from: Point; to: Point; fromZ: number; toZ: number; target: TourLevel; roomId: string; t: number; duration: number; kind: 'stair' | 'lift' } | null = null;
+  const liftPanel = make('tour-lift');
+  liftPanel.setAttribute('role', 'dialog');
+  liftPanel.setAttribute('aria-label', 'Lift');
+  /** Where a stair or lift comes out on another storey: the same core, found by its type and place. */
+  const coreOn = (target: TourLevel, kind: 'stair' | 'lift'): TourRoom | undefined => {
+    const here = roomAt(level, position);
+    const candidates = target.rooms.filter((room) => room.type === kind);
+    if (!here) return candidates[0];
+    const away = (room: TourRoom) => Math.hypot(room.center[0] - here.center[0], room.center[1] - here.center[1]);
+    return [...candidates].sort((a, b) => away(a) - away(b))[0];
+  };
+  const travel = (target: TourLevel, kind: 'stair' | 'lift') => {
+    if (move || target === level) return;
+    const core = coreOn(target, kind);
+    if (!core) return;
+    const storeys = Math.max(1, Math.round(Math.abs(target.elevation - level.elevation) / Math.max(level.height, 2.4)));
+    const to = kind === 'stair' ? stairLanding(target, core) : core.center;
+    move = {
+      from: [position[0], position[1]],
+      to: [to[0], to[1]],
+      fromZ: level.elevation,
+      toZ: target.elevation,
+      target,
+      roomId: core.roomId,
+      t: 0,
+      // A flight of stairs is about four seconds a storey; a lift starts, runs and stops.
+      duration: kind === 'stair' ? 4 * storeys : 2.5 + 0.6 * storeys,
+      kind,
+    };
+    liftPanel.style.display = 'none';
+  };
+  const showLift = () => {
+    if (!data) return;
+    const buttons = [...data.levels]
+      .sort((a, b) => a.elevation - b.elevation)
+      .map((lvl, i) => {
+        const button = document.createElement('button');
+        button.textContent = i === 0 ? 'G' : String(i);
+        button.title = lvl.name;
+        if (lvl === level) button.setAttribute('aria-current', 'true');
+        button.addEventListener('click', (event) => {
+          travel(lvl, 'lift');
+          (event.currentTarget as HTMLButtonElement).blur();
+        });
+        return button;
+      });
+    const title = document.createElement('p');
+    title.style.cssText = 'width:100%;margin:0 0 4px;text-align:center';
+    title.textContent = 'Lift: choose a floor';
+    liftPanel.replaceChildren(title, ...buttons);
+    liftPanel.style.display = 'flex';
+  };
+  /** Up a storey, or round to the ground from the top; down with `-1` (Shift+G). In a lift, pick the floor. */
   const changeLevel = (step: 1 | -1 = 1) => {
-    if (!data || !canChangeLevel()) return;
-    const index = data.levels.indexOf(level);
-    const next = data.levels[(index + step + data.levels.length) % data.levels.length]!;
-    const stair = next.rooms.find((room) => room.type === 'stair');
-    if (!stair) return;
-    level = next;
-    const landing = stairLanding(level, stair);
-    position[0] = landing[0];
-    position[1] = landing[1];
-    tracker.current = reachableRooms(level, stair.roomId, doors);
+    if (!data || !canChangeLevel() || move) return;
+    const kind = coreHere()!;
+    if (kind === 'lift') {
+      if (liftPanel.style.display === 'flex') liftPanel.style.display = 'none';
+      else showLift();
+      return;
+    }
+    const ordered = [...data.levels].sort((a, b) => a.elevation - b.elevation);
+    const index = ordered.indexOf(level);
+    travel(ordered[(index + step + ordered.length) % ordered.length]!, 'stair');
+  };
+  /** Carry a climb or ride along. Returns the floor level the eye stands on meanwhile. */
+  const advanceMove = (dt: number): number | null => {
+    if (!move) return null;
+    move.t = Math.min(1, move.t + dt / move.duration);
+    const ease = move.t * move.t * (3 - 2 * move.t);
+    if (move.kind === 'stair') {
+      // Up the first flight to the half landing, turn, and up the second to the floor above.
+      const mid: Point = [(move.from[0] + move.to[0]) / 2 + (move.to[1] - move.from[1]) * 0.15, (move.from[1] + move.to[1]) / 2 - (move.to[0] - move.from[0]) * 0.15];
+      const half = Math.min(1, ease * 2);
+      const back = Math.max(0, ease * 2 - 1);
+      const [ax, ay, bx, by, k] = ease < 0.5 ? [move.from[0], move.from[1], mid[0], mid[1], half] : [mid[0], mid[1], move.to[0], move.to[1], back];
+      position[0] = ax + (bx - ax) * k;
+      position[1] = ay + (by - ay) * k;
+      bobPhase += dt * 9;
+    } else {
+      const k = Math.min(1, ease * 3);
+      position[0] = move.from[0] + (move.to[0] - move.from[0]) * k;
+      position[1] = move.from[1] + (move.to[1] - move.from[1]) * k;
+    }
+    const z = move.fromZ + (move.toZ - move.fromZ) * ease;
+    if (move.t >= 1) {
+      level = move.target;
+      position[0] = move.to[0];
+      position[1] = move.to[1];
+      tracker.current = reachableRooms(level, move.roomId, doors);
+      move = null;
+      return null;
+    }
+    return z;
   };
   /** Step outside to look at the whole building, standing on the ground; O again goes back in. */
   let outside: { angle: number; pitch: number; distance: number; center: THREE.Vector3; size: number } | null = null;
@@ -369,6 +469,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     };
     photoTools.push(tool('Photo', 'P', 'A photo-real picture of this view. It takes a few seconds.', () => void shootPhoto()));
     if (opts.mode === 'free') tool('Outside', 'O', 'See the whole building from outside', toggleOutside);
+    tool('Stairs / lift', 'G', 'Climb the stairs, or call the lift, where you stand', () => changeLevel(1));
     tool('Dimensions', 'T', 'Show room sizes', toggleDims);
     tool('Materials', 'M', 'Change floors and walls', toggleSheet);
   }
@@ -678,8 +779,8 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? SPRINT_SPEED : WALK_SPEED) * dt * Math.min(1, length);
       const [fx, fy] = [forward / Math.max(1, length), strafe / Math.max(1, length)];
       const delta: Point = [(-Math.sin(yaw) * fx + Math.cos(yaw) * fy) * speed, (Math.cos(yaw) * fx + Math.sin(yaw) * fy) * speed];
-      const bounds = d.colliders.bounds.find((b) => b.levelId === level.levelId)!.polygons;
-      const next = movePlayer(position, delta, levelBoxes(d.colliders, level, doors), bounds);
+      const area = walkArea(d, level, doors);
+      const next = movePlayer(position, delta, area.boxes, area.bounds);
       position[0] = next[0];
       position[1] = next[1];
       if (opts.headBob) bobPhase += speed * 6;
@@ -865,27 +966,33 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       viewOutside(dt, d, outside);
       return;
     }
+    const moving = advanceMove(dt);
     if (opts.mode === 'guided') updateGuided(dt);
-    else updatePlayer(dt, d);
+    else if (moving === null) updatePlayer(dt, d);
     doors.update(dt);
     tracker.update(dt);
 
     applyDoors();
     const crouching = keys.has('Space');
-    const bob = opts.headBob ? Math.sin(bobPhase) * 0.015 : 0;
-    camera.position.copy(toWorld(position[0], position[1], level.elevation + (crouching ? CROUCH_EYE_HEIGHT : EYE_HEIGHT) + bob));
+    const bob = opts.headBob || move?.kind === 'stair' ? Math.sin(bobPhase) * 0.015 : 0;
+    camera.position.copy(toWorld(position[0], position[1], (moving ?? level.elevation) + (crouching ? CROUCH_EYE_HEIGHT : EYE_HEIGHT) + bob));
     camera.rotation.set(pitch, yaw, 0);
 
     const wallBoxes = d.colliders.walls.flatMap((wall) => wall.boxes).filter((box) => box.zMin === level.elevation);
     focus = opts.mode === 'free' ? doorInFocus(position, yaw, doors, wallBoxes, level) : null;
-    const canStairs = canChangeLevel();
+    const core = canChangeLevel() ? coreHere() : null;
+    if (core !== 'lift' && liftPanel.style.display === 'flex') liftPanel.style.display = 'none';
     const doorWord = focus && doors.isOpen(focus) ? 'close' : 'open';
     const doorPrompt = isTouch ? `Tap Door to ${doorWord}` : `E: ${doorWord} door`;
-    const stairPrompt = isTouch ? 'Tap Stairs to change level' : data && data.levels.length > 2 ? 'G: up a level, Shift+G: down' : 'G: change level';
-    prompt.textContent = focus ? doorPrompt : canStairs ? stairPrompt : '';
+    const stairPrompt = isTouch ? 'Tap Stairs to climb' : data && data.levels.length > 2 ? 'G: climb the stairs, Shift+G: go down' : 'G: take the stairs';
+    const liftPrompt = isTouch ? 'Tap Stairs to call the lift' : 'G: call the lift';
+    const moveText = move ? (move.kind === 'lift' ? `Lift to ${move.target.name}…` : `Climbing to ${move.target.name}…`) : '';
+    prompt.textContent = moveText || (focus ? doorPrompt : core === 'lift' ? liftPrompt : core === 'stair' ? stairPrompt : '');
     prompt.style.display = prompt.textContent ? 'block' : 'none';
-    const here = roomAt(level, position);
-    roomTag.textContent = here ? `${level.name}: ${here.label}` : level.name;
+    const here = move ? undefined : roomAt(level, position);
+    const street = !here && d.site && level === groundLevel(d) ? (placeAt(d.site, position) ?? d.site.name) : undefined;
+    const riding = move ? (move.kind === 'lift' ? 'In the lift' : 'On the stairs') : undefined;
+    roomTag.textContent = riding ?? (here ? `${level.name}: ${here.unit ? `${here.unit} · ` : ''}${here.label}` : (street ?? level.name));
 
     for (const lvl of d.levels) {
       const visible = lvl === level;
@@ -972,6 +1079,22 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     tracker = new ReachabilityTracker(() => reachableRooms(level, roomAt(level, position)?.roomId, doors));
     scene.add(gltf.scene);
     indexScene(gltf.scene, d);
+    if (d.site && opts.siteGlbUrl) {
+      // The district is drawn in its own plan; the building's [0, 0] is at its origin there.
+      const site = await loader.loadAsync(opts.siteGlbUrl);
+      if (disposed) return;
+      site.scene.position.copy(toWorld(-d.site.origin[0], -d.site.origin[1], 0));
+      site.scene.traverse((object) => {
+        if ((object as THREE.Mesh).isMesh) {
+          object.castShadow = true;
+          object.receiveShadow = true;
+        }
+      });
+      scene.add(site.scene);
+      siteRoot = site.scene;
+      camera.far = 2000;
+      camera.updateProjectionMatrix();
+    }
     await addObjects(loader, d);
     if (disposed) return;
     realism = addRealism(renderer, scene, gltf.scene, { quality, stills: Boolean(opts.capture) && opts.mode === 'free', fans: fanSpots(d), dust: true, lamps: lampSpots(d) });
@@ -1092,6 +1215,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       hud.remove();
       realism?.dispose();
       if (root) scene.remove(root);
+      if (siteRoot) scene.remove(siteRoot);
       renderer.dispose();
     },
   };

@@ -187,7 +187,7 @@ try {
     check('starts in the entry room', s.roomId === 'living', s.roomId);
     check('desktop quality on a non-touch device', s.quality === 'desktop', s.quality);
     const tools = await page.eval<string[]>("[...document.querySelectorAll('.tour-tools .tour-tool')].map((b) => b.firstChild.textContent)");
-    check('the toolbox offers photo, outside, dimensions and materials', JSON.stringify(tools) === JSON.stringify(['Photo', 'Outside', 'Dimensions', 'Materials']), tools);
+    check('the toolbox offers photo, outside, stairs and lift, dimensions and materials', JSON.stringify(tools) === JSON.stringify(['Photo', 'Outside', 'Stairs / lift', 'Dimensions', 'Materials']), tools);
     const framesAt = s.frames;
     const timedAt = Date.now();
     await sleep(2000);
@@ -292,7 +292,9 @@ try {
     await page.eval(`window.tour.moveTo(${stairs.ground![0]}, ${stairs.ground![1]}, 0)`);
     check('prompts in a stair room', await page.waitFor("document.querySelector('.tour-prompt').textContent.startsWith('G:')", 5000));
     await page.tap('KeyG');
-    await sleep(200);
+    check('G climbs the stairs, saying so on the way', await page.waitFor("document.querySelector('.tour-prompt').textContent.startsWith('Climbing')", 5000));
+    await page.waitFor("window.tour.state().levelId === 'upper'", 120000);
+    await sleep(300);
     s = await state(page);
     // You arrive on the landing inside the stair door, not among the flights.
     check('G goes up to the same stair, onto its landing', s.levelId === 'upper' && s.roomId === 'stair-upper', s);
@@ -302,8 +304,7 @@ try {
     await page.eval(`window.tour.moveTo(${stairs.upper![0]}, ${stairs.upper![1]}, 0)`);
     await sleep(200);
     await page.tap('KeyG');
-    await sleep(200);
-    check('G comes back down', (await state(page)).levelId === 'ground');
+    check('G comes back down', await page.waitFor("window.tour.state().levelId === 'ground'", 120000));
     check('no console warnings or errors', page.problems.length === 0, page.problems);
     page.close();
   }
@@ -320,17 +321,26 @@ try {
     check('has 20 storeys', levels.length === 20, levels.length);
     await page.eval(`window.tour.moveTo(${levels[0]!.stair[0]}, ${levels[0]!.stair[1]}, 0)`);
     check('prompts up and down in a stair room', await page.waitFor("document.querySelector('.tour-prompt').textContent.includes('Shift+G')", 5000));
-    const visited: string[] = [(await state(page)).levelId];
-    for (let i = 1; i < levels.length; i++) {
-      await page.tap('KeyG');
-      await sleep(120);
-      visited.push((await state(page)).levelId);
-    }
-    check('G climbs every storey in order', visited.join(' ') === levels.map((l) => l.id).join(' '), visited);
+    await page.tap('KeyG');
+    check('G climbs one storey', await page.waitFor(`window.tour.state().levelId === ${JSON.stringify(levels[1]!.id)}`, 120000));
+    // Up to the top by lift: G in the lift opens its panel, and a floor button rides there.
+    const lift = await page.eval<[number, number]>(`(() => {
+      const { data } = JSON.parse(document.getElementById('tour-payload').textContent);
+      return data.levels[1].rooms.find((r) => r.type === 'lift').center;
+    })()`);
+    await page.eval(`window.tour.moveTo(${lift[0]}, ${lift[1]}, 0)`);
+    check('prompts to call the lift', await page.waitFor("document.querySelector('.tour-prompt').textContent.includes('lift')", 5000));
+    await page.tap('KeyG');
+    const buttons = await page.eval<number>("document.querySelectorAll('.tour-lift button').length");
+    check('the lift offers every floor', buttons === levels.length, buttons);
+    await page.eval(`document.querySelectorAll('.tour-lift button')[${levels.length - 1}].click()`);
+    check('the lift rides to the top floor', await page.waitFor(`window.tour.state().levelId === ${JSON.stringify(levels[levels.length - 1]!.id)}`, 300000));
     await page.shot('tower-top');
+    const stairTop = levels[levels.length - 1]!.stair;
+    await page.eval(`window.tour.moveTo(${stairTop[0]}, ${stairTop[1]}, 0)`);
+    await sleep(300);
     await page.tap('KeyG', 8);
-    await sleep(120);
-    check('Shift+G goes down a storey', (await state(page)).levelId === levels[18]!.id, (await state(page)).levelId);
+    check('Shift+G goes down a storey', await page.waitFor(`window.tour.state().levelId === ${JSON.stringify(levels[18]!.id)}`, 120000), (await state(page)).levelId);
     await page.hold('KeyW', 300);
     check('walks on a copied storey', (await state(page)).levelId === levels[18]!.id);
     await page.tap('KeyO');

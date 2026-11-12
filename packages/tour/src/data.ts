@@ -20,6 +20,14 @@ function linksOf(layout: Layout2D): TourLink[] {
   });
 }
 
+/** The unit a room belongs to, named for the walker, in a building of several units. */
+function unitOf(spec: BuildingSpec, roomId: string): { unit?: string } {
+  const units = spec.building?.units ?? [];
+  if (units.length < 2) return {};
+  const unit = units.find((u) => u.roomIds.includes(roomId));
+  return unit ? { unit: unit.name } : {};
+}
+
 /**
  * Everything the tour needs besides the GLB, as plain JSON. Built on the server, because the
  * browser never runs the compilers.
@@ -55,6 +63,7 @@ export function buildTourData(spec: BuildingSpec, scene: SceneGraph): TourData {
         programIndex,
         floor: material('floors'),
         ceiling: material('ceilings'),
+        ...unitOf(spec, specIdOf(room.roomId)),
         finishes: finishes
           ? {
               ...(finishes.floor !== undefined ? { floor: finishes.floor } : {}),

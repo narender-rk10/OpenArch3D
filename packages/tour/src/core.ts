@@ -19,6 +19,8 @@ export interface TourRoom {
   ceiling: string;
   /** The choices already stored in the spec, because that decides the shape of the patch. */
   finishes: { floor?: string; ceiling?: string } | null;
+  /** The flat, office or shop this room belongs to, when the building has more than one. */
+  unit?: string;
 }
 
 export interface TourLink {
@@ -50,6 +52,22 @@ export interface TourData {
   swatches: { floor: readonly string[]; ceiling: readonly string[] };
   /** Things placed in the home in the 3D editor. Their files travel beside this data. */
   objects?: TourObject[];
+  /** The district round the building (F-155): its model travels beside this data. */
+  site?: TourSite;
+}
+
+/** A district round the building, in the building's own plan coordinates. */
+export interface TourSite {
+  name: string;
+  buildingId: string;
+  /** Where the building stands in the district. The district model is moved back by this. */
+  origin: Point;
+  /** Outside ground the walker may cross. */
+  bounds: Point[][];
+  /** What stops the walker outside: other buildings, piers, railway fences. */
+  boxes: ColliderBox[];
+  /** Named roads and plots, for saying where the walker is. */
+  places: { name: string; polygon: Point[] }[];
 }
 
 export interface TourObject {
@@ -147,6 +165,28 @@ export function movePlayer(
     }
   }
   return [x, y];
+}
+
+/** The ground storey, where the front door opens onto the street. */
+export function groundLevel(data: Pick<TourData, 'levels'>): TourLevel {
+  return data.levels.reduce((low, next) => (next.elevation < low.elevation ? next : low));
+}
+
+/**
+ * Where the walker may go on a level, and what stops them. On the ground storey of a building in a
+ * district, the street is walkable too, so the front door leads somewhere.
+ * @deterministic
+ */
+export function walkArea(data: TourData, level: TourLevel, doors: DoorSet): { boxes: ColliderBox[]; bounds: Point[][] } {
+  const bounds = data.colliders.bounds.find((b) => b.levelId === level.levelId)?.polygons ?? [];
+  const boxes = levelBoxes(data.colliders, level, doors);
+  if (!data.site || level !== groundLevel(data)) return { boxes, bounds };
+  return { boxes: [...boxes, ...data.site.boxes], bounds: [...bounds, ...data.site.bounds] };
+}
+
+/** The road or plot the walker is on, when outside the building. */
+export function placeAt(site: TourSite, position: Point): string | undefined {
+  return site.places.find((place) => pointInPolygon(position, place.polygon))?.name;
 }
 
 /** Every solid box on a level at this moment, including doors in their current position. */

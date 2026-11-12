@@ -25,6 +25,7 @@ import {
 } from '@openarch3d/spec';
 import { buildTourData } from '@openarch3d/tour/data';
 import { gatherObjects } from './objects.js';
+import { buildTourSite } from '@openarch3d/tour/site';
 import { standaloneHtml } from '@openarch3d/tour/standalone';
 import { lintPlan as lintLayouts, type LintResult } from '@openarch3d/validate';
 import { z } from 'zod';
@@ -412,7 +413,20 @@ async function tourPage(ctx: ToolContext, current: SpecRecord, mode: 'free' | 'g
   const built = scene(withDefaultFurniture(current));
   const glb = await exportGLB(built, { draco: false, embedTextures: 'auto' });
   const objects = await gatherObjects(current.spec, ctx.orgId, ctx.artifacts, ctx.log);
-  return standaloneHtml({ title: titleOf(current.spec), bundleJs: await ctx.tourBundle(), glb: glb.bytes, data: buildTourData(current.spec, built), mode, objects });
+  const data = buildTourData(current.spec, built);
+  // A building on a parcel of a district walks out of its front door into the streets (F-155).
+  const project = current.spec.building ? (await ctx.specs.getProject(ctx.orgId, current.spec.specId))?.spec : undefined;
+  const site = project?.district ? buildTourSite(project, current.spec.building!.buildingId) : null;
+  const siteGlb = site ? (await exportGLB(site.scene, { draco: false, embedTextures: 'auto' })).bytes : undefined;
+  return standaloneHtml({
+    title: titleOf(current.spec),
+    bundleJs: await ctx.tourBundle(),
+    glb: glb.bytes,
+    data: site ? { ...data, site: site.site } : data,
+    mode,
+    objects,
+    ...(siteGlb ? { siteGlb } : {}),
+  });
 }
 
 const noProvider = (ctx: ToolContext, type: 'render', spec: BuildingSpec, what: string, result?: unknown) =>

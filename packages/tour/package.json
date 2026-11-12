@@ -25,6 +25,11 @@
       "types": "./dist/realism.d.ts",
       "default": "./dist/realism.js"
     },
+    "./site": {
+      "workspace-source": "./src/site.ts",
+      "types": "./dist/site.d.ts",
+      "default": "./dist/site.js"
+    },
     "./standalone": {
       "workspace-source": "./src/standalone.ts",
       "types": "./dist/standalone.d.ts",

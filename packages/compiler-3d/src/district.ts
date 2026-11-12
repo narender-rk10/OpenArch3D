@@ -105,6 +105,13 @@ function plank(at: Point, dir: Point, length: number, width: number): Point[] {
   ];
 }
 
+/** Outlines of the piers under every elevated line, where they stand on the ground. @deterministic */
+export function viaductPiers(plan: DistrictPlan): Point[][] {
+  return plan.rails
+    .filter((rail) => rail.level === 'elevated')
+    .flatMap((rail) => stations(rail.centerline, VIADUCT_PIER_SPACING).filter((s) => insidePolygon(s.at, plan.boundary)).map((s) => plank(s.at, s.dir, 1.8, 2.4)));
+}
+
 const GROUND_OF: Record<ParcelPlan['zone'], string> = {
   residential: 'lawn',
   school: 'lawn',
@@ -208,9 +215,7 @@ export function buildDistrictScene(plan: DistrictPlan, specId: string): SceneGra
       add(`rail:${rail.railId}:deck`, 'walls', 'viaduct-concrete', slab(deck, base - 1.2, base), `rail:${rail.railId}`);
       const edge = CrossSection.difference(deck, deck.offset(-0.3, 'Miter'));
       add(`rail:${rail.railId}:parapet`, 'walls', 'viaduct-concrete', slab(edge, base, base + 1.1), `rail:${rail.railId}`);
-      const piers = stations(rail.centerline, VIADUCT_PIER_SPACING)
-        .filter((s) => insidePolygon(s.at, plan.boundary))
-        .map((s) => section(plank(s.at, s.dir, 1.8, 2.4)));
+      const piers = viaductPiers({ ...plan, rails: [rail] }).map((outline) => section(outline));
       if (piers.length > 0) add(`rail:${rail.railId}:piers`, 'walls', 'viaduct-concrete', slab(CrossSection.compose(piers), 0, base - 1.2), `rail:${rail.railId}`);
     } else {
       add(`rail:${rail.railId}:ballast`, 'floors', 'ballast', slab(CrossSection.intersection(corridor(rail.centerline, rail.corridor - 2), boundary), -0.02, 0.35), `rail:${rail.railId}`);
@@ -229,7 +234,8 @@ export function buildDistrictScene(plan: DistrictPlan, specId: string): SceneGra
 
   // Parcels: the plot, then its building.
   for (const parcel of plan.parcels) {
-    add(`parcel:${parcel.parcelId}:ground`, 'floors', GROUND_OF[parcel.zone], slab(section(parcel.polygon), -0.02, KERB), `parcel:${parcel.parcelId}`);
+    // A designed building's plot is level with its ground floor, which is at 0.
+    add(`parcel:${parcel.parcelId}:ground`, 'floors', GROUND_OF[parcel.zone], slab(section(parcel.polygon), -0.02, parcel.buildingId ? -0.01 : KERB), `parcel:${parcel.parcelId}`);
     const solids = massingSolids(parcel);
     if (!solids) continue;
     const curtain = CURTAIN_WALL.has(parcel.zone);

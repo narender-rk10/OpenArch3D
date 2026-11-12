@@ -19,6 +19,8 @@ const objectFiles = JSON.parse(document.getElementById('tour-objects')?.textCont
 const objectUrls = Object.fromEntries(
   Object.entries(objectFiles).map(([src, file]) => [src, URL.createObjectURL(new Blob([Uint8Array.from(atob(file), (c) => c.charCodeAt(0))], { type: 'model/gltf-binary' }))]),
 );
+const siteBase64 = document.getElementById('tour-site-glb')?.textContent;
+const siteGlbUrl = siteBase64 ? URL.createObjectURL(new Blob([Uint8Array.from(atob(siteBase64), (c) => c.charCodeAt(0))], { type: 'model/gltf-binary' })) : undefined;
 const collidersUrl = URL.createObjectURL(new Blob([JSON.stringify(payload.data)], { type: 'application/json' }));
 
 const query = new URLSearchParams(location.search);
@@ -30,6 +32,7 @@ try {
     glbUrl,
     collidersUrl,
     objectUrls,
+    ...(siteGlbUrl ? { siteGlbUrl } : {}),
     mode: mode === 'guided' || mode === 'free' ? mode : payload.mode,
     seed: Number(query.get('seed') ?? 1),
     quality: quality === 'mobile' || quality === 'desktop' ? quality : 'auto',
