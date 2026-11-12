@@ -347,8 +347,8 @@ describe('what providers receive', () => {
 
   it('the tool list stays small enough to send every turn', async () => {
     const { tools } = await mcp.listTools();
-    // About 2,200 tokens. Raised from 8,000 for edit_district (F-155), the first tool above the building.
-    expect(JSON.stringify(toChatTools(tools)).length).toBeLessThan(8500);
+    // About 2,300 tokens. Raised from 8,000 for edit_district (F-155) and make_object (F-170).
+    expect(JSON.stringify(toChatTools(tools)).length).toBeLessThan(9000);
   });
 
   it('a failed tool summary keeps the hint', () => {

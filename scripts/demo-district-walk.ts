@@ -5,8 +5,8 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { compilePlan, openingSides, storeyLayouts } from '@openarch3d/compiler-2d';
+import { basename, join, resolve } from 'node:path';
+import { compileDistrict, compilePlan, openingSides, storeyLayouts } from '@openarch3d/compiler-2d';
 import { buildingSpec, parseSpec } from '@openarch3d/spec';
 import { buildBundle, tourHtml } from './build-tour.js';
 
@@ -16,7 +16,8 @@ if (!fixture || !outDir) {
   process.exit(2);
 }
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
-const project = parseSpec(JSON.parse(readFileSync(join('examples', fixture, 'spec.json'), 'utf8')));
+const project = parseSpec(JSON.parse(readFileSync(fixture.endsWith('.json') ? fixture : join('examples', fixture, 'spec.json'), 'utf8')));
+const tag = fixture.endsWith('.json') ? basename(fixture, '.json') : fixture;
 const spec = buildingSpec(project);
 const html = await tourHtml(spec, `Tour: ${fixture}`, await buildBundle(), project);
 mkdirSync(outDir, { recursive: true });
@@ -83,7 +84,7 @@ const key = (code: string, type: 'keyDown' | 'keyUp') => send('Input.dispatchKey
 const shoot = async (name: string) => {
   await sleep(1500);
   const shot = await send('Page.captureScreenshot', { format: 'png' });
-  const file = resolve(outDir, `${fixture}-${name}.png`);
+  const file = resolve(outDir, `${tag}-${name}.png`);
   writeFileSync(file, Buffer.from(shot.data, 'base64'));
   const s = await evaluate('JSON.stringify({level: window.tour.state().levelId, room: window.tour.state().roomId, tag: document.querySelector(".tour-room")?.textContent})');
   console.log(name, s);
@@ -109,6 +110,14 @@ try {
       ...(rail ? ([['railway', [140, rail.centerline[0]![1] - 9], [260, rail.centerline[0]![1] + 2], 0.02]] as [string, number[], number[], number][]) : []),
       ['tower-from-east-street', [262, 175], [287 + 12, 190 + 7], 0.45],
     ];
+    // Each placed object, seen from the nearest footpath: 18 m off to one side and a little back.
+    const plan = compileDistrict(project)!;
+    for (const object of plan.objects) {
+      const [x, y] = object.position;
+      const side: [number, number] = [-Math.cos(object.heading), -Math.sin(object.heading)];
+      const from = [x + side[0] * 16 - Math.sin(object.heading) * -10, y + side[1] * 16 + Math.cos(object.heading) * -10];
+      views.push([`object-${object.placeId}`, from, [x, y], object.elevation > 3 ? 0.42 : 0.05]);
+    }
     for (const [name, at, look, tilt] of views) {
       const from = local(at[0]!, at[1]!);
       const to = local(look[0]!, look[1]!);

@@ -126,12 +126,12 @@ describe('a large home', () => {
 });
 
 describe('F-090 tool registry', () => {
-  it('keeps the tool list flat: 14 tools plus get_spec and update_spec', () => {
+  it('keeps the tool list flat: 15 tools plus get_spec and update_spec', () => {
     expect(Object.keys(TOOLS).sort()).toEqual(
       [
         'parse_brief', 'check_feasibility', 'compile_plan', 'fix_plan', 'build_3d', 'furnish_room', 'export_pdf',
         'create_tour', 'queue_render', 'get_render', 'compose_video', 'create_marketing', 'create_pictures', 'open_in_editor', 'get_spec', 'update_spec',
-        'edit_district',
+        'edit_district', 'make_object',
       ].sort(),
     );
   });
@@ -185,10 +185,10 @@ describe('over MCP', () => {
     return { client, server };
   };
 
-  it('lists all 17 tools with input and output schemas', async () => {
+  it('lists all 18 tools with input and output schemas', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(17);
+    expect(tools).toHaveLength(18);
     for (const tool of tools) {
       expect(tool.description, tool.name).toBeTruthy();
       expect(tool.inputSchema.type, tool.name).toBe('object');
@@ -668,7 +668,7 @@ describe('over HTTP', () => {
   it('a real MCP client with the token can call a tool', async () => {
     const client = new Client({ name: 'test', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${TOKEN}` } } }));
-    expect((await client.listTools()).tools).toHaveLength(17);
+    expect((await client.listTools()).tools).toHaveLength(18);
     const result = await client.callTool({ name: 'compile_plan', arguments: { spec: load('01-studio-40m2') } });
     expect(result.isError).toBeFalsy();
     await client.close();
@@ -853,6 +853,56 @@ describe('a live local gateway', () => {
     const parsed = await value('parse_brief', { brief: BRIEF }, context(llm));
     expect(parsed.spec.program.rooms).toHaveLength(6);
     await new Promise<void>((done) => gateway.close(() => done()));
+  });
+});
+
+describe('F-170 make_object', () => {
+  const train = {
+    name: 'Metro Train',
+    recipe: {
+      materials: { body: { color: '#e8e8e8' }, stripe: { color: '#1565c0' }, glass: { color: '#88aacc', glass: true } },
+      parts: [
+        { shape: 'box', size: [2.9, 20, 3.2], at: [0, 0, 2], material: 'body' },
+        { shape: 'box', size: [3, 1.2, 0.8], at: [0, -8, 2.4], material: 'body', cut: true, repeat: { count: 9, step: [0, 2, 0] } },
+        { shape: 'box', size: [2.95, 19.8, 0.25], at: [0, 0, 1.2], material: 'stripe' },
+        { shape: 'box', size: [2.8, 1.1, 0.7], at: [0, -8, 2.4], material: 'glass', repeat: { count: 9, step: [0, 2, 0] } },
+      ],
+    },
+    place: { along: 'Metro Line 1', t: 0.3 },
+  };
+  const project = () => JSON.parse(readFileSync(join(EXAMPLES, '08-township-tower', 'spec.json'), 'utf8'));
+
+  it('makes an object from words, keeps its recipe, and places it on the line named', async () => {
+    const asked: string[] = [];
+    const llm: Llm = {
+      complete: async (request) => {
+        asked.push(request.user);
+        return JSON.stringify(train);
+      },
+    };
+    const ctx = context(llm);
+    const spec = parseSpec(project());
+    await ctx.specs.putProject('org-a', { spec, furniture: {} });
+    const out = await value('make_object', { specId: spec.specId, description: 'a metro train', place: 'on the metro line' }, ctx);
+    expect(asked[0]).toContain('rail metro "Metro Line 1"');
+    expect(out.placed).toBe('placed in the district');
+    expect(out.size).toEqual([2.95, 20, 3.2]);
+    expect(out.glbUrl).toContain('object-metro-train.glb');
+    expect(out.modelUrl).toContain('district.glb');
+    const stored = (await ctx.specs.getProject('org-a', spec.specId))!.spec;
+    expect(stored.catalog![0]!.defId).toBe('metro-train');
+    expect(stored.district!.objects![0]!.at).toEqual({ along: 'metro', t: 0.3 });
+  });
+
+  it('says plainly when it could not place an object, and still keeps it', async () => {
+    const llm: Llm = { complete: async () => JSON.stringify({ ...train, place: { along: 'Moon Line', t: 0.5 } }) };
+    const ctx = context(llm);
+    const spec = parseSpec(project());
+    await ctx.specs.putProject('org-a', { spec, furniture: {} });
+    const out = await value('make_object', { specId: spec.specId, description: 'a metro train', place: 'on the moon line' }, ctx);
+    expect(out.placed).toMatch(/^not placed: There is no road or line called "Moon Line"/);
+    expect(out.placeId).toBeUndefined();
+    expect((await ctx.specs.getProject('org-a', spec.specId))!.spec.catalog).toHaveLength(1);
   });
 });
 

@@ -68,6 +68,9 @@ const PATCH_PARAMETERS = {
   required: ['patch'],
 };
 
+/** Tools that can start a project before there is any plan. */
+const STARTS_PROJECT = new Set(['edit_district', 'make_object']);
+
 /** A brief, or the same patch with no notes: the tool's own description says where the district is. */
 const DISTRICT_PATCH = {
   type: 'object',
@@ -220,6 +223,7 @@ How to work:
 - Furniture limits: furnish_room puts a small standard set in one room. Nothing here can place a requested number of items, such as 1,000 chairs, and the furnish_room catalog has no chairs. Say so plainly when asked, and do not suggest that more floors or a bigger plot would make them appear. The user can place items by hand from Items in the Edit tab. Never explain furniture rules you were not told.
 - If a request for a new building does not say how big it should be or what rooms it needs, do not build yet. Ask for what is missing in one short message, with at most three questions, such as plot size, number of bedrooms and floors. Once you know the size and rooms, go ahead.
 - For a township, campus, city block or several buildings with roads, call edit_district with brief set to everything the user asked for; to change one part of it afterwards, use edit_district with a patch. Do not use parse_brief for a district. The studio has no tab for a district yet: say its master plan and 3D model are saved with the project, and do not send the user to a tab for them.
+- For any object, such as a metro train, truck, bus shelter, kiosk, sign or machine, call make_object with a full description, its real size if known, and where to put it if the user said. Never say an object is not in a catalog.
 - For a new requirement with enough detail: call parse_brief with all the details the user has given across the conversation, then compile_plan. If lint fails, call fix_plan once or twice.
 - If a message would replace an existing plan with a different one, check with the user first, unless they clearly said to start again.
 - Build more (build_3d, furnish_room, create_tour, export_pdf) only when the user asks, or offer it as a next step.
@@ -363,7 +367,7 @@ export async function runAgent(opts: {
       else if ('specId' in inputs) {
         // A district can be drawn before there is any plan: it starts the project.
         if (specId) args.specId = specId;
-        else if (call.name !== 'edit_district') {
+        else if (!STARTS_PROJECT.has(call.name)) {
           await answer(false, { error: { code: 'SPEC_INVALID', message: 'This project has no plan yet.', hint: 'Call parse_brief first.' } });
           continue;
         }
@@ -372,7 +376,7 @@ export async function runAgent(opts: {
       const result = await mcp.callTool({ name: call.name, arguments: args });
       const value = JSON.parse((result.content as { text: string }[])[0]!.text) as Record<string, unknown>;
       const ok = !result.isError;
-      if (ok && (call.name === 'parse_brief' || (call.name === 'edit_district' && !specId))) {
+      if (ok && (call.name === 'parse_brief' || (STARTS_PROJECT.has(call.name) && !specId))) {
         specId = value.specId as string;
         await opts.onSpec(specId);
       }

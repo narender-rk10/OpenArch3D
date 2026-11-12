@@ -265,6 +265,81 @@ export const ParcelSchema = z.strictObject({
   buildingId: SlugSchema.optional(),
 });
 
+// F-170: any object, described as parts.
+
+const Vec3Schema = z.tuple([finite, finite, finite]);
+const HexColourSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'must be a colour like #aabbcc');
+
+/** One finish of an object: a colour, how rough or metallic it is, and whether it is glass. */
+export const RecipeMaterialSchema = z.strictObject({
+  color: HexColourSchema,
+  roughness: z.number().min(0).max(1).optional(),
+  metalness: z.number().min(0).max(1).optional(),
+  glass: z.boolean().optional(),
+});
+
+const partBase = {
+  /** Centre of the part, in metres: x across, y along (the object's front faces +y), z up from the ground. */
+  at: Vec3Schema,
+  /** Turns about x, y and z, in degrees. */
+  rotate: Vec3Schema.optional(),
+  material: z.string().min(1).max(40),
+  /** A cut takes its shape out of every solid part but glass, as a door or window opening does. */
+  cut: z.boolean().optional(),
+  /** Copies of the part, each `step` metres on from the last, as for windows or wheels. */
+  repeat: z.strictObject({ count: z.number().int().min(2).max(60), step: Vec3Schema }).optional(),
+};
+const length = finite.refine((n) => n > 0 && n <= 200, 'must be more than 0 and at most 200 m');
+
+export const RecipePartSchema = z.discriminatedUnion('shape', [
+  z.strictObject({ shape: z.literal('box'), size: z.tuple([length, length, length]), ...partBase }),
+  z.strictObject({
+    shape: z.literal('cylinder'),
+    radius: length,
+    /** Narrower or wider at the far end, for a cone or a tapered post. */
+    radiusEnd: finite.refine((n) => n >= 0 && n <= 200, 'must be 0 to 200 m').optional(),
+    length,
+    /** The direction the cylinder runs. */
+    axis: z.enum(['x', 'y', 'z']),
+    ...partBase,
+  }),
+  z.strictObject({ shape: z.literal('sphere'), radius: length, ...partBase }),
+  z.strictObject({
+    shape: z.literal('extrude'),
+    /** An outline drawn in the part's own x-y plane, pushed `length` metres along z. */
+    outline: z.array(PointSchema).min(3).max(64),
+    length,
+    ...partBase,
+  }),
+]);
+
+/** How to build an object: its parts and finishes. Sizes are metres; the ground is z = 0. */
+export const RecipeSchema = z.strictObject({
+  parts: z.array(RecipePartSchema).min(1).max(240),
+  materials: z.record(z.string().min(1).max(40), RecipeMaterialSchema),
+});
+
+/** An object a project can place, built from its recipe the same way every time. */
+export const ObjectDefSchema = z.strictObject({
+  defId: SlugSchema,
+  name: z.string().min(1).max(80),
+  /** The words it was made from, kept so it can be made again or changed. */
+  prompt: z.string().max(1000).optional(),
+  recipe: RecipeSchema,
+});
+
+/** Where an object stands in the district: at a point, or along a road or line. */
+export const PlacementSchema = z.strictObject({
+  placeId: SlugSchema,
+  defId: SlugSchema,
+  /** A point in district metres, or a place along a road or rail line from 0 (its start) to 1 (its end). */
+  at: z.union([PointSchema, z.strictObject({ along: SlugSchema, t: z.number().min(0).max(1), offset: finite.optional() })]),
+  /** Degrees anticlockwise from facing north. Along a road or line, added to its direction. */
+  rotation: finite.optional(),
+  /** Height of its base above the ground. On an elevated line, its deck is used. */
+  elevation: finite.optional(),
+});
+
 /** F-155: a township, campus or city block. Coordinates are metres east and north. */
 export const DistrictSchema = z.strictObject({
   name: z.string().min(1),
@@ -272,6 +347,8 @@ export const DistrictSchema = z.strictObject({
   roads: z.array(RoadSchema),
   rails: z.array(RailSchema),
   parcels: z.array(ParcelSchema),
+  /** F-170: objects placed in the district, such as trains, vehicles and street furniture. */
+  objects: z.array(PlacementSchema).optional(),
 });
 
 /**
@@ -289,6 +366,8 @@ export const ProjectSpecSchema = z.strictObject({
   render: renderShape.optional(),
   /** The district round the buildings, when the project is a township or city block. */
   district: DistrictSchema.optional(),
+  /** F-170: objects this project has made, to place in it. */
+  catalog: z.array(ObjectDefSchema).optional(),
 });
 
 /** One building with the project fields it needs: what every compiler takes. */
@@ -329,3 +408,7 @@ export type Rail = z.infer<typeof RailSchema>;
 export type Massing = z.infer<typeof MassingSchema>;
 export type Parcel = z.infer<typeof ParcelSchema>;
 export type District = z.infer<typeof DistrictSchema>;
+export type Recipe = z.infer<typeof RecipeSchema>;
+export type RecipePart = z.infer<typeof RecipePartSchema>;
+export type ObjectDef = z.infer<typeof ObjectDefSchema>;
+export type Placement = z.infer<typeof PlacementSchema>;

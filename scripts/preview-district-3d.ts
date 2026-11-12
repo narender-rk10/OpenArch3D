@@ -22,7 +22,7 @@ if (!plan) {
   console.error(`${fixture} has no district.`);
   process.exit(1);
 }
-const scene = buildDistrictScene(plan, spec.specId);
+const scene = buildDistrictScene(plan, spec.specId, spec.catalog);
 const glb = await exportGLB(scene, { draco: false, embedTextures: 'auto' });
 mkdirSync(outDir, { recursive: true });
 writeFileSync(join(outDir, `${fixture}-district.glb`), glb.bytes);
@@ -33,6 +33,9 @@ const ys = plan.boundary.map((p) => p[1]);
 const centre: [number, number] = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
 const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
 
+// VIEW="x,y,z,tx,ty,tz" in district metres (z up) sets the camera; otherwise the whole district from the air.
+const view = process.env.VIEW ? process.env.VIEW.split(',').map(Number) : null;
+const shotName = process.env.VIEW_NAME ?? 'district';
 const page = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#cfe0ee}canvas{display:block}</style>
 <script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script></head><body>
 <script type="module">
@@ -83,8 +86,8 @@ const gltf = await new GLTFLoader().loadAsync('/district.glb');
 gltf.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
 scene.add(gltf.scene);
 const camera = new THREE.PerspectiveCamera(34, W / H, 1, 20000);
-camera.position.set(${centre[0] + span * 0.62}, ${span * 0.48}, ${-centre[1] + span * 0.95});
-camera.lookAt(${centre[0] - span * 0.04}, 0, ${-centre[1] - span * 0.04});
+camera.position.set(${view ? `${view[0]}, ${view[2]}, ${-view[1]!}` : `${centre[0] + span * 0.62}, ${span * 0.48}, ${-centre[1] + span * 0.95}`});
+camera.lookAt(${view ? `${view[3]}, ${view[5]}, ${-view[4]!}` : `${centre[0] - span * 0.04}, 0, ${-centre[1] - span * 0.04}`});
 renderer.render(scene, camera);
 document.title = 'ready';
 </script></body></html>`;
@@ -105,7 +108,7 @@ await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
 const port = (server.address() as { port: number }).port;
 const chrome = ['C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', 'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe', '/usr/bin/google-chrome'].find(existsSync);
 if (!chrome) throw new Error('Chrome was not found.');
-const shot = resolve(outDir, `${fixture}-district.png`);
+const shot = resolve(outDir, `${fixture}-${shotName}.png`);
 const args = [
   '--headless=new',
   '--disable-gpu',

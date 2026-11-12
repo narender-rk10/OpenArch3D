@@ -95,6 +95,11 @@ export function renderDistrictSVG(plan: DistrictPlan, opts: DistrictSvgOptions =
     }
   }
 
+  // Placed objects: their outlines, darker on the ground than up on a viaduct.
+  for (const object of plan.objects) {
+    out.push(`<polygon points="${pts(object.footprint)}" fill="${object.elevation > 3 ? '#6d7c8f' : '#3f4a57'}" fill-opacity="0.85" stroke="#1f1f1c" stroke-width="${n(0.2 * unit)}"/>`);
+  }
+
   // Labels.
   for (const parcel of plan.parcels) {
     const [cx, cy] = polygonCentroidOf(parcel.polygon);

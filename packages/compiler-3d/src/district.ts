@@ -1,7 +1,8 @@
 import { materialFor, type Material } from '@openarch3d/assets';
-import { insidePolygon, type Point } from '@openarch3d/spec';
-import type { DistrictPlan, ParcelPlan } from '@openarch3d/compiler-2d';
+import { insidePolygon, type ObjectDef, type Point } from '@openarch3d/spec';
+import { VIADUCT_DECK as DECK, type DistrictPlan, type ParcelPlan } from '@openarch3d/compiler-2d';
 import Module from 'manifold-3d';
+import { buildRecipe, placedMesh, recipeMaterial } from './recipe.js';
 import type { MeshData, SceneGraph, SceneGroup, SceneNode } from './scene.js';
 
 const wasm = await Module();
@@ -13,7 +14,7 @@ type Section = InstanceType<typeof CrossSection>;
 /** Kerb height of footpaths and plots above the carriageway. */
 const KERB = 0.15;
 /** Deck level of an elevated line, above the street. */
-const VIADUCT_DECK = 9;
+const VIADUCT_DECK = DECK;
 const VIADUCT_PIER_SPACING = 30;
 /** Street trees stand this far apart along a footpath. */
 const STREET_TREE_SPACING = 16;
@@ -163,7 +164,7 @@ function massingSolids(parcel: ParcelPlan): { body: Solid; bands: Solid; roof: S
  * rail on ballast or on a viaduct, every parcel's massing in storeys, and trees.
  * @deterministic
  */
-export function buildDistrictScene(plan: DistrictPlan, specId: string): SceneGraph {
+export function buildDistrictScene(plan: DistrictPlan, specId: string, catalog: readonly ObjectDef[] = []): SceneGraph {
   const nodes: SceneNode[] = [];
   const used = new Set<string>();
   const add = (id: string, group: SceneGroup, material: string, solid: Solid | null, specRef: string) => {
@@ -269,8 +270,23 @@ export function buildDistrictScene(plan: DistrictPlan, specId: string): SceneGra
     add('trees:crowns', 'furniture', 'foliage', Manifold.compose(crowns), 'district:trees');
   }
 
+  // F-170: placed objects, each built once from its recipe and stood where it was placed.
+  const objectMaterials: Record<string, Material> = {};
+  const built = new Map<string, ReturnType<typeof buildRecipe>>();
+  for (const object of plan.objects) {
+    const def = catalog.find((d) => d.defId === object.defId);
+    if (!def) continue;
+    if (!built.has(def.defId)) built.set(def.defId, buildRecipe(def.recipe));
+    for (const { finish, solid } of built.get(def.defId)!) {
+      const id = `obj-${def.defId}-${finish}`;
+      objectMaterials[id] ??= recipeMaterial(id, def.recipe.materials[finish]!);
+      nodes.push({ id: `object:${object.placeId}:${finish}`, group: 'fixtures', levelId: 'district', material: id, mesh: placedMesh(solid, object.position, object.heading, object.elevation), translation: [0, 0, 0], rotationY: 0, specRef: `object:${object.placeId}` });
+    }
+  }
+
   const materials: Record<string, Material> = {};
   for (const id of [...used].sort()) materials[id] = materialFor(id);
+  for (const id of Object.keys(objectMaterials).sort()) materials[id] = objectMaterials[id]!;
   return { specId, nodes, materials, layouts: [] };
 }
 

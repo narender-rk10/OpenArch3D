@@ -1,6 +1,7 @@
 import {
   insidePolygon,
   massingFloorArea,
+  recipeBounds,
   polygonArea,
   polygonCentroid,
   railCorridor,
@@ -15,6 +16,25 @@ import {
 
 /** Default storey height of massing, in metres. */
 export const MASSING_FLOOR_HEIGHT = 3.2;
+/** Top of an elevated line's deck, and of the rails above ballast or a deck. */
+export const VIADUCT_DECK = 9;
+export const BALLAST_TOP = 0.35;
+export const RAIL_HEIGHT = 0.34;
+/** A road's surface. */
+export const ROAD_TOP = 0.02;
+
+/** An object as it stands in the district (F-170). */
+export interface ObjectPlan {
+  placeId: string;
+  defId: string;
+  name: string;
+  position: Point;
+  /** Radians anticlockwise: the object's own front (+y) turned by this. */
+  heading: number;
+  elevation: number;
+  /** Its outline on the ground, for drawings and for the walker. */
+  footprint: Point[];
+}
 
 /** Footpath each side of a road, by kind. */
 const FOOTPATH: Record<Road['kind'], number> = { highway: 0, avenue: 3.5, street: 2.5, lane: 1.2 };
@@ -50,6 +70,60 @@ export interface DistrictPlan {
   /** The most FSI a parcel may have, from the project's constraints. */
   maxFsi?: number;
   totals: { builtArea: number; fsi: number; openSpaceShare: number; parcelArea: number; roadArea: number };
+  objects: ObjectPlan[];
+}
+
+/** The point `t` of the way along a polyline, moved `offset` metres to its left, and its direction there. */
+export function pointAlong(line: readonly Point[], t: number, offset = 0): { at: Point; direction: number } {
+  const lengths = line.slice(1).map((b, i) => Math.hypot(b[0] - line[i]![0], b[1] - line[i]![1]));
+  let left = Math.max(0, Math.min(1, t)) * lengths.reduce((s, l) => s + l, 0);
+  for (let i = 0; i < lengths.length; i++) {
+    const a = line[i]!;
+    const b = line[i + 1]!;
+    if (left <= lengths[i]! + 1e-9 || i === lengths.length - 1) {
+      const k = lengths[i]! > 0 ? Math.min(1, left / lengths[i]!) : 0;
+      const direction = Math.atan2(b[1] - a[1], b[0] - a[0]);
+      return { at: [a[0] + (b[0] - a[0]) * k - Math.sin(direction) * offset, a[1] + (b[1] - a[1]) * k + Math.cos(direction) * offset], direction };
+    }
+    left -= lengths[i]!;
+  }
+  return { at: [line[0]![0], line[0]![1]], direction: 0 };
+}
+
+/** Where each placed object stands, which way it faces, how high, and its outline. @deterministic */
+function placeObjects(project: ProjectSpec, district: District): ObjectPlan[] {
+  const defs = new Map((project.catalog ?? []).map((d) => [d.defId, d]));
+  return (district.objects ?? []).flatMap((placed) => {
+    const def = defs.get(placed.defId);
+    if (!def) return [];
+    const turn = ((placed.rotation ?? 0) * Math.PI) / 180;
+    let position: Point;
+    let heading = turn;
+    let base = 0;
+    if (Array.isArray(placed.at)) position = [placed.at[0], placed.at[1]];
+    else {
+      const along = placed.at;
+      const road = district.roads.find((r) => r.roadId === along.along);
+      const rail = district.rails.find((r) => r.railId === along.along);
+      const line = road?.centerline ?? rail?.centerline ?? [[0, 0], [1, 0]];
+      const where = pointAlong(line, along.t, along.offset ?? 0);
+      position = where.at;
+      // An object's front is its +y; along a line, it faces the way the line runs.
+      heading = where.direction - Math.PI / 2 + turn;
+      if (rail) base = (rail.level === 'elevated' ? VIADUCT_DECK : rail.level === 'underground' ? 0 : BALLAST_TOP) + RAIL_HEIGHT;
+      else if (road) base = ROAD_TOP;
+    }
+    const { min, max } = recipeBounds(def.recipe);
+    const corners: Point[] = [
+      [min[0], min[1]],
+      [max[0], min[1]],
+      [max[0], max[1]],
+      [min[0], max[1]],
+    ];
+    const [c, s] = [Math.cos(heading), Math.sin(heading)];
+    const footprint = corners.map(([x, y]) => [round(position[0] + x * c - y * s), round(position[1] + x * s + y * c)] as Point);
+    return [{ placeId: placed.placeId, defId: placed.defId, name: def.name, position: [round(position[0]), round(position[1])], heading: Math.round(heading * 1e6) / 1e6, elevation: placed.elevation ?? base, footprint }];
+  });
 }
 
 function lineIntersect(p1: Point, d1: Point, p2: Point, d2: Point): Point | null {
@@ -193,5 +267,6 @@ export function compileDistrict(project: ProjectSpec): DistrictPlan | null {
       // Overlaps at junctions are counted once each way: a fair estimate, not a survey.
       roadArea: district.roads.reduce((s, r) => s + polylineLength(r.centerline) * r.width, 0),
     },
+    objects: placeObjects(project, district),
   };
 }

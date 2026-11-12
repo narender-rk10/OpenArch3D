@@ -241,6 +241,17 @@ export function checkDistrict(project: ProjectSpec): DistrictIssue[] {
       }
     }
   });
+  const defs = new Set((project.catalog ?? []).map((d) => d.defId));
+  const lines = new Set([...district.roads.map((r) => r.roadId), ...district.rails.map((r) => r.railId)]);
+  (district.objects ?? []).forEach((placed, i) => {
+    unique(placed.placeId, `objects[${i}].placeId`);
+    if (!defs.has(placed.defId)) {
+      issues.push({ path: at(`objects[${i}].defId`), code: 'DISTRICT_UNKNOWN_OBJECT', message: `Object "${placed.placeId}" uses "${placed.defId}", which is not in the project's catalog.`, hint: `Use one of: ${[...defs].join(', ') || '(none)'}.` });
+    }
+    if (!Array.isArray(placed.at) && !lines.has(placed.at.along)) {
+      issues.push({ path: at(`objects[${i}].at.along`), code: 'DISTRICT_UNKNOWN_LINE', message: `Object "${placed.placeId}" stands along "${placed.at.along}", which is no road or rail line.`, hint: `Use one of: ${[...lines].join(', ')}.` });
+    }
+  });
   for (let a = 0; a < good.length; a++) {
     for (let b = a + 1; b < good.length; b++) {
       if (polygonsOverlap(good[a]!.polygon, good[b]!.polygon)) {

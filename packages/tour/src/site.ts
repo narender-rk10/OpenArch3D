@@ -38,6 +38,8 @@ function siteOf(plan: DistrictPlan, buildingId: string, origin: Point): TourSite
     if (parcel.footprint) for (const [a, b] of ring(parcel.footprint)) boxes.push(edgeBox(local(a), local(b)));
   }
   for (const pier of viaductPiers(plan)) for (const [a, b] of ring(pier)) boxes.push(edgeBox(local(a), local(b)));
+  // Objects standing in the street, such as a parked truck or a kiosk. Those up on a viaduct are out of reach.
+  for (const object of plan.objects) if (object.elevation < 1.5) for (const [a, b] of ring(object.footprint)) boxes.push(edgeBox(local(a), local(b), 0.1));
   // A railway on the ground is fenced along both sides.
   for (const rail of plan.rails) {
     if ((rail.level ?? 'ground') !== 'ground') continue;
@@ -74,5 +76,5 @@ export function buildTourSite(project: ProjectSpec, buildingId: string): { site:
   const plan = compileDistrict(project);
   const building = project.buildings.find((b) => b.buildingId === buildingId);
   if (!plan || !building || !plan.parcels.some((p) => p.buildingId === buildingId)) return null;
-  return { site: siteOf(plan, buildingId, building.origin), scene: buildDistrictScene(plan, project.specId) };
+  return { site: siteOf(plan, buildingId, building.origin), scene: buildDistrictScene(plan, project.specId, project.catalog) };
 }

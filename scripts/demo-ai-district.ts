@@ -1,14 +1,14 @@
 // Dev helper: send one plain-language request to the real chat agent, with the LLM set in .env,
 // and keep what it made. Prints the tools it chose and the result; saves the project's spec.
-//   tsx --env-file-if-exists=.env --conditions=workspace-source scripts/demo-ai-district.ts <outDir> "<request>"
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+//   tsx --env-file-if-exists=.env --conditions=workspace-source scripts/demo-ai-district.ts <outDir> "<request>" [start-spec.json]
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { canonicalJson } from '@openarch3d/spec';
+import { canonicalJson, parseSpec } from '@openarch3d/spec';
 import { ArtifactStore, createMcpServer, FileSpecStore, JobQueue, LOCAL_ORG, llmFromEnv, NoLlm, runAgent } from '@openarch3d/mcp-router';
 
-const [outDir, request] = process.argv.slice(2);
+const [outDir, request, startFrom] = process.argv.slice(2);
 if (!outDir || !request) {
   console.error('usage: demo-ai-district <outDir> "<request>"');
   process.exit(2);
@@ -43,11 +43,16 @@ mcp.callTool = ((params: { name: string; arguments?: Record<string, unknown> }, 
 }) as typeof mcp.callTool;
 
 let specId: string | null = null;
+if (startFrom) {
+  const start = parseSpec(JSON.parse(readFileSync(startFrom, 'utf8')));
+  await specs.putProject(LOCAL_ORG, { spec: start, furniture: {} });
+  specId = start.specId;
+}
 const started = Date.now();
 const result = await runAgent({
   llm,
   mcp,
-  context: { regionNote: 'Region: India. Currency INR.', specId: null, pricingTableId: 'in-sample', parseBriefDefaults: { units: 'metric', constraints: { code: 'NBC2016' } } },
+  context: { regionNote: 'Region: India. Currency INR.', specId, pricingTableId: 'in-sample', parseBriefDefaults: { units: 'metric', constraints: { code: 'NBC2016' } } },
   history: [],
   message: request,
   onEvent: (event) => {

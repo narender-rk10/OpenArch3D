@@ -4,6 +4,7 @@ import { SpecError } from './contracts.js';
 import { isEndpoint, relateSegments, samePoint, segmentLength } from './geometry.js';
 import { compareVersions, migrate } from './migrate.js';
 import { checkDistrict } from './district.js';
+import { checkCatalog } from './objects.js';
 import { buildingSpec, storeyCount } from './project.js';
 import { BuildingSpecSchema, ProjectSpecSchema, type BuildingSpec, type Level, type ProjectSpec } from './schema.js';
 
@@ -470,7 +471,7 @@ function checkProject(project: ProjectSpec): ValidationIssue[] {
       hint: 'Add at least one entry to buildings, or a district with parcels.',
     });
   }
-  issues.push(...checkDistrict(project));
+  issues.push(...checkDistrict(project), ...checkCatalog(project));
   checkUnique(
     project.buildings.map((building, b) => ({ id: building.buildingId, path: `buildings[${b}].buildingId` })),
     'buildingId',
