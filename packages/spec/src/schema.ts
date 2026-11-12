@@ -189,9 +189,10 @@ const metadataShape = z.strictObject({
   brief: z.string(),
   assumptions: z.array(z.string()),
   unresolved: z.array(z.string()),
-  /** F-160: the picture a plan was read from, to show faded under it while it is corrected. */
-  reference: z
-    .strictObject({
+  /** F-160: the pictures a plan was read from, one per floor, to show faded under it while it is corrected. */
+  references: z
+    .array(
+      z.strictObject({
       /** The stored file. */
       src: z.string().min(1),
       levelId: SlugSchema,
@@ -199,7 +200,8 @@ const metadataShape = z.strictObject({
       box: z.tuple([finite, finite, finite, finite]),
       /** The same walls in the plan, metres: west, south, east, north. */
       outline: z.tuple([finite, finite, finite, finite]),
-    })
+      }),
+    )
     .optional(),
 });
 const siteShape = z.strictObject({

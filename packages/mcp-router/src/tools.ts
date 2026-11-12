@@ -26,6 +26,7 @@ import {
   ZoneSchema,
   type BuildingSpec,
   type ProjectSpec,
+  type Opening,
   type Wall,
   type Issue,
   type JsonPatchOp,
@@ -186,6 +187,8 @@ const BriefRoomSchema = z.strictObject({
 /** What a model may say about a brief. It has no field for a coordinate, so it cannot place walls. */
 /** A one-storey plan read off a picture with dimensions: each room's rectangle, its doors and windows. */
 const TraceSchema = z.strictObject({
+  level: z.number().int().min(0).optional().describe('Which floor this is: 0 the ground floor'),
+  image: z.number().int().min(0).optional().describe('Which attached picture shows this floor: 0 the first'),
   rooms: z
     .array(
       z.strictObject({
@@ -212,7 +215,7 @@ const TraceSchema = z.strictObject({
 
 export const BriefSchema = z.strictObject({
   rooms: z.array(BriefRoomSchema).min(1),
-  trace: TraceSchema.optional().describe('Only for a picture of a one-storey plan with dimensions: the rooms as rectangles read from them.'),
+  traces: z.array(TraceSchema).optional().describe('Only for pictures of a plan with sizes: one per floor drawn, the rooms as rectangles read from them.'),
   site: z
     .strictObject({
       width: z.number().positive(),
@@ -249,12 +252,15 @@ If pictures are attached, they are a hand sketch, a printed floor plan or a phot
 (from dimension labels, or from the scale or a known room such as a 2.4 m wide bathroom), which rooms touch or open into
 each other, where the entrance and windows are, and how many levels there are. Use the user's words where they differ from
 the picture. Say in assumptions which sizes you read and which you estimated.
-If the picture is a one-storey plan with dimensions, also give trace: every room of rooms as a rectangle in metres, with
-[0, 0] at the building's south-west (bottom-left) corner and y growing up the drawing, measured from the dimension chains
+If the pictures are a plan with dimensions, also give traces: one for every floor drawn, with level (0 for the ground floor) and
+image (which picture shows that floor, 0 for the first; one picture may hold several floors). In each, every room of that floor
+as a rectangle in metres, with [0, 0] at the south-west (bottom-left) corner of the whole building as on the ground floor, the
+same corner on every floor so that stairs and walls stand over each other, and y growing up the drawing, measured from the dimension chains
 and running wall to wall so that rooms touch without gaps or overlaps; each door, as the two rooms it joins or a room and
 "outside", with at: where along that wall it is (0 at the wall's west or south end, 1 at its east or north end); each window,
 by its room, side and at; and imageBox: where the building's outer walls are in the picture, as shares of its width and
-height measured from the top left. A sketch with a few sizes written on it counts: estimate the rest from its proportions.`;
+height measured from the top left. A sketch with a few sizes written on it counts: estimate the rest from its proportions.
+On a building of several floors, put a stair room on every floor, in the same place.`;
 
 /** A picture a user attached, as a data URL. About 6 MB is the most a message carries. */
 const ImagesSchema = z.array(z.string().regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, 'must be a PNG, JPEG or WebP data URL').max(8_000_000)).max(4);
@@ -272,33 +278,57 @@ const DEFAULT_ROOM_AREA = 12;
  * inside it so the compiler matches each room to its program entry. Null when the reading does
  * not hold together; the solver then lays the rooms out instead.
  */
-function traceLevel(answer: z.infer<typeof BriefSchema>, assumptions: string[]) {
-  const trace = answer.trace!;
+function traceLevels(answer: z.infer<typeof BriefSchema>, assumptions: string[]) {
+  const traces = answer.traces ?? [];
+  const count = Math.max(...answer.rooms.map((room) => room.level ?? 0)) + 1;
   const types = new Map(answer.rooms.map((room) => [room.roomId, room]));
-  const rooms = trace.rooms.filter((room) => types.has(room.roomId));
-  if (rooms.length < answer.rooms.length) {
-    assumptions.push('could not read every room off the picture, so the rooms were laid out again');
-    return null;
+  const forLevel = (i: number) => traces.find((t) => (t.level ?? 0) === i);
+  for (let i = 0; i < count; i++) {
+    const trace = forLevel(i);
+    const wanted = answer.rooms.filter((room) => (room.level ?? 0) === i);
+    if (!trace || wanted.some((room) => !trace.rooms.some((r) => r.roomId === room.roomId))) {
+      assumptions.push(`could not read every room of ${i === 0 ? 'the ground floor' : `floor ${i}`} off the pictures, so the rooms were laid out again`);
+      return null;
+    }
+    if (count > 1 && !wanted.some((room) => room.type === 'stair')) {
+      assumptions.push(`the pictures show no stair on ${i === 0 ? 'the ground floor' : `floor ${i}`}, so the rooms were laid out again`);
+      return null;
+    }
   }
+  // One corner for every floor: the building's south-west corner across all of them.
+  const all = traces.flatMap((t) => t.rooms.filter((r) => types.has(r.roomId)));
+  const origin: [number, number] = [Math.min(...all.map((r) => r.x)), Math.min(...all.map((r) => r.y))];
+  const at = (n: number) => Math.round((n + SETBACK) * 1000) / 1000;
+  const shift = (p: Wall['start']): Wall['start'] => [at(p[0]), at(p[1])];
+  const anchors = new Map<string, { area: number; centre: [number, number] }>();
+  const levels: { walls: Wall[]; openings: Opening[]; outline: [number, number, number, number]; imageBox?: { left: number; top: number; right: number; bottom: number }; image: number }[] = [];
   try {
-    const level = buildFromRectangles(
-      { rooms: rooms.map((room) => ({ ...room, label: types.get(room.roomId)!.label, type: types.get(room.roomId)!.type })), doors: trace.doors, windows: trace.windows },
-      LEVEL_HEIGHT,
-    );
-    // The builder moved the plan to start at [0, 0]; move the rooms with it, and set them in from the site edge.
-    const minX = Math.min(...rooms.map((r) => r.x));
-    const minY = Math.min(...rooms.map((r) => r.y));
-    const shift = (w: Wall['start']): Wall['start'] => [Math.round((w[0] + SETBACK) * 1000) / 1000, Math.round((w[1] + SETBACK) * 1000) / 1000];
-    const walls = level.walls.map((wall) => ({ ...wall, start: shift(wall.start), end: shift(wall.end) }));
-    const anchors = new Map(
-      rooms.map((r) => [r.roomId, { area: Math.round(r.width * r.depth * 100) / 100, centre: [Math.round((r.x - minX + r.width / 2 + SETBACK) * 1000) / 1000, Math.round((r.y - minY + r.depth / 2 + SETBACK) * 1000) / 1000] as [number, number] }]),
-    );
-    assumptions.push(`drew the plan as read from the picture: ${level.width} × ${level.depth} m`, ...level.notes);
-    return { walls, openings: level.openings, width: level.width, depth: level.depth, anchors };
+    for (let i = 0; i < count; i++) {
+      const trace = forLevel(i)!;
+      const rooms = trace.rooms.filter((room) => types.has(room.roomId) && (types.get(room.roomId)!.level ?? 0) === i);
+      const built = buildFromRectangles(
+        { rooms: rooms.map((room) => ({ ...room, label: types.get(room.roomId)!.label, type: types.get(room.roomId)!.type })), doors: trace.doors, windows: trace.windows },
+        LEVEL_HEIGHT,
+        i === 0 ? '' : `l${i}-`,
+        origin,
+      );
+      for (const r of rooms) anchors.set(r.roomId, { area: Math.round(r.width * r.depth * 100) / 100, centre: [at(r.x - origin[0] + r.width / 2), at(r.y - origin[1] + r.depth / 2)] });
+      levels.push({
+        walls: built.walls.map((wall) => ({ ...wall, start: shift(wall.start), end: shift(wall.end) })),
+        openings: built.openings,
+        outline: [at(built.x0), at(built.y0), at(built.width), at(built.depth)],
+        ...(trace.imageBox ? { imageBox: trace.imageBox } : {}),
+        image: trace.image ?? 0,
+      });
+      assumptions.push(`drew ${i === 0 ? 'the ground floor' : `floor ${i}`} as read from the picture: ${Math.round((built.width - built.x0) * 100) / 100} × ${Math.round((built.depth - built.y0) * 100) / 100} m`, ...built.notes);
+    }
   } catch (error) {
-    assumptions.push(`the plan in the picture did not hold together (${(error as Error).message}), so the rooms were laid out again`);
+    assumptions.push(`the plan in the pictures did not hold together (${(error as Error).message}), so the rooms were laid out again`);
     return null;
   }
+  const width = Math.max(...levels.map((l) => l.outline[2])) - SETBACK;
+  const depth = Math.max(...levels.map((l) => l.outline[3])) - SETBACK;
+  return { levels, width, depth, anchors };
 }
 
 async function parseBrief(input: { brief: string; units?: 'metric' | 'imperial' | undefined; constraints?: Record<string, unknown> | undefined; images?: string[] | undefined }, ctx: ToolContext) {
@@ -307,7 +337,7 @@ async function parseBrief(input: { brief: string; units?: 'metric' | 'imperial' 
   const assumptions = [...answer.assumptions];
   const unresolved = [...answer.unresolved];
   // A measured plan is drawn as read, not laid out again: its rooms, doors and windows where the picture has them.
-  const traced = answer.trace && !answer.rooms.some((room) => (room.level ?? 0) > 0) ? traceLevel(answer, assumptions) : null;
+  const traced = answer.traces?.length ? traceLevels(answer, assumptions) : null;
   const hasArea = answer.rooms.some((room) => room.targetArea !== undefined || room.minArea !== undefined);
   // Checked in code, because a model can quietly guess a number the user never gave.
   if (!STATES_AREA.test(input.brief) && !unresolved.includes('area not specified')) unresolved.push('area not specified');
@@ -359,14 +389,22 @@ async function parseBrief(input: { brief: string; units?: 'metric' | 'imperial' 
     metadata: { brief: input.brief, assumptions, unresolved },
   };
   if (traced) {
-    // Keep the picture with the plan, to show faded under it while it is corrected.
-    const box = answer.trace?.imageBox;
-    const picture = input.images?.[0];
-    if (box && picture && box.right > box.left && box.bottom > box.top) {
-      const stored = ctx.artifacts.put(ctx.orgId, spec.specId, `reference.${picture.startsWith('data:image/png') ? 'png' : 'jpg'}`, Buffer.from(picture.slice(picture.indexOf(',') + 1), 'base64'), 365 * 24 * 3600);
-      spec.metadata.reference = { src: stored.relative, levelId: 'ground', box: [box.left, box.top, box.right, box.bottom], outline: [SETBACK, SETBACK, SETBACK + traced.width, SETBACK + traced.depth] };
-    }
-    spec.levels[0] = { ...spec.levels[0]!, walls: traced.walls, openings: traced.openings };
+    // Keep each floor's picture with the plan, to show faded under it while it is corrected.
+    const references: NonNullable<BuildingSpec['metadata']['references']> = [];
+    const stored = new Map<number, string>();
+    traced.levels.forEach((level, i) => {
+      const box = level.imageBox;
+      const picture = input.images?.[level.image];
+      if (!box || !picture || box.right <= box.left || box.bottom <= box.top) return;
+      if (!stored.has(level.image)) {
+        stored.set(level.image, ctx.artifacts.put(ctx.orgId, spec.specId, `reference-${level.image + 1}.${picture.startsWith('data:image/png') ? 'png' : 'jpg'}`, Buffer.from(picture.slice(picture.indexOf(',') + 1), 'base64'), 365 * 24 * 3600).relative);
+      }
+      references.push({ src: stored.get(level.image)!, levelId: spec.levels[i]!.levelId, box: [box.left, box.top, box.right, box.bottom], outline: level.outline });
+    });
+    if (references.length > 0) spec.metadata.references = references;
+    traced.levels.forEach((level, i) => {
+      spec.levels[i] = { ...spec.levels[i]!, walls: level.walls, openings: level.openings };
+    });
     spec.site = { ...spec.site, width: traced.width + SETBACK * 2, depth: traced.depth + SETBACK * 2 };
     spec.program.rooms = spec.program.rooms.map((room) => {
       const at = traced.anchors.get(room.roomId);

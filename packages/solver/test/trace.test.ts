@@ -85,6 +85,17 @@ describe('F-160 a plan read off a picture', () => {
     expect(built.notes).toContain('added a window to Living, which the drawing showed without one');
   });
 
+  it('splits walls that would cross in a +, so the plan compiles', () => {
+    const quarter = (id: string, x: number, y: number) => ({ roomId: id, label: id, type: 'bedroom' as const, x, y, width: 4, depth: 4 });
+    const built = buildFromRectangles({ rooms: [quarter('a', 0, 0), quarter('b', 4, 0), quarter('c', 0, 4), quarter('d', 4, 4)], doors: [], windows: [] }, 2.7);
+    const inner = built.walls.filter((w) => w.type === 'interior');
+    // The east-west wall runs through; the north-south one stops at it from each side.
+    expect(inner).toHaveLength(3);
+    const spec = { ...twoBed() };
+    const layouts = compilePlan({ ...spec, levels: [{ ...spec.levels[0]!, walls: built.walls, openings: [] }], program: { rooms: ['a', 'b', 'c', 'd'].map((id) => ({ roomId: id, label: id, type: 'bedroom' as const })) } });
+    expect(layouts[0]!.rooms).toHaveLength(4);
+  });
+
   it('refuses rooms that overlap, saying which, and notes a door it cannot place', () => {
     const plan: TracedPlan = {
       rooms: [

@@ -860,12 +860,8 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     if (!project?.specId) return c.json({ levels: null });
     const current = await specs.get(orgId, project.specId);
     if (!current || current.spec.levels.some((level) => level.walls.length === 0)) return c.json({ levels: null });
-    const reference = current.spec.metadata.reference;
-    return c.json({
-      levels: editorView(current.spec),
-      spec: current.spec,
-      ...(reference ? { reference: { url: deps.artifacts.signedUrl(reference.src).url, levelId: reference.levelId, box: reference.box, outline: reference.outline } } : {}),
-    });
+    const references = (current.spec.metadata.references ?? []).map((r) => ({ url: deps.artifacts.signedUrl(r.src).url, levelId: r.levelId, box: r.box, outline: r.outline }));
+    return c.json({ levels: editorView(current.spec), spec: current.spec, ...(references.length > 0 ? { references } : {}) });
   });
 
   auth.post('/projects/:id/edit', async (c) => {

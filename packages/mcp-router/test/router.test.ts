@@ -856,6 +856,62 @@ describe('a live local gateway', () => {
   });
 });
 
+describe('F-160 plans read off pictures', () => {
+  it('draws every floor of a two-storey plan as read, stairs over each other, each with its own picture', async () => {
+    const answer = {
+      rooms: [
+        { roomId: 'living', label: 'Living', type: 'living', level: 0, targetArea: 30 },
+        { roomId: 'kitchen', label: 'Kitchen', type: 'kitchen', level: 0, targetArea: 15 },
+        { roomId: 'stair-g', label: 'Stair', type: 'stair', level: 0 },
+        { roomId: 'bed-1', label: 'Bedroom 1', type: 'bedroom', level: 1, targetArea: 15 },
+        { roomId: 'bath', label: 'Bathroom', type: 'bathroom', level: 1, targetArea: 6 },
+        { roomId: 'stair-1', label: 'Stair', type: 'stair', level: 1 },
+      ],
+      assumptions: [],
+      unresolved: [],
+      traces: [
+        {
+          level: 0,
+          image: 0,
+          imageBox: { left: 0.1, top: 0.1, right: 0.9, bottom: 0.9 },
+          rooms: [
+            { roomId: 'living', x: 0, y: 0, width: 6, depth: 5 },
+            { roomId: 'kitchen', x: 6, y: 0, width: 4, depth: 5 },
+            { roomId: 'stair-g', x: 6, y: 5, width: 4, depth: 3 },
+          ],
+          doors: [{ between: ['living', 'outside'], at: 0.3 }, { between: ['living', 'kitchen'] }, { between: ['kitchen', 'stair-g'] }],
+          windows: [],
+        },
+        {
+          level: 1,
+          image: 1,
+          imageBox: { left: 0.2, top: 0.2, right: 0.8, bottom: 0.8 },
+          rooms: [
+            { roomId: 'bed-1', x: 0, y: 0, width: 6, depth: 5 },
+            { roomId: 'bath', x: 6, y: 0, width: 4, depth: 5 },
+            { roomId: 'stair-1', x: 6, y: 5, width: 4, depth: 3 },
+          ],
+          doors: [{ between: ['bed-1', 'bath'] }, { between: ['bath', 'stair-1'] }],
+          windows: [],
+        },
+      ],
+    };
+    const ctx = context({ complete: async () => JSON.stringify(answer) });
+    const pictures = ['data:image/jpeg;base64,/9j/AAAA', 'data:image/jpeg;base64,/9j/BBBB'];
+    const out = await value('parse_brief', { brief: 'this two-storey house', images: pictures }, ctx);
+    const [ground, upper] = out.spec.levels;
+    expect(ground.walls.length).toBeGreaterThan(4);
+    expect(upper.walls.length).toBeGreaterThan(4);
+    expect(upper.walls.every((w: { wallId: string }) => w.wallId.startsWith('l1-'))).toBe(true);
+    expect(out.spec.program.rooms.find((r: { roomId: string }) => r.roomId === 'stair-1').anchor).toEqual(out.spec.program.rooms.find((r: { roomId: string }) => r.roomId === 'stair-g').anchor);
+    const refs = out.spec.metadata.references;
+    expect(refs.map((r: { levelId: string }) => r.levelId)).toEqual(['ground', 'level-1']);
+    expect(refs[0].src).not.toBe(refs[1].src);
+    expect(out.assumptions.join(' ')).toMatch(/drew floor 1 as read from the picture/);
+    await value('compile_plan', { specId: out.specId }, ctx);
+  });
+});
+
 describe('F-170 make_object', () => {
   const train = {
     name: 'Metro Train',

@@ -22,9 +22,12 @@ export interface TracedPlan {
 export interface TracedLevel {
   walls: Wall[];
   openings: Opening[];
-  /** Footprint size, for the site. */
+  /** How far the floor reaches from the origin, for the site. */
   width: number;
   depth: number;
+  /** Where the floor starts, from the origin: an upper floor can be smaller than the one below. */
+  x0: number;
+  y0: number;
   /** What could not be drawn as read, in words. */
   notes: string[];
 }
@@ -56,12 +59,12 @@ interface Run {
  * is one wall, so T and X joints form as in any plan. Throws, in words, on rooms that overlap.
  * @deterministic
  */
-export function buildFromRectangles(plan: TracedPlan, levelHeight: number, prefix = ''): TracedLevel {
+export function buildFromRectangles(plan: TracedPlan, levelHeight: number, prefix = '', origin?: readonly [number, number]): TracedLevel {
   const notes: string[] = [];
   const rects: Rect[] = plan.rooms.map((room) => ({ id: room.roomId, x0: snap(room.x), y0: snap(room.y), x1: snap(room.x + room.width), y1: snap(room.y + room.depth) }));
-  // Shift so the building starts at [0, 0].
-  const minX = Math.min(...rects.map((r) => r.x0));
-  const minY = Math.min(...rects.map((r) => r.y0));
+  // Shift so the building starts at [0, 0]; floors of one building share the ground floor's corner.
+  const minX = origin ? snap(origin[0]) : Math.min(...rects.map((r) => r.x0));
+  const minY = origin ? snap(origin[1]) : Math.min(...rects.map((r) => r.y0));
   for (const r of rects) {
     r.x0 = r3(r.x0 - minX);
     r.x1 = r3(r.x1 - minX);
@@ -102,6 +105,21 @@ export function buildFromRectangles(plan: TracedPlan, levelHeight: number, prefi
       }
       if (open) runs.push(open);
     }
+  }
+
+  // Two walls may not cross in the middle of both. Split the north-south one where an east-west one
+  // crosses it, so each crossing is two T-joints, as a wall solver expects.
+  for (let i = 0; i < runs.length; i++) {
+    const v = runs[i]!;
+    if (v.axis !== 'v') continue;
+    const crossings = runs
+      .filter((h) => h.axis === 'h' && h.from < v.at - 1e-9 && h.to > v.at + 1e-9 && h.at > v.from + 1e-9 && h.at < v.to - 1e-9)
+      .map((h) => h.at)
+      .sort((a, b) => a - b);
+    if (crossings.length === 0) continue;
+    const points = [v.from, ...crossings, v.to];
+    runs.splice(i, 1, ...points.slice(1).map((to, k) => ({ ...v, from: points[k]!, to })));
+    i += points.length - 2;
   }
 
   const walls: Wall[] = runs.map((run, i) => {
@@ -194,5 +212,13 @@ export function buildFromRectangles(plan: TracedPlan, levelHeight: number, prefi
     const centre = placeOn(clear[0], clear[1], w, at);
     openings.push({ openingId: `${prefix}window-${i + 1}`, kind: 'window', wallId: walls[stretch.wall]!.wallId, offset: r3(centre - w / 2 - run.from), width: r3(w), height: WINDOW_HEIGHT, sillHeight: SILL });
   });
-  return { walls, openings, width: r3(Math.max(...rects.map((r) => r.x1))), depth: r3(Math.max(...rects.map((r) => r.y1))), notes };
+  return {
+    walls,
+    openings,
+    width: r3(Math.max(...rects.map((r) => r.x1))),
+    depth: r3(Math.max(...rects.map((r) => r.y1))),
+    x0: r3(Math.min(...rects.map((r) => r.x0))),
+    y0: r3(Math.min(...rects.map((r) => r.y0))),
+    notes,
+  };
 }

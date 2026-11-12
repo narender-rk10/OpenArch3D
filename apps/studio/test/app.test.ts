@@ -699,10 +699,10 @@ describe('F-144 F-148 F-149 marketing, hand edits and sharing', () => {
     const { spec } = await (await mediaApp.request(`/api/projects/${projectId}/editor`, get())).json();
     const stored = artifacts.put('org-test', spec.specId, 'reference.jpg', Buffer.from([0xff, 0xd8, 0xff]));
     const reference = { src: stored.relative, levelId: spec.levels[0].levelId, box: [0.1, 0.1, 0.9, 0.9], outline: [1, 1, 11, 10] };
-    expect((await mediaApp.request(`/api/projects/${projectId}/edit`, json({ restore: { ...spec, metadata: { ...spec.metadata, reference } } }))).status).toBe(200);
+    expect((await mediaApp.request(`/api/projects/${projectId}/edit`, json({ restore: { ...spec, metadata: { ...spec.metadata, references: [reference] } } }))).status).toBe(200);
     const view = await (await mediaApp.request(`/api/projects/${projectId}/editor`, get())).json();
-    expect(view.reference).toMatchObject({ levelId: spec.levels[0].levelId, box: [0.1, 0.1, 0.9, 0.9], outline: [1, 1, 11, 10] });
-    expect(view.reference.url).toContain('reference.jpg');
+    expect(view.references[0]).toMatchObject({ levelId: spec.levels[0].levelId, box: [0.1, 0.1, 0.9, 0.9], outline: [1, 1, 11, 10] });
+    expect(view.references[0].url).toContain('reference.jpg');
     expect((await mediaApp.request(`/api/projects/${projectId}/edit`, json({ restore: spec }))).status).toBe(200);
   });
 
