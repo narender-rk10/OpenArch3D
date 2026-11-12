@@ -10,7 +10,7 @@ import { compilePlan, openingSides, storeyLayouts } from '@openarch3d/compiler-2
 import { buildingSpec, parseSpec } from '@openarch3d/spec';
 import { buildBundle, tourHtml } from './build-tour.js';
 
-const [fixture, outDir, floorArg = '12'] = process.argv.slice(2);
+const [fixture, outDir, floorArg = '12', mode = 'walk'] = process.argv.slice(2);
 if (!fixture || !outDir) {
   console.error('usage: demo-district-walk <fixture> <outDir> [floor]');
   process.exit(2);
@@ -95,6 +95,28 @@ await send('Page.enable');
 try {
   if (!(await waitFor('window.tourEvents && window.tourEvents.ready >= 1', 240000))) throw new Error(`The tour did not load: ${problems.join(' | ')}`);
   const origin = project.buildings[0]!.origin;
+  if (mode === 'views') {
+    // Street-level views of the district, from district coordinates: where to stand and what to face.
+    const local = (x: number, y: number) => [x - origin[0], y - origin[1]];
+    const district = project.district!;
+    const avenue = district.roads.find((r) => r.kind === 'avenue')!;
+    const ay = avenue.centerline[0]![1];
+    const rail = district.rails.find((r) => r.kind === 'rail');
+    const views: [string, number[], number[], number][] = [
+      ['metro-along-avenue', [150, ay - avenue.width / 2 + 1.5], [400, ay + 2], 0.28],
+      ['metro-from-the-north', [330, ay + avenue.width / 2 - 1.5], [180, ay - 4], 0.3],
+      ['metro-under-viaduct', [60, ay - 4], [260, ay + 3], 0.42],
+      ...(rail ? ([['railway', [140, rail.centerline[0]![1] - 9], [260, rail.centerline[0]![1] + 2], 0.02]] as [string, number[], number[], number][]) : []),
+      ['tower-from-east-street', [262, 175], [287 + 12, 190 + 7], 0.45],
+    ];
+    for (const [name, at, look, tilt] of views) {
+      const from = local(at[0]!, at[1]!);
+      const to = local(look[0]!, look[1]!);
+      await evaluate(`window.tour.moveTo(${from[0]}, ${from[1]}, ${faceTo(from, to)}, ${tilt})`);
+      await shoot(name);
+    }
+    process.exitCode = 0;
+  } else {
   // 1. On Central Avenue under the metro, looking across at the tower.
   const avenue = [270 - origin[0] - 12, 150 - origin[1] + 11];
   const tower = [12, 7];
@@ -136,6 +158,7 @@ try {
   const living = centre(flat.polygon as [number, number][]);
   await evaluate(`window.tour.moveTo(${living[0]}, ${living[1]}, ${faceTo(living, [living[0], living[1] - 3])})`);
   await shoot('5-flat');
+  }
 } finally {
   if (problems.length) console.log('page problems:', problems.slice(0, 5));
   ws.close();

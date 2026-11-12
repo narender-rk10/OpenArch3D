@@ -104,7 +104,7 @@ export interface Tour {
   pause(): void;
   seek(time: number): void;
   /** Place the player directly, such as when a host page links to a room. */
-  moveTo(x: number, y: number, yaw?: number): void;
+  moveTo(x: number, y: number, yaw?: number, pitch?: number): void;
   applySwatch(roomId: string, surface: Surface, materialId: string): void;
   /** A path-traced photo of the current view. The walkthrough pauses while it is taken. */
   photo(opts?: PhotoOptions): Promise<Blob>;
@@ -1162,10 +1162,11 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     seek(time) {
       if (segments.length > 0) guidedTime = Math.max(0, Math.min(guidedDuration, time));
     },
-    moveTo(x, y, nextYaw) {
+    moveTo(x, y, nextYaw, nextPitch) {
       position[0] = x;
       position[1] = y;
       if (nextYaw !== undefined) yaw = nextYaw;
+      if (nextPitch !== undefined) pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, nextPitch));
     },
     applySwatch,
     photo,
