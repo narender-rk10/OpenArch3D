@@ -144,6 +144,8 @@ export function withBuilding(project: ProjectSpec, spec: BuildingSpec): ProjectS
     metadata: spec.metadata,
     ...(spec.render !== undefined ? { render: spec.render } : {}),
     buildings,
+    // A building's spec knows nothing of the district round it, so it is kept from the project.
+    ...(project.district !== undefined ? { district: project.district } : {}),
   };
 }
 

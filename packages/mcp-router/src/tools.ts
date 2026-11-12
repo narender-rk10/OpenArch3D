@@ -1,6 +1,6 @@
 import { defaultFurnishing, localItem, search, type CatalogItem } from '@openarch3d/assets';
-import { areaSchedule, compilePlan as compileLayouts, dimension, renderLevelSVG, toDXF, type Layout2D } from '@openarch3d/compiler-2d';
-import { addFurniture, buildBuilding, exportGLB, extractColliders, placeFurniture, sceneStats, type SceneGraph } from '@openarch3d/compiler-3d';
+import { areaSchedule, compileDistrict, compilePlan as compileLayouts, dimension, renderDistrictSVG, renderLevelSVG, toDXF, type Layout2D } from '@openarch3d/compiler-2d';
+import { addFurniture, buildBuilding, buildDistrictScene, exportGLB, extractColliders, placeFurniture, sceneStats, type SceneGraph } from '@openarch3d/compiler-3d';
 import { buildClientDeck, buildDrawingSet, buildSpecBook, costSummary, drawingSetPaper, PRICING_TABLES } from '@openarch3d/compiler-pdf';
 import { buildVideoManifest, copyProblems, isAdTemplate, planAd, VIDEO_TEMPLATES, type MarketingCopy, type MediaEngine, type VideoAspect, type VideoSegment } from '@openarch3d/media';
 import { failedVerdict, judgePreview, PRESET_GPU_SECONDS, type RenderCamera, type RenderClient, type Verdict } from '@openarch3d/render-client';
@@ -16,7 +16,9 @@ import {
   SpecError,
   SPEC_VERSION,
   validateBuilding,
+  validateSpec,
   type BuildingSpec,
+  type ProjectSpec,
   type Issue,
   type JsonPatchOp,
   type RoomProgram,
@@ -485,7 +487,51 @@ async function pathTracedRender(ctx: ToolContext, input: { specId?: string; room
   return job;
 }
 
-/** F-090: the final list, plus create_marketing (F-144). Do not add a tool without a design doc. */
+/** A project with nothing in it yet, for a district drawn from scratch. */
+function emptyProject(): ProjectSpec {
+  return {
+    version: SPEC_VERSION,
+    specId: newId(),
+    units: 'metric',
+    site: { width: 100, depth: 100, setbacks: { n: 0, s: 0, e: 0, w: 0 }, orientation: 0 },
+    buildings: [],
+    constraints: {},
+    metadata: { brief: '', assumptions: [], unresolved: [] },
+  };
+}
+
+/** F-155: create or change a project's district, check it, keep it, and draw it. */
+async function editDistrict(input: { specId?: string | undefined; patch: JsonPatchOp[] }, ctx: ToolContext) {
+  const stored = input.specId ? await ctx.specs.getProject(ctx.orgId, input.specId) : undefined;
+  if (input.specId && !stored) throw new SpecError('SPEC_INVALID', `No project "${input.specId}".`, { hint: 'Leave out specId to start a new one.' });
+  const next = applyOps(stored?.spec ?? emptyProject(), input.patch);
+  // A district with no designed building yet: the site is the district's extent.
+  if (next.district && next.buildings.length === 0 && next.district.boundary?.length >= 3) {
+    const xs = next.district.boundary.map((p) => p[0]);
+    const ys = next.district.boundary.map((p) => p[1]);
+    next.site = { ...next.site, width: Math.max(...xs) - Math.min(...xs) || 1, depth: Math.max(...ys) - Math.min(...ys) || 1 };
+  }
+  const checked = validateSpec(next);
+  if (!checked.spec) {
+    const first = checked.issues[0]!;
+    const more = checked.issues.length > 1 ? ` (and ${checked.issues.length - 1} more)` : '';
+    throw new SpecError('SPEC_INVALID', `${first.path}: ${first.message}${more}`, { ...(first.hint ? { hint: first.hint } : {}) });
+  }
+  const project = checked.spec;
+  await ctx.specs.putProject(ctx.orgId, { spec: project, furniture: stored?.furniture ?? {} });
+  const plan = compileDistrict(project);
+  if (!plan) return { specId: project.specId, parcels: [] };
+  const glb = await exportGLB(buildDistrictScene(plan, project.specId), { draco: false, embedTextures: 'auto' });
+  return {
+    specId: project.specId,
+    totals: plan.totals,
+    parcels: plan.parcels.map((p) => ({ parcelId: p.parcelId, zone: p.zone, area: Math.round(p.area), floors: p.floors, fsi: Math.round(p.fsi * 100) / 100 })),
+    masterPlanUrl: ctx.artifacts.put(ctx.orgId, project.specId, 'masterplan.svg', renderDistrictSVG(plan)).url,
+    modelUrl: ctx.artifacts.put(ctx.orgId, project.specId, 'district.glb', glb.bytes).url,
+  };
+}
+
+/** F-090: the final list, plus create_marketing (F-144) and edit_district (F-155). Do not add a tool without a design doc. */
 export const TOOLS: Record<string, ToolDefinition> = {
   parse_brief: {
     description: 'Turn a natural-language brief into a BuildingSpec draft, with the assumptions made and any open question. Returns no geometry yet.',
@@ -821,6 +867,19 @@ export const TOOLS: Record<string, ToolDefinition> = {
     async run(input, ctx) {
       return { spec: (await record(ctx, { specId: input.specId })).spec };
     },
+  },
+  edit_district: {
+    description:
+      'Township or city block: JSON Patch on /district {name, boundary, roads, rails, parcels}, metres. Returns FSI, a master plan and a 3D model.',
+    input: z.object({ specId: z.string().optional(), patch: z.array(PatchOpSchema).min(1) }),
+    output: z.object({
+      specId: z.string(),
+      totals: z.record(z.string(), z.number()).optional(),
+      parcels: z.array(z.object({ parcelId: z.string(), zone: z.string(), area: z.number(), floors: z.number(), fsi: z.number() })),
+      masterPlanUrl: z.string().optional(),
+      modelUrl: z.string().optional(),
+    }),
+    run: (input, ctx) => editDistrict(input as { specId?: string; patch: JsonPatchOp[] }, ctx),
   },
   update_spec: {
     description: 'Change a spec with RFC 6902 JSON Patch, validated before saving. Wall paint: /decor/wallColors/<wallId> = {a,b} hex; add /decor first if absent.',

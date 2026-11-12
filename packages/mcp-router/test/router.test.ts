@@ -126,11 +126,12 @@ describe('a large home', () => {
 });
 
 describe('F-090 tool registry', () => {
-  it('keeps the tool list flat: 13 tools plus get_spec and update_spec', () => {
+  it('keeps the tool list flat: 14 tools plus get_spec and update_spec', () => {
     expect(Object.keys(TOOLS).sort()).toEqual(
       [
         'parse_brief', 'check_feasibility', 'compile_plan', 'fix_plan', 'build_3d', 'furnish_room', 'export_pdf',
         'create_tour', 'queue_render', 'get_render', 'compose_video', 'create_marketing', 'create_pictures', 'open_in_editor', 'get_spec', 'update_spec',
+        'edit_district',
       ].sort(),
     );
   });
@@ -184,10 +185,10 @@ describe('over MCP', () => {
     return { client, server };
   };
 
-  it('lists all 16 tools with input and output schemas', async () => {
+  it('lists all 17 tools with input and output schemas', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(16);
+    expect(tools).toHaveLength(17);
     for (const tool of tools) {
       expect(tool.description, tool.name).toBeTruthy();
       expect(tool.inputSchema.type, tool.name).toBe('object');
@@ -667,7 +668,7 @@ describe('over HTTP', () => {
   it('a real MCP client with the token can call a tool', async () => {
     const client = new Client({ name: 'test', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${TOKEN}` } } }));
-    expect((await client.listTools()).tools).toHaveLength(16);
+    expect((await client.listTools()).tools).toHaveLength(17);
     const result = await client.callTool({ name: 'compile_plan', arguments: { spec: load('01-studio-40m2') } });
     expect(result.isError).toBeFalsy();
     await client.close();
@@ -852,5 +853,41 @@ describe('a live local gateway', () => {
     const parsed = await value('parse_brief', { brief: BRIEF }, context(llm));
     expect(parsed.spec.program.rooms).toHaveLength(6);
     await new Promise<void>((done) => gateway.close(() => done()));
+  });
+});
+
+describe('F-155 edit_district', () => {
+  const district = () => JSON.parse(readFileSync(join(EXAMPLES, '07-township', 'spec.json'), 'utf8')).district;
+
+  it('starts a project from a district, keeps it, and draws a master plan and a model', async () => {
+    const ctx = context();
+    const out = await value('edit_district', { patch: [{ op: 'add', path: '/district', value: district() }] }, ctx);
+    expect(out.parcels).toHaveLength(7);
+    expect(out.totals.fsi).toBeGreaterThan(1);
+    expect(out.masterPlanUrl).toContain('masterplan.svg');
+    expect(out.modelUrl).toContain('district.glb');
+    const stored = await ctx.specs.getProject('org-a', out.specId);
+    expect(stored!.spec.district!.name).toBe('Riverside Township');
+    expect(stored!.spec.site).toMatchObject({ width: 400, depth: 300 });
+  });
+
+  it('changes a parcel by patch, and refuses a plot on a road with the reason', async () => {
+    const ctx = context();
+    const { specId } = await value('edit_district', { patch: [{ op: 'add', path: '/district', value: district() }] }, ctx);
+    const taller = await value('edit_district', { specId, patch: [{ op: 'replace', path: '/district/parcels/0/massing/floors', value: 30 }] }, ctx);
+    expect(taller.parcels[0].floors).toBe(30);
+    const error = await failure('edit_district', { specId, patch: [{ op: 'replace', path: '/district/parcels/0/polygon/1/0', value: 128 }] }, ctx);
+    expect(error.message).toMatch(/into road "west-street"/);
+    expect((await ctx.specs.getProject('org-a', specId))!.spec.district!.parcels[0]!.massing!.floors).toBe(30);
+  });
+
+  it('a district survives saving a building of the same project', async () => {
+    const ctx = context();
+    const home = parseSpec(JSON.parse(readFileSync(join(EXAMPLES, '03-2br-90m2', 'spec.json'), 'utf8')));
+    await ctx.specs.putProject('org-a', { spec: home, furniture: {} });
+    await value('edit_district', { specId: home.specId, patch: [{ op: 'add', path: '/district', value: district() }] }, ctx);
+    const record = (await ctx.specs.get('org-a', home.specId))!;
+    await ctx.specs.put('org-a', record);
+    expect((await ctx.specs.getProject('org-a', home.specId))!.spec.district!.parcels).toHaveLength(7);
   });
 });

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   ArtifactStore,
   createMcpServer,
+  LOCAL_ORG,
   describePlan,
   FileSpecStore,
   JobQueue,
@@ -107,6 +108,20 @@ beforeEach(async () => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('the model picks tools from MCP', () => {
+  it('draws a district from chat with no plan yet, and that starts the project (F-155)', async () => {
+    const district = JSON.parse(readFileSync(join(EXAMPLES, '07-township', 'spec.json'), 'utf8')).district;
+    const llm = new ScriptedChat([
+      () => call('edit_district', { patch: [{ op: 'add', path: '/district', value: district }] }),
+      () => call('edit_district', { patch: [{ op: 'replace', path: '/district/parcels/6/massing/floors', value: 25 }] }),
+      () => say('The township is drawn.'),
+    ]);
+    const result = await run(llm, 'a 12 hectare township with towers, a school and two parks');
+    expect(result.tools).toEqual([{ name: 'edit_district', ok: true }, { name: 'edit_district', ok: true }]);
+    expect(result.specId).toBeTruthy();
+    const stored = await specs.getProject(LOCAL_ORG, result.specId!);
+    expect(stored?.spec.district?.parcels[6]?.massing?.floors).toBe(25);
+  });
+
   it('runs a requirement through the tools it chooses, then replies', async () => {
     const llm = new ScriptedChat([
       () => call('parse_brief', { brief: 'a 1 bed flat, 55 m2' }),
@@ -310,7 +325,8 @@ describe('what providers receive', () => {
 
   it('the tool list stays small enough to send every turn', async () => {
     const { tools } = await mcp.listTools();
-    expect(JSON.stringify(toChatTools(tools)).length).toBeLessThan(8000);
+    // About 2,200 tokens. Raised from 8,000 for edit_district (F-155), the first tool above the building.
+    expect(JSON.stringify(toChatTools(tools)).length).toBeLessThan(8500);
   });
 
   it('a failed tool summary keeps the hint', () => {

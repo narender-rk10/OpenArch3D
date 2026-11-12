@@ -47,6 +47,7 @@ const USES_MARKETING_DEFAULTS = new Set(['create_marketing', 'compose_video', 'c
 const HIDDEN_TOOLS = new Set(['open_in_editor']);
 
 /** Writing this by hand gives a schema every provider accepts, unlike the MCP tool's own union. */
+
 const PATCH_PARAMETERS = {
   type: 'object',
   properties: {
@@ -62,6 +63,18 @@ const PATCH_PARAMETERS = {
         },
         required: ['op', 'path'],
       },
+    },
+  },
+  required: ['patch'],
+};
+
+/** The same patch, with no notes: the tool's own description says where the district is. */
+const DISTRICT_PATCH = {
+  type: 'object',
+  properties: {
+    patch: {
+      type: 'array',
+      items: { type: 'object', properties: { op: { type: 'string', enum: ['add', 'remove', 'replace'] }, path: { type: 'string' }, value: {} }, required: ['op', 'path'] },
     },
   },
   required: ['patch'],
@@ -99,7 +112,7 @@ export function toChatTools(tools: { name: string; description?: string | undefi
       function: {
         name: tool.name,
         description: tool.description ?? tool.name,
-        parameters: tool.name === 'update_spec' ? PATCH_PARAMETERS : simplify(tool.inputSchema),
+        parameters: tool.name === 'update_spec' ? PATCH_PARAMETERS : tool.name === 'edit_district' ? DISTRICT_PATCH : simplify(tool.inputSchema),
       },
     }));
 }
@@ -347,17 +360,18 @@ export async function runAgent(opts: {
       if (USES_MARKETING_DEFAULTS.has(call.name)) args = { ...context.marketingDefaults, ...args };
       if (call.name === 'parse_brief') Object.assign(args, context.parseBriefDefaults);
       else if ('specId' in inputs) {
-        if (!specId) {
+        // A district can be drawn before there is any plan: it starts the project.
+        if (specId) args.specId = specId;
+        else if (call.name !== 'edit_district') {
           await answer(false, { error: { code: 'SPEC_INVALID', message: 'This project has no plan yet.', hint: 'Call parse_brief first.' } });
           continue;
         }
-        args.specId = specId;
       }
 
       const result = await mcp.callTool({ name: call.name, arguments: args });
       const value = JSON.parse((result.content as { text: string }[])[0]!.text) as Record<string, unknown>;
       const ok = !result.isError;
-      if (ok && call.name === 'parse_brief') {
+      if (ok && (call.name === 'parse_brief' || (call.name === 'edit_district' && !specId))) {
         specId = value.specId as string;
         await opts.onSpec(specId);
       }
