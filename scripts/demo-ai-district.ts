@@ -55,6 +55,10 @@ const result = await runAgent({
   context: { regionNote: 'Region: India. Currency INR.', specId, pricingTableId: 'in-sample', parseBriefDefaults: { units: 'metric', constraints: { code: 'NBC2016' } } },
   history: [],
   message: request,
+  // IMAGES=a.png,b.jpg attaches pictures to the request, as the studio's chat does.
+  ...(process.env.IMAGES
+    ? { images: process.env.IMAGES.split(',').map((file) => `data:image/${file.toLowerCase().endsWith('.png') ? 'png' : 'jpeg'};base64,${readFileSync(file).toString('base64')}`) }
+    : {}),
   onEvent: (event) => {
     if (event.type === 'tool_end') console.log(`< ${event.name} ${event.ok ? 'ok' : 'failed'} ${JSON.stringify(event.result).slice(0, 400)}`);
   },

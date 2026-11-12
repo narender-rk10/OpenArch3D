@@ -1,0 +1,78 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { compilePlan } from '@openarch3d/compiler-2d';
+import { buildingSpec, parseSpec, polygonArea, type BuildingSpec } from '@openarch3d/spec';
+import { lintPlan } from '@openarch3d/validate';
+import { describe, expect, it } from 'vitest';
+import { buildFromRectangles, type TracedPlan } from '../src/index.js';
+
+const EXAMPLES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples');
+const twoBed = (): BuildingSpec => buildingSpec(parseSpec(JSON.parse(readFileSync(join(EXAMPLES, '03-2br-90m2', 'spec.json'), 'utf8'))));
+
+/** The 2-bed example as a person would read it off its plan: one rectangle a room, wall centre to wall centre. */
+function readOff(spec: BuildingSpec): TracedPlan {
+  const layout = compilePlan(spec)[0]!;
+  // Outside walls, read to their centres: the building's outer face, 0.1 m in.
+  const outer = layout.footprint.flat();
+  const [ox0, ox1] = [Math.min(...outer.map((p) => p[0])) + 0.1, Math.max(...outer.map((p) => p[0])) - 0.1];
+  const [oy0, oy1] = [Math.min(...outer.map((p) => p[1])) + 0.1, Math.max(...outer.map((p) => p[1])) - 0.1];
+  const toCentre = (v: number, low: number, high: number, side: -1 | 1) => {
+    if (side < 0 && v - low < 0.25) return low;
+    if (side > 0 && high - v < 0.25) return high;
+    return Math.round((v + side * 0.05) * 20) / 20;
+  };
+  const rooms = layout.rooms.map((room) => {
+    const xs = room.polygon.map((p) => p[0]);
+    const ys = room.polygon.map((p) => p[1]);
+    // A room's outline is inside its walls; its rectangle on the plan runs to their centres.
+    const [x0, x1] = [toCentre(Math.min(...xs), ox0, ox1, -1), toCentre(Math.max(...xs), ox0, ox1, 1)];
+    const [y0, y1] = [toCentre(Math.min(...ys), oy0, oy1, -1), toCentre(Math.max(...ys), oy0, oy1, 1)];
+    return { roomId: room.roomId, label: room.label, type: room.type, x: x0, y: y0, width: x1 - x0, depth: y1 - y0 };
+  });
+  return {
+    rooms,
+    doors: [
+      { between: ['living', 'outside'] },
+      { between: ['living', 'corridor'] },
+      { between: ['kitchen', 'living'] },
+      { between: ['master', 'corridor'] },
+      { between: ['bathroom', 'corridor'] },
+      { between: ['bedroom-2', 'corridor'] },
+    ],
+    windows: [{ room: 'living', side: 'south' }, { room: 'kitchen', side: 'south' }, { room: 'master', side: 'north' }, { room: 'bedroom-2', side: 'north' }],
+  };
+}
+
+describe('F-160 a plan read off a picture', () => {
+  it('rebuilds the walls, doors and windows of the 2-bed example, and it compiles and passes lint', () => {
+    const spec = twoBed();
+    const traced = buildFromRectangles(readOff(spec), spec.levels[0]!.height);
+    expect(traced.notes).toEqual([]);
+    expect(traced.walls.filter((w) => w.type === 'exterior')).toHaveLength(4);
+    expect(traced.openings.filter((o) => o.kind === 'door')).toHaveLength(6);
+    expect(traced.openings.filter((o) => o.kind === 'window')).toHaveLength(4);
+    const rebuilt: BuildingSpec = { ...spec, levels: [{ ...spec.levels[0]!, walls: traced.walls, openings: traced.openings }] };
+    const layouts = compilePlan(rebuilt);
+    const before = compilePlan(spec)[0]!.rooms;
+    for (const room of before) {
+      const after = layouts[0]!.rooms.find((r) => r.roomId === room.roomId)!;
+      expect(Math.abs(polygonArea(after.polygon) - polygonArea(room.polygon)) / polygonArea(room.polygon)).toBeLessThan(0.01);
+    }
+    expect(lintPlan(layouts, rebuilt).passed).toBe(true);
+  });
+
+  it('refuses rooms that overlap, saying which, and notes a door it cannot place', () => {
+    const plan: TracedPlan = {
+      rooms: [
+        { roomId: 'a', label: 'A', type: 'living', x: 0, y: 0, width: 5, depth: 4 },
+        { roomId: 'b', label: 'B', type: 'bedroom', x: 4, y: 0, width: 4, depth: 4 },
+      ],
+      doors: [],
+      windows: [],
+    };
+    expect(() => buildFromRectangles(plan, 2.7)).toThrow(/Rooms "a" and "b" overlap by 1\.00 × 4\.00 m/);
+    const apart: TracedPlan = { rooms: [plan.rooms[0]!, { ...plan.rooms[1]!, x: 5, y: 3.6 }], doors: [{ between: ['a', 'b'] }], windows: [] };
+    expect(buildFromRectangles(apart, 2.7).notes[0]).toMatch(/door between a and b/);
+  });
+});

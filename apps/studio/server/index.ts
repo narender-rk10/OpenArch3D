@@ -232,7 +232,11 @@ const ImportSchema = z.object({ title: z.string().trim().max(200).optional(), re
 /** A spec file of a large project, such as a tower with many storeys, is well under this. */
 const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 const MAX_IMPORT_ISSUES = 5;
-const MessageSchema = z.object({ text: z.string().trim().min(1).max(20000) });
+/** A message, with up to three pictures: a sketch, a plan or a photo, shrunk in the browser first. */
+const MessageSchema = z.object({
+  text: z.string().trim().min(1).max(20000),
+  images: z.array(z.string().regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/).max(3_000_000)).max(3).optional(),
+});
 const SHARE_SECONDS = 30 * 24 * 3600;
 const SHARE_CACHE_MS = 10 * 60 * 1000;
 const MAX_LOGO_BYTES = 2_000_000;
@@ -625,7 +629,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
       }
       // only what the model will see: a long project no longer means reading its whole chat each time
       earlier = await projects.messages(orgId, project.id, HISTORY_MESSAGES);
-      await projects.addMessage(orgId, project.id, 'user', { text: parsed.data.text });
+      await projects.addMessage(orgId, project.id, 'user', { text: parsed.data.text, ...(parsed.data.images?.length ? { attachments: parsed.data.images.length } : {}) });
     } finally {
       const left = (pendingMessages.get(orgId) ?? 1) - 1;
       if (left > 0) pendingMessages.set(orgId, left);
@@ -669,6 +673,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
           },
           history: earlier.map((m) => ({ role: m.role, text: m.content.text })),
           message: parsed.data.text,
+          ...(parsed.data.images?.length ? { images: parsed.data.images } : {}),
           onSpec: (specId) => projects.setSpec(orgId, project.id, specId),
           onEvent: async (event) => {
             if (event.type === 'tool_start') await send('tool_start', { name: event.name });

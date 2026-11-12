@@ -379,8 +379,24 @@ describe('saved user state', () => {
     await events(await user.request(`/api/projects/${id}/messages`, { json: { text: 'looks good, thanks' } }));
     const last = model.chats.at(-1)!;
     expect(JSON.stringify(last[0])).toContain('Living (living)');
-    expect(last.some((m) => m.role === 'user' && m.content.includes('one bed flat'))).toBe(true);
+    expect(last.some((m) => m.role === 'user' && JSON.stringify(m.content).includes('one bed flat'))).toBe(true);
     expect(last.some((m) => m.role === 'assistant')).toBe(true);
+  });
+
+  it('a message can carry up to three pictures; the model sees them and only their count is kept', async () => {
+    const user = await signedIn();
+    const { id } = await designed(user);
+    const picture = 'data:image/jpeg;base64,/9j/AAAA';
+    await events(await user.request(`/api/projects/${id}/messages`, { json: { text: 'use this sketch', images: [picture] } }));
+    expect(JSON.stringify(model.chats.at(-1)!.at(-1)!.content)).toContain(picture);
+    const saved = (await (await user.request(`/api/projects/${id}`)).json()) as { messages: { role: string; content: { text: string; attachments?: number } }[] };
+    const mine = saved.messages.filter((m) => m.role === 'user').at(-1)!;
+    expect(mine.content).toEqual({ text: 'use this sketch', attachments: 1 });
+    expect(JSON.stringify(saved)).not.toContain('base64');
+    const tooMany = await user.request(`/api/projects/${id}/messages`, { json: { text: 'x', images: [picture, picture, picture, picture] } });
+    expect(tooMany.status).toBe(400);
+    const notAPicture = await user.request(`/api/projects/${id}/messages`, { json: { text: 'x', images: ['data:text/html;base64,PGI+'] } });
+    expect(notAPicture.status).toBe(400);
   });
 
   it('a material chosen in the tour is saved to the spec', async () => {

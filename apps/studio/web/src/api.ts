@@ -14,7 +14,7 @@ export interface ToolNote {
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
-  content: { text: string; tools?: ToolNote[] };
+  content: { text: string; tools?: ToolNote[]; attachments?: number };
 }
 
 export interface Status {
@@ -52,11 +52,11 @@ export type StreamEvent =
   | { event: 'fail'; data: { message: string; hint?: string } };
 
 /** Send a message and read the agent's progress as it happens. */
-export async function sendMessage(projectId: string, text: string, onEvent: (event: StreamEvent) => void): Promise<void> {
+export async function sendMessage(projectId: string, text: string, onEvent: (event: StreamEvent) => void, images: string[] = []): Promise<void> {
   const response = await fetch(`/api/projects/${projectId}/messages`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify(images.length > 0 ? { text, images } : { text }),
   });
   if (!response.ok || !response.body) {
     const data = await response.json().catch(() => null);

@@ -991,3 +991,9 @@ tfoot td {
     animation: none;
   }
 }
+
+/* Pictures waiting to be sent with a chat message. */
+.chat-pictures { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 0; }
+.chat-picture { position: relative; display: inline-block; }
+.chat-picture img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line, #ccc); }
+.chat-picture button { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: #222; color: #fff; cursor: pointer; line-height: 22px; padding: 0; }

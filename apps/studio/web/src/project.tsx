@@ -84,8 +84,45 @@ function AssistantText({ text }: { text: string }) {
   );
 }
 
+/** Pictures go to the model at most this wide or tall, as JPEG: enough to read a plan's labels. */
+const PICTURE_SIDE = 1600;
+const MAX_PICTURES = 3;
+
+/** Shrink a picture in the browser before it is sent. */
+async function shrinkPicture(file: Blob): Promise<string> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, PICTURE_SIDE / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const context = canvas.getContext('2d')!;
+  // A plan drawn on transparent paper reads as black on black without a white page under it.
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas.toDataURL('image/jpeg', 0.85);
+}
+
 function Chat({ project, onPlanChanged, onProject }: { project: Project; onPlanChanged: () => void; onProject: () => void }) {
   const [messages, setMessages] = useState<Message[] | null>(null);
+  const [pictures, setPictures] = useState<string[]>([]);
+  const [pictureError, setPictureError] = useState('');
+  const picker = useRef<HTMLInputElement>(null);
+  const addPictures = useCallback(async (files: Iterable<Blob>) => {
+    setPictureError('');
+    const images = [...files].filter((file) => file.type.startsWith('image/'));
+    try {
+      const shrunk = await Promise.all(images.map(shrinkPicture));
+      setPictures((list) => {
+        const next = [...list, ...shrunk];
+        if (next.length > MAX_PICTURES) setPictureError(`Up to ${MAX_PICTURES} pictures a message.`);
+        return next.slice(0, MAX_PICTURES);
+      });
+    } catch {
+      setPictureError('That picture could not be read. Try a JPEG or PNG.');
+    }
+  }, []);
   const [steps, setSteps] = useState<Step[]>([]);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -94,11 +131,11 @@ function Chat({ project, onPlanChanged, onProject }: { project: Project; onPlanC
   const started = useRef(false);
 
   const send = useCallback(
-    async (message: string) => {
+    async (message: string, images: string[] = []) => {
       setBusy(true);
       setFailure(null);
       setSteps([]);
-      setMessages((list) => [...(list ?? []), { id: `local-${Date.now()}`, role: 'user', content: { text: message } }]);
+      setMessages((list) => [...(list ?? []), { id: `local-${Date.now()}`, role: 'user', content: { text: message, ...(images.length ? { attachments: images.length } : {}) } }]);
       try {
         await sendMessage(project.id, message, ({ event, data }) => {
           if (event === 'tool_start') setSteps((list) => [...list, { name: data.name, state: 'running' }]);
@@ -116,7 +153,7 @@ function Chat({ project, onPlanChanged, onProject }: { project: Project; onPlanC
             setMessages((list) => [...(list ?? []), data]);
           }
           else if (event === 'fail') setFailure(data);
-        });
+        }, images);
       } catch (error) {
         setFailure({ message: (error as Error).message });
       } finally {
@@ -146,10 +183,13 @@ function Chat({ project, onPlanChanged, onProject }: { project: Project; onPlanC
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const message = text.trim();
-    if (!message || busy) return;
+    const typed = text.trim();
+    if ((!typed && pictures.length === 0) || busy) return;
+    const message = typed || 'Here is a picture to work from.';
+    const images = pictures;
     setText('');
-    void send(message);
+    setPictures([]);
+    void send(message, images);
   };
 
   return (
@@ -159,7 +199,10 @@ function Chat({ project, onPlanChanged, onProject }: { project: Project; onPlanC
         {messages?.map((message) => (
           <Fragment key={message.id}>
             {message.content.tools && message.content.tools.length > 0 && <Steps steps={message.content.tools.map((tool) => ({ name: tool.name, state: tool.ok ? 'ok' : 'failed' }))} />}
-            <div className={`message ${message.role}`}>{message.role === 'assistant' ? <AssistantText text={message.content.text} /> : message.content.text}</div>
+            <div className={`message ${message.role}`}>
+              {message.role === 'assistant' ? <AssistantText text={message.content.text} /> : message.content.text}
+              {message.content.attachments ? <span className="muted small"> ({message.content.attachments} picture{message.content.attachments > 1 ? 's' : ''} attached)</span> : null}
+            </div>
           </Fragment>
         ))}
         {steps.length > 0 && <Steps steps={steps} />}
@@ -176,18 +219,53 @@ function Chat({ project, onPlanChanged, onProject }: { project: Project; onPlanC
         )}
         <div ref={end} />
       </div>
-      <form className="chat-form" onSubmit={submit}>
+      {(pictures.length > 0 || pictureError) && (
+        <div className="chat-pictures" aria-label="Pictures to send">
+          {pictures.map((src, i) => (
+            <span className="chat-picture" key={i}>
+              <img src={src} alt={`Picture ${i + 1} to send`} />
+              <button type="button" aria-label={`Remove picture ${i + 1}`} onClick={() => setPictures((list) => list.filter((_, k) => k !== i))}>
+                ×
+              </button>
+            </span>
+          ))}
+          {pictureError && <span className="muted small" role="alert">{pictureError}</span>}
+        </div>
+      )}
+      <form
+        className="chat-form"
+        onSubmit={submit}
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => {
+          e.preventDefault();
+          void addPictures(e.dataTransfer.files);
+        }}
+      >
+        <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden onChange={(e) => {
+          if (e.target.files) void addPictures(e.target.files);
+          e.target.value = '';
+        }} />
+        <button type="button" className="button" title="Attach a sketch, a floor plan or a photo" aria-label="Attach a picture" disabled={busy || pictures.length >= MAX_PICTURES} onClick={() => picker.current?.click()}>
+          +
+        </button>
         <textarea
           aria-label="Your message"
           rows={1}
           value={text}
-          placeholder="Ask a question or request a change…"
+          placeholder="Ask, request a change, or attach a sketch or photo…"
           onChange={(e) => setText(e.target.value)}
+          onPaste={(e) => {
+            const files = [...e.clipboardData.files].filter((file) => file.type.startsWith('image/'));
+            if (files.length > 0) {
+              e.preventDefault();
+              void addPictures(files);
+            }
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) submit(e);
           }}
         />
-        <button className="button primary" disabled={busy || !text.trim()}>
+        <button className="button primary" disabled={busy || (!text.trim() && pictures.length === 0)}>
           Send
         </button>
       </form>

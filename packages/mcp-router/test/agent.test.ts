@@ -108,6 +108,25 @@ beforeEach(async () => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('the model picks tools from MCP', () => {
+  it('shows the model an attached picture, and gives it to the tool that reads it', async () => {
+    const picture = 'data:image/jpeg;base64,/9j/AAAA';
+    const seen: (readonly string[] | undefined)[] = [];
+    nestedLlm = {
+      complete: async (request: { images?: readonly string[] }) => {
+        seen.push(request.images);
+        return JSON.stringify({ name: 'Bench', recipe: { materials: { wood: { color: '#8b5a2b' } }, parts: [{ shape: 'box', size: [1.8, 0.45, 0.45], at: [0, 0, 0.45], material: 'wood' }] } });
+      },
+    } as Llm;
+    const llm = new ScriptedChat([() => call('make_object', { description: 'the bench in the photo', images: ['data:image/png;base64,ZmFrZQ=='] }), () => say('Made it.')]);
+    let specId: string | null = null;
+    await runAgent({ llm, mcp, context: context(), history: [], message: 'make this bench', images: [picture], onEvent: () => undefined, onSpec: (id) => void (specId = id) });
+    const user = llm.seen[0]!.messages.at(-1)!;
+    expect(JSON.stringify(user.content)).toContain(picture);
+    // The tool got the user's picture, not whatever the model wrote in its place.
+    expect(seen[0]).toEqual([picture]);
+    expect(specId).toBeTruthy();
+  });
+
   it('plans a township from plain words in chat (F-155)', async () => {
     nestedLlm = { complete: async () => JSON.stringify({
       name: 'Riverside',

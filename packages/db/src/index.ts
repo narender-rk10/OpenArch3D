@@ -274,7 +274,8 @@ export interface Project {
 export interface StoredMessage {
   id: string;
   role: 'user' | 'assistant';
-  content: { text: string; tools?: { name: string; ok: boolean; note?: string }[] };
+  /** `attachments` counts the pictures sent with a message; the pictures themselves are not kept. */
+  content: { text: string; tools?: { name: string; ok: boolean; note?: string }[]; attachments?: number };
   createdAt: string;
 }
 

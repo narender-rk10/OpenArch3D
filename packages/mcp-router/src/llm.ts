@@ -9,13 +9,15 @@ import { z } from 'zod';
  *  - Bring your own: the same gateway client, pointed at a customer's endpoint and key.
  *  - Sampling: the connected MCP client answers with its own model, at no cost to the server.
  */
+/** Images go with a request as data URLs (data:image/jpeg;base64,...). */
 export interface Llm {
-  complete(request: { system: string; user: string; maxTokens?: number }): Promise<string>;
+  complete(request: { system: string; user: string; maxTokens?: number; images?: readonly string[] }): Promise<string>;
 }
 
 /** A message in the OpenAI-compatible format that LiteLLM accepts for every provider. */
 export type ChatMessage =
-  | { role: 'system' | 'user'; content: string }
+  | { role: 'system'; content: string }
+  | { role: 'user'; content: string | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[] }
   | { role: 'assistant'; content: string | null; tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string }; extra_content?: unknown }[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 
@@ -74,14 +76,15 @@ export class GatewayLlm implements Llm, ChatLlm, ImageLlm {
     private readonly backoffMs = 1000,
   ) {}
 
-  async complete(request: { system: string; user: string; maxTokens?: number }): Promise<string> {
+  async complete(request: { system: string; user: string; maxTokens?: number; images?: readonly string[] }): Promise<string> {
+    const images = request.images ?? [];
     const message = await this.post({
       temperature: 0,
       max_tokens: request.maxTokens ?? 4000,
       ...(this.config.jsonMode === false ? {} : { response_format: { type: 'json_object' } }),
       messages: [
         { role: 'system', content: request.system },
-        { role: 'user', content: request.user },
+        { role: 'user', content: images.length === 0 ? request.user : [{ type: 'text', text: request.user }, ...images.map((url) => ({ type: 'image_url', image_url: { url } }))] },
       ],
     });
     // Asking again with the same limit would be cut off again, so this fails straight away.
@@ -258,7 +261,7 @@ const describeIssues = (error: z.ZodError) =>
 export async function completeJson<T extends z.ZodType>(
   llm: Llm,
   schema: T,
-  request: { system: string; user: string; maxTokens?: number },
+  request: { system: string; user: string; maxTokens?: number; images?: readonly string[] },
   repairs = 1,
 ): Promise<z.infer<T>> {
   const contract = JSON.stringify(z.toJSONSchema(schema, { target: 'draft-7' }));

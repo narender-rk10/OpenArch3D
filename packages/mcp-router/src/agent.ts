@@ -40,7 +40,7 @@ export function trimHistory<T extends { text: string }>(history: T[], maxMessage
 }
 
 /** Filled in by the server, so a model cannot aim a tool at another project or pricing table. */
-const HIDDEN_INPUTS = new Set(['spec', 'specId', 'issues', 'draco', 'pricingTableId', 'units', 'constraints', 'logoDataUrl', 'callToAction', 'furnish', 'targetBuyer', 'goal', 'buildingId']);
+const HIDDEN_INPUTS = new Set(['images', 'spec', 'specId', 'issues', 'draco', 'pricingTableId', 'units', 'constraints', 'logoDataUrl', 'callToAction', 'furnish', 'targetBuyer', 'goal', 'buildingId']);
 /** These tools start from what the user has saved for the project's marketing. */
 const USES_MARKETING_DEFAULTS = new Set(['create_marketing', 'compose_video', 'create_pictures']);
 /** The app's own Edit tab replaces this link, which is for outside clients. */
@@ -227,6 +227,7 @@ How to work:
 - If a request for a new building does not say how big it should be or what rooms it needs, do not build yet. Ask for what is missing in one short message, with at most three questions, such as plot size, number of bedrooms and floors. Once you know the size and rooms, go ahead.
 - For a township, campus, city block or several buildings with roads, call edit_district with brief set to everything the user asked for; to change one part of it afterwards, use edit_district with a patch. Do not use parse_brief for a district. The studio has no tab for a district yet: say its master plan and 3D model are saved with the project, and do not send the user to a tab for them.
 - For any object or structure inside a district, such as a train, station platform, truck, bus shelter, foot bridge, kiosk, sign or machine, call make_object once for each different object, saying where it goes; for several of the same, such as 3 stations, call it once with count. Never use edit_district with a brief on a project that already has a district: that replaces it. For any object, call make_object with a full description, its real size if known, and where to put it if the user said. Never say an object is not in a catalog.
+- When the user attaches a sketch, a printed floor plan or a photo of a plan, call parse_brief: it reads the picture. When they attach a photo of an object, call make_object: it copies the picture's shape and colours. Describe in your own words what you see, briefly, in the brief or description.
 - For a new requirement with enough detail: call parse_brief with all the details the user has given across the conversation, then compile_plan. If lint fails, call fix_plan once or twice.
 - If a message would replace an existing plan with a different one, check with the user first, unless they clearly said to start again.
 - Build more (build_3d, furnish_room, create_tour, export_pdf) only when the user asks, or offer it as a next step.
@@ -302,10 +303,13 @@ export async function runAgent(opts: {
   context: AgentContext;
   history: { role: 'user' | 'assistant'; text: string }[];
   message: string;
+  /** Pictures the user attached to this message, as data URLs: sketches, plans or photos. */
+  images?: readonly string[];
   onEvent: (event: AgentEvent) => void | Promise<void>;
   onSpec: (specId: string) => void | Promise<void>;
 }): Promise<{ text: string; tools: { name: string; ok: boolean }[] }> {
   const { llm, mcp, context } = opts;
+  const attachedImages = opts.images ?? [];
   const { tools: listed } = await mcp.listTools();
   const tools = toChatTools(listed);
   const known = new Map(listed.map((tool) => [tool.name, tool]));
@@ -317,7 +321,9 @@ export async function runAgent(opts: {
   const messages: ChatMessage[] = [
     { role: 'system', content: systemPrompt(context) },
     ...trimHistory(opts.history).map((entry) => ({ role: entry.role, content: entry.text })),
-    { role: 'user', content: opts.message },
+    attachedImages.length === 0
+      ? { role: 'user', content: opts.message }
+      : { role: 'user', content: [{ type: 'text', text: `${opts.message}\n\n[${attachedImages.length} image${attachedImages.length > 1 ? 's' : ''} attached. Tools that read images are given them.]` }, ...attachedImages.map((url) => ({ type: 'image_url' as const, image_url: { url } }))] },
   ];
 
   for (let step = 0; step < MAX_AGENT_STEPS; step++) {
@@ -365,6 +371,8 @@ export async function runAgent(opts: {
       const inputs = (tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
       for (const name of HIDDEN_INPUTS) delete args[name];
       if ('pricingTableId' in inputs) args.pricingTableId = context.pricingTableId;
+      // The model sees the pictures; the tools get the files, so it never has to copy them.
+      if ('images' in inputs && attachedImages.length > 0) args.images = [...attachedImages];
       if (USES_MARKETING_DEFAULTS.has(call.name)) args = { ...context.marketingDefaults, ...args };
       if (call.name === 'parse_brief') Object.assign(args, context.parseBriefDefaults);
       else if ('specId' in inputs) {

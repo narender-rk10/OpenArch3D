@@ -462,13 +462,13 @@ function inBuilding(issue: ValidationIssue, b: number): ValidationIssue {
 
 function checkProject(project: ProjectSpec): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
-  // A district may hold only massing, before any building is designed.
-  if (project.buildings.length === 0 && !(project.district && project.district.parcels.length > 0)) {
+  // A district may hold only massing, before any building is designed, and a project may hold only objects.
+  if (project.buildings.length === 0 && !(project.district && project.district.parcels.length > 0) && !(project.catalog && project.catalog.length > 0)) {
     issues.push({
       path: 'buildings',
       code: 'SPEC_INCOMPLETE',
       message: 'The project has no buildings.',
-      hint: 'Add at least one entry to buildings, or a district with parcels.',
+      hint: 'Add at least one entry to buildings, a district with parcels, or an object.',
     });
   }
   issues.push(...checkDistrict(project), ...checkCatalog(project));
