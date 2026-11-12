@@ -1,28 +1,34 @@
 {
-    "name":  "@openarch3d/assets",
-    "version":  "0.0.0",
-    "private":  true,
-    "type":  "module",
-    "exports":  {
-                    ".":  {
-                              "workspace-source":  "./src/index.ts",
-                              "types":  "./dist/index.d.ts",
-                              "default":  "./dist/index.js"
-                          },
-                    "./cache":  {
-                              "workspace-source":  "./src/cache.ts",
-                              "types":  "./dist/cache.d.ts",
-                              "default":  "./dist/cache.js"
-                          }
-                },
-    "files":  [
-                  "dist"
-              ],
-    "scripts":  {
-                    "build":  "tsc -p tsconfig.build.json"
-                },
-    "dependencies":  {
-                         "@openarch3d/spec":  "workspace:*"
-                     },
-    "sideEffects":  false
+  "name": "@openarch3d/assets",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "workspace-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./cache": {
+      "workspace-source": "./src/cache.ts",
+      "types": "./dist/cache.d.ts",
+      "default": "./dist/cache.js"
+    },
+    "./scans": {
+      "workspace-source": "./src/scans.ts",
+      "types": "./dist/scans.d.ts",
+      "default": "./dist/scans.js"
+    }
+  },
+  "files": [
+    "dist",
+    "scans"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@openarch3d/spec": "workspace:*"
+  },
+  "sideEffects": false
 }

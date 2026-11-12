@@ -1,3 +1,4 @@
+import type { ScanPack } from '@openarch3d/assets/scans';
 import type { TourData } from './core.js';
 
 const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -18,7 +19,17 @@ export function standaloneHtml(opts: {
   objects?: Record<string, Uint8Array>;
   /** The district round the building (F-155), for a `data.site`. */
   siteGlb?: Uint8Array;
+  /** Photo-scanned surfaces and a captured sky. */
+  scans?: ScanPack;
 }): string {
+  const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
+  const scans = opts.scans
+    ? {
+        materials: opts.scans.materials,
+        sets: Object.fromEntries(Object.entries(opts.scans.sets).map(([name, set]) => [name, { size: set.size, color: b64(set.color), normal: b64(set.normal), roughness: b64(set.roughness) }])),
+        sky: b64(opts.scans.sky),
+      }
+    : null;
   // Labels are user text. With every "<" escaped, nothing in the JSON can read as markup.
   const payload = JSON.stringify({ data: opts.data, mode: opts.mode ?? 'free' }).replace(/</g, '\\u003c');
   const glb = Buffer.from(opts.glb).toString('base64');
@@ -37,6 +48,7 @@ export function standaloneHtml(opts: {
     `<script id="tour-payload" type="application/json">${payload}</script>`,
     `<script id="tour-glb" type="text/plain">${glb}</script>`,
     ...(opts.siteGlb ? [`<script id="tour-site-glb" type="text/plain">${Buffer.from(opts.siteGlb).toString('base64')}</script>`] : []),
+    ...(scans ? [`<script id="tour-scans" type="application/json">${JSON.stringify(scans)}</script>`] : []),
     ...(Object.keys(objects).length > 0 ? [`<script id="tour-objects" type="application/json">${JSON.stringify(objects).replace(/</g, '\\u003c')}</script>`] : []),
     `<script>${safeInline(opts.bundleJs)}</script>`,
     '</body>',

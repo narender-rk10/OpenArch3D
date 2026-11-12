@@ -9,6 +9,7 @@ import { compilePlan } from '@openarch3d/compiler-2d';
 import { addFurniture, buildBuilding, exportGLB, placeFurniture } from '@openarch3d/compiler-3d';
 import { buildingSpec, parseSpec, type BuildingSpec, type ProjectSpec } from '@openarch3d/spec';
 import { buildTourData } from '@openarch3d/tour/data';
+import { loadScanPack } from '@openarch3d/assets/scans';
 import { buildTourSite } from '@openarch3d/tour/site';
 import { standaloneHtml } from '@openarch3d/tour/standalone';
 import { build } from 'esbuild';
@@ -59,9 +60,10 @@ export async function tourHtml(spec: BuildingSpec, title: string, bundleJs: stri
   const glb = await exportGLB(scene, { draco: false, embedTextures: 'auto' });
   const data = buildTourData(spec, scene);
   const site = project?.district && spec.building ? buildTourSite(project, spec.building.buildingId) : null;
-  if (!site) return standaloneHtml({ title, bundleJs, glb: glb.bytes, data });
+  const scans = loadScanPack([...Object.keys(scene.materials), ...Object.keys(site?.scene.materials ?? {})]);
+  if (!site) return standaloneHtml({ title, bundleJs, glb: glb.bytes, data, scans });
   const siteGlb = await exportGLB(site.scene, { draco: false, embedTextures: 'auto' });
-  return standaloneHtml({ title, bundleJs, glb: glb.bytes, data: { ...data, site: site.site }, siteGlb: siteGlb.bytes });
+  return standaloneHtml({ title, bundleJs, glb: glb.bytes, data: { ...data, site: site.site }, siteGlb: siteGlb.bytes, scans });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolvePath(process.argv[1])).href) {

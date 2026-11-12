@@ -21,6 +21,21 @@ const objectUrls = Object.fromEntries(
 );
 const siteBase64 = document.getElementById('tour-site-glb')?.textContent;
 const siteGlbUrl = siteBase64 ? URL.createObjectURL(new Blob([Uint8Array.from(atob(siteBase64), (c) => c.charCodeAt(0))], { type: 'model/gltf-binary' })) : undefined;
+const blobUrl = (base64: string, type: string) => URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], { type }));
+const scanPayload = JSON.parse(document.getElementById('tour-scans')?.textContent ?? 'null') as {
+  materials: Record<string, string>;
+  sets: Record<string, { size: number; color: string; normal: string; roughness: string }>;
+  sky: string;
+} | null;
+const scans = scanPayload
+  ? {
+      materials: scanPayload.materials,
+      sets: Object.fromEntries(
+        Object.entries(scanPayload.sets).map(([name, set]) => [name, { size: set.size, color: blobUrl(set.color, 'image/jpeg'), normal: blobUrl(set.normal, 'image/jpeg'), roughness: blobUrl(set.roughness, 'image/jpeg') }]),
+      ),
+    }
+  : undefined;
+const skyUrl = scanPayload ? blobUrl(scanPayload.sky, 'image/vnd.radiance') : undefined;
 const collidersUrl = URL.createObjectURL(new Blob([JSON.stringify(payload.data)], { type: 'application/json' }));
 
 const query = new URLSearchParams(location.search);
@@ -33,6 +48,8 @@ try {
     collidersUrl,
     objectUrls,
     ...(siteGlbUrl ? { siteGlbUrl } : {}),
+    ...(scans ? { scans } : {}),
+    ...(skyUrl ? { skyUrl } : {}),
     mode: mode === 'guided' || mode === 'free' ? mode : payload.mode,
     seed: Number(query.get('seed') ?? 1),
     quality: quality === 'mobile' || quality === 'desktop' ? quality : 'auto',

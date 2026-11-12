@@ -1,6 +1,6 @@
 import { gltfNameOf } from './names.js';
 import * as THREE from 'three';
-import { addRealism, type Realism } from './realism.js';
+import { addRealism, type ScanTextures, type Realism } from './realism.js';
 import { takePhoto, type PhotoOptions } from './photo.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -52,6 +52,9 @@ export interface TourOptions {
   dracoDecoderPath?: string;
   /** The district round the building (F-155), when `TourData.site` is set. */
   siteGlbUrl?: string;
+  /** Photo-scanned surfaces, and a captured sky to light the scene. */
+  scans?: ScanTextures;
+  skyUrl?: string;
   headBob?: boolean;
   onSpecPatch?: (op: JsonPatchOp) => void;
   /** For making videos and pictures: no HUD and no labels, and frames advance only when asked. */
@@ -1097,7 +1100,16 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     }
     await addObjects(loader, d);
     if (disposed) return;
-    realism = addRealism(renderer, scene, gltf.scene, { quality, stills: Boolean(opts.capture) && opts.mode === 'free', fans: fanSpots(d), dust: true, lamps: lampSpots(d) });
+    realism = addRealism(renderer, scene, gltf.scene, {
+      quality,
+      stills: Boolean(opts.capture) && opts.mode === 'free',
+      fans: fanSpots(d),
+      dust: true,
+      lamps: lampSpots(d),
+      ...(opts.scans ? { scans: opts.scans } : {}),
+      ...(opts.skyUrl ? { skyUrl: opts.skyUrl } : {}),
+    });
+    if (siteRoot) realism.dress(siteRoot);
     resize();
     buildLabelsAndDims(d);
     if (opts.mode === 'guided') {

@@ -5,6 +5,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /**
@@ -27,6 +28,16 @@ export interface RealismOptions {
    * with a pendant already has its fitting, so `fitting` is false there and only the light is added.
    */
   lamps?: { at: THREE.Vector3; fitting: boolean }[];
+  /** Photo-scanned surfaces: texture sets by name, and which material id uses which. */
+  scans?: ScanTextures;
+  /** A captured daylight sky (Radiance HDR), to light the scene and be seen in glass. */
+  skyUrl?: string;
+}
+
+/** Texture files by set, as URLs, and each set's size on the ground in metres. */
+export interface ScanTextures {
+  sets: Record<string, { size: number; color: string; normal: string; roughness: string }>;
+  materials: Record<string, string>;
 }
 
 export interface Realism {
@@ -35,6 +46,8 @@ export interface Realism {
   resize(width: number, height: number): void;
   /** Give a surface the texture of a material the user just picked. */
   refreshSurface(mesh: THREE.Mesh, materialId: string): void;
+  /** Dress more of the scene the same way, such as the district round the building. */
+  dress(root: THREE.Object3D): void;
   /** Redraw shadows on the next frame, because something that casts one has moved. */
   touchShadows(): void;
   /** Whether contact shading is on. It turns off by itself on a machine too slow for it. */
@@ -245,7 +258,7 @@ function worldUvs(mesh: THREE.Mesh): void {
 
 const SKY_VERTEX = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 const SKY_FRAGMENT = `
-uniform float uTime; varying vec3 vDir;
+uniform float uTime; uniform sampler2D uSky; uniform float uUseSky; uniform float uSkyTurn; uniform float uSkyScale; varying vec3 vDir;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
   return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
@@ -254,7 +267,14 @@ void main(){
   vec3 dir = normalize(vDir);
   float up = clamp(dir.y, 0.0, 1.0);
   vec3 color = mix(vec3(0.86,0.91,0.95), vec3(0.32,0.56,0.86), pow(up, 0.55));
-  if (dir.y > 0.01) {
+  if (uUseSky > 0.5 && dir.y > -0.02) {
+    // The captured sky, turned so its sun sits where the scene's sun is. Its sun is clipped, or
+    // one pixel would outshine everything in the light captured round the viewer.
+    float c = cos(uSkyTurn), s = sin(uSkyTurn);
+    vec3 d = vec3(c*dir.x - s*dir.z, max(dir.y, 0.0), s*dir.x + c*dir.z);
+    vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) * 0.31830989);
+    color = min(texture2D(uSky, uv).rgb * uSkyScale, vec3(24.0));
+  } else if (dir.y > 0.01) {
     vec2 uv = dir.xz / (dir.y + 0.18) * 1.6 + vec2(uTime*0.012, uTime*0.004);
     float c = smoothstep(0.5, 0.78, clouds(uv));
     color = mix(color, vec3(1.0,0.99,0.97), c * smoothstep(0.01, 0.22, dir.y) * 0.92);
@@ -271,11 +291,16 @@ function withMotion(material: THREE.Material, time: { value: number }, code: str
   };
 }
 
+/** Where the captured sky's sun is, as `atan2(z, x)` in the scene, and how bright to show it. */
+const SKY_SUN_AZIMUTH = 0.597;
+const SKY_SCALE = 2;
+
 function buildSky(time: { value: number }): THREE.Mesh {
   // With the depth test on and drawn last, it only fills what nothing else covers.
+  const uniforms = { uTime: time, uSky: { value: null as THREE.Texture | null }, uUseSky: { value: 0 }, uSkyTurn: { value: 0 }, uSkyScale: { value: SKY_SCALE } };
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(180, 32, 16),
-    new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { uTime: time }, vertexShader: SKY_VERTEX, fragmentShader: SKY_FRAGMENT }),
+    new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms, vertexShader: SKY_VERTEX, fragmentShader: SKY_FRAGMENT }),
   );
   sky.name = 'realism-sky';
   sky.frustumCulled = false;
@@ -474,7 +499,44 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     }
     return texture;
   };
+  const loader = new THREE.TextureLoader();
+  const scans = new Map<string, { map: THREE.Texture; normalMap: THREE.Texture | null; roughnessMap: THREE.Texture }>();
+  const scanned = (id: string) => Boolean(opts.scans?.materials[id] && opts.scans.sets[opts.scans.materials[id]!]);
+  /** A photo-scanned set, loaded once and repeated at its size on the ground. */
+  const scanOf = (id: string) => {
+    const name = opts.scans?.materials[id];
+    const set = name ? opts.scans!.sets[name] : undefined;
+    if (!name || !set) return null;
+    let found = scans.get(name);
+    if (!found) {
+      const load = (url: string, color: boolean) => {
+        const texture = loader.load(url);
+        texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+        texture.repeat.setScalar(1 / set.size);
+        texture.anisotropy = software ? 1 : desktop ? 8 : 2;
+        if (color) texture.colorSpace = THREE.SRGBColorSpace;
+        owned.push(texture);
+        return texture;
+      };
+      // With no graphics card, the bumps cost more than they show.
+      found = { map: load(set.color, true), normalMap: software ? null : load(set.normal, false), roughnessMap: load(set.roughness, false) };
+      scans.set(name, found);
+    }
+    return found;
+  };
   const dress = (material: THREE.MeshStandardMaterial, id: string) => {
+    const scan = scanOf(id);
+    if (scan) {
+      // The photo carries the colour; the material's own colour would darken it twice.
+      material.color.set(0xffffff);
+      material.map = scan.map;
+      material.normalMap = scan.normalMap;
+      material.roughnessMap = scan.roughnessMap;
+      material.roughness = 1;
+      material.bumpMap = null;
+      material.needsUpdate = true;
+      return;
+    }
     const family = surfaceFamily(id);
     const gloss = family ? FLOOR_GLOSS[family] : undefined;
     if (gloss !== undefined && !lite) material.roughness = Math.min(material.roughness, gloss);
@@ -487,7 +549,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
   const windows: THREE.Mesh[] = [];
   const glasses = new Set<THREE.MeshStandardMaterial>();
   const dressed = new Set<THREE.Material>();
-  root.traverse((object) => {
+  const dressTree = (tree: THREE.Object3D) => tree.traverse((object) => {
     const mesh = object as THREE.Mesh;
     if (!mesh.isMesh) return;
     const material = mesh.material as THREE.MeshStandardMaterial;
@@ -514,7 +576,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     }
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    if (surfaceFamily(id)) worldUvs(mesh);
+    if (surfaceFamily(id) || scanned(id)) worldUvs(mesh);
     if (dressed.has(material)) return;
     dressed.add(material);
     if (id === 'furn-shade') {
@@ -527,6 +589,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     }
     dress(material, id);
   });
+  dressTree(root);
 
   // Daylight. On a graphics card, the light round the viewer is captured from the model itself:
   // the bright window, the sunlit floor and the walls each light the room, so a corner far from
@@ -643,6 +706,17 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
 
   // Things that move.
   const sky = buildSky(time);
+  if (opts.skyUrl) {
+    void new HDRLoader().loadAsync(opts.skyUrl).then((texture) => {
+      const uniforms = (sky.material as THREE.ShaderMaterial).uniforms;
+      uniforms.uSky!.value = texture;
+      uniforms.uUseSky!.value = 1;
+      // The scene's sun is placed to light the windows; turn the sky to match it.
+      uniforms.uSkyTurn!.value = azimuthNow - SKY_SUN_AZIMUTH;
+      owned.push(texture);
+      lastProbe.set(Infinity, Infinity, Infinity);
+    }).catch(() => undefined);
+  }
 
   const probeTarget = pmrem ? new THREE.WebGLCubeRenderTarget(desktop ? 128 : 64, { type: THREE.HalfFloatType, generateMipmaps: false }) : null;
   const probeCamera = probeTarget ? new THREE.CubeCamera(0.05, 400, probeTarget) : null;
@@ -830,8 +904,13 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     refreshSurface(mesh, materialId) {
       const material = mesh.material as THREE.MeshStandardMaterial;
       material.name = materialId;
-      if (surfaceFamily(materialId) && !mesh.geometry.getAttribute('uv')) worldUvs(mesh);
+      if ((surfaceFamily(materialId) || scanned(materialId)) && !mesh.geometry.getAttribute('uv')) worldUvs(mesh);
       dress(material, materialId);
+    },
+    dress(tree) {
+      dressTree(tree);
+      renderer.shadowMap.needsUpdate = true;
+      lastProbe.set(Infinity, Infinity, Infinity);
     },
     touchShadows() {
       renderer.shadowMap.needsUpdate = true;

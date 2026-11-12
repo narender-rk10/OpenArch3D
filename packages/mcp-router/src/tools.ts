@@ -26,6 +26,7 @@ import {
 } from '@openarch3d/spec';
 import { buildTourData } from '@openarch3d/tour/data';
 import { gatherObjects } from './objects.js';
+import { loadScanPack } from '@openarch3d/assets/scans';
 import { buildTourSite } from '@openarch3d/tour/site';
 import { standaloneHtml } from '@openarch3d/tour/standalone';
 import { lintPlan as lintLayouts, type LintResult } from '@openarch3d/validate';
@@ -427,6 +428,7 @@ async function tourPage(ctx: ToolContext, current: SpecRecord, mode: 'free' | 'g
     mode,
     objects,
     ...(siteGlb ? { siteGlb } : {}),
+    scans: loadScanPack([...Object.keys(built.materials), ...Object.keys(site?.scene.materials ?? {})]),
   });
 }
 
