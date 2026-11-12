@@ -5,7 +5,6 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /**
@@ -30,7 +29,7 @@ export interface RealismOptions {
   lamps?: { at: THREE.Vector3; fitting: boolean }[];
   /** Photo-scanned surfaces: texture sets by name, and which material id uses which. */
   scans?: ScanTextures;
-  /** A captured daylight sky (Radiance HDR), to light the scene and be seen in glass. */
+  /** A captured daylight sky (a JPEG panorama), to light the scene and be seen in glass. */
   skyUrl?: string;
 }
 
@@ -707,9 +706,12 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
   // Things that move.
   const sky = buildSky(time);
   if (opts.skyUrl) {
-    void new HDRLoader().loadAsync(opts.skyUrl).then((texture) => {
+    void new THREE.TextureLoader().loadAsync(opts.skyUrl).then((texture) => {
+      texture.colorSpace = THREE.SRGBColorSpace;
       const uniforms = (sky.material as THREE.ShaderMaterial).uniforms;
       uniforms.uSky!.value = texture;
+      // The panorama is stored as it is shown, so it is not brightened again.
+      uniforms.uSkyScale!.value = 1;
       uniforms.uUseSky!.value = 1;
       // The scene's sun is placed to light the windows; turn the sky to match it.
       uniforms.uSkyTurn!.value = azimuthNow - SKY_SUN_AZIMUTH;

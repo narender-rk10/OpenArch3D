@@ -34,8 +34,11 @@ import {
 
 export * from './core.js';
 
-/** `photo` comes with `{ blob, label }` when a photo taken from the toolbox is ready. */
-export type TourEvent = 'ready' | 'progress' | 'error' | 'photo';
+/**
+ * `photo` comes with `{ blob, label }` when a photo taken from the toolbox is ready, and
+ * `make-object` with `{ description, image?, at }` when the user asks for an object where they stand.
+ */
+export type TourEvent = 'ready' | 'progress' | 'error' | 'photo' | 'make-object';
 export type { PhotoOptions } from './photo.js';
 
 export interface TourOptions {
@@ -168,6 +171,9 @@ const HUD_CSS = `
 .tour-lift{position:absolute;left:50%;bottom:90px;transform:translateX(-50%);display:none;flex-wrap:wrap;justify-content:center;gap:6px;max-width:min(560px,92vw);padding:10px;background:#101418e6;border-radius:10px;pointer-events:auto;font:14px system-ui,sans-serif;color:#fff}
 .tour-lift button{min-width:44px;min-height:38px;border-radius:8px;border:1px solid #fff6;background:#000a;color:#fff;font:14px system-ui,sans-serif;cursor:pointer}
 .tour-lift button[aria-current]{background:#e8b04a;color:#101418}
+.tour-object{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(440px,90vw);padding:14px;background:#101418f2;border-radius:10px;display:none;flex-direction:column;gap:8px;pointer-events:auto;color:#fff;font:14px system-ui,sans-serif}
+.tour-object textarea{min-height:60px;border-radius:6px;padding:6px;font:14px system-ui,sans-serif}
+.tour-object button{min-height:36px;border-radius:8px;border:1px solid #fff6;background:#000a;color:#fff;cursor:pointer}
 .tour-photo{position:absolute;inset:0;margin:auto;width:min(720px,92vw);height:fit-content;padding:14px;background:#101418f2;border-radius:10px;display:none;pointer-events:auto}
 .tour-photo img{display:block;width:100%;border-radius:6px;margin-bottom:10px}
 .tour-photo p{margin:0 0 10px}
@@ -441,6 +447,64 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     sheet.style.display = open ? 'none' : 'block';
     if (!open) renderSheet();
   };
+  // Add an object where the walker stands: a description, and a photo if there is one. The page round
+  // the walkthrough makes it, because the walkthrough cannot reach the server.
+  const objectPanel = make('tour-object');
+  objectPanel.setAttribute('role', 'dialog');
+  objectPanel.setAttribute('aria-label', 'Add an object here');
+  const openObjectPanel = () => {
+    const site = data?.site;
+    const title = document.createElement('strong');
+    const close = document.createElement('button');
+    close.textContent = 'Close';
+    close.addEventListener('click', () => (objectPanel.style.display = 'none'));
+    if (!site || window.parent === window) {
+      title.textContent = site ? 'Objects are added from the studio.' : 'Objects can be placed in a district round the building.';
+      objectPanel.replaceChildren(title, close);
+      objectPanel.style.display = 'flex';
+      return;
+    }
+    title.textContent = 'Add an object here';
+    const text = document.createElement('textarea');
+    text.placeholder = 'What is it? For example: a bus shelter, a bench, a food stall…';
+    text.maxLength = 1000;
+    const file = document.createElement('input');
+    file.type = 'file';
+    file.accept = 'image/png,image/jpeg,image/webp';
+    const go = document.createElement('button');
+    go.textContent = 'Make it here';
+    const status = document.createElement('p');
+    status.style.margin = '0';
+    go.addEventListener('click', async () => {
+      const description = text.value.trim() || (file.files?.[0] ? 'The object in this photo.' : '');
+      if (!description) {
+        status.textContent = 'Describe it, or add a photo.';
+        return;
+      }
+      let image: string | undefined;
+      const picked = file.files?.[0];
+      if (picked) {
+        const bitmap = await createImageBitmap(picked);
+        const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(bitmap.width * scale);
+        canvas.height = Math.round(bitmap.height * scale);
+        const context2d = canvas.getContext('2d')!;
+        context2d.fillStyle = '#ffffff';
+        context2d.fillRect(0, 0, canvas.width, canvas.height);
+        context2d.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        image = canvas.toDataURL('image/jpeg', 0.85);
+      }
+      // A step ahead of the walker, so it does not stand on them; in district metres.
+      const ahead: Point = [position[0] - Math.sin(yaw) * 3, position[1] + Math.cos(yaw) * 3];
+      emit('make-object', { description, ...(image ? { image } : {}), at: [ahead[0] + site.origin[0], ahead[1] + site.origin[1]] });
+      status.textContent = 'Designing it… this can take a minute or two.';
+      go.disabled = true;
+    });
+    objectPanel.replaceChildren(title, text, file, go, status, close);
+    objectPanel.style.display = 'flex';
+    text.focus();
+  };
   // The toolbox: what you can do here besides walking. On a touch screen its tools are big buttons.
   const photoPanel = make('tour-photo');
   const photoTools: HTMLButtonElement[] = [];
@@ -452,6 +516,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     makeButton('Stairs', 230, () => changeLevel(1));
     makeButton('Outside', 290, toggleOutside);
     photoTools.push(makeButton('Photo', 350, () => void shootPhoto()));
+    makeButton('Add object', 410, openObjectPanel);
   } else {
     const tools = make('tour-tools');
     tools.setAttribute('role', 'toolbar');
@@ -473,6 +538,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     photoTools.push(tool('Photo', 'P', 'A photo-real picture of this view. It takes a few seconds.', () => void shootPhoto()));
     if (opts.mode === 'free') tool('Outside', 'O', 'See the whole building from outside', toggleOutside);
     tool('Stairs / lift', 'G', 'Climb the stairs, or call the lift, where you stand', () => changeLevel(1));
+    tool('Add object', 'K', 'Make an object from a description or a photo, and put it here', openObjectPanel);
     tool('Dimensions', 'T', 'Show room sizes', toggleDims);
     tool('Materials', 'M', 'Change floors and walls', toggleSheet);
   }
@@ -553,6 +619,10 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     if (event.code === 'KeyT') toggleDims();
     if (event.code === 'KeyO' && opts.mode === 'free') toggleOutside();
     if (event.code === 'KeyP') void shootPhoto();
+    if (event.code === 'KeyK' && opts.mode === 'free' && objectPanel.style.display !== 'flex') {
+      event.preventDefault();
+      openObjectPanel();
+    }
     if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
   };
   const onKeyUp = (event: KeyboardEvent) => keys.delete(event.code);

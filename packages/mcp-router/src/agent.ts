@@ -40,7 +40,7 @@ export function trimHistory<T extends { text: string }>(history: T[], maxMessage
 }
 
 /** Filled in by the server, so a model cannot aim a tool at another project or pricing table. */
-const HIDDEN_INPUTS = new Set(['images', 'spec', 'specId', 'issues', 'draco', 'pricingTableId', 'units', 'constraints', 'logoDataUrl', 'callToAction', 'furnish', 'targetBuyer', 'goal', 'buildingId']);
+const HIDDEN_INPUTS = new Set(['at', 'images', 'spec', 'specId', 'issues', 'draco', 'pricingTableId', 'units', 'constraints', 'logoDataUrl', 'callToAction', 'furnish', 'targetBuyer', 'goal', 'buildingId']);
 /** These tools start from what the user has saved for the project's marketing. */
 const USES_MARKETING_DEFAULTS = new Set(['create_marketing', 'compose_video', 'create_pictures']);
 /** The app's own Edit tab replaces this link, which is for outside clients. */

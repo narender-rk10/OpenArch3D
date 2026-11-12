@@ -35,7 +35,7 @@ const scans = scanPayload
       ),
     }
   : undefined;
-const skyUrl = scanPayload ? blobUrl(scanPayload.sky, 'image/vnd.radiance') : undefined;
+const skyUrl = scanPayload ? blobUrl(scanPayload.sky, 'image/jpeg') : undefined;
 const collidersUrl = URL.createObjectURL(new Blob([JSON.stringify(payload.data)], { type: 'application/json' }));
 
 const query = new URLSearchParams(location.search);
@@ -67,6 +67,10 @@ try {
     if (window.parent !== window) window.parent.postMessage({ type: 'tour-ready', seconds: (events.readyAt - events.startedAt) / 1000, preset: tour.state().quality }, '*');
   });
   tour.on('progress', () => events.progress++);
+  // Inside the web app, the page round this frame makes an object asked for from the toolbox.
+  tour.on('make-object', (detail) => {
+    if (window.parent !== window) window.parent.postMessage({ type: 'tour-make-object', ...(detail as object) }, '*');
+  });
   // Inside the web app, a photo goes to the page around this frame, which keeps it with the project.
   tour.on('photo', (detail) => {
     if (window.parent === window) return;

@@ -2,8 +2,9 @@
 
 Every file here is CC0 1.0 (public domain): free to use, change and sell, with no credit required.
 We credit the sources anyway. Each texture set was reduced to its colour, OpenGL normal and
-roughness maps, scaled from 1024 to 512 pixels and saved as JPEG. The sky was halved from 2048 × 1024
-to 1024 × 512 and saved as flat Radiance HDR. Downloaded on 2026-11-12.
+roughness maps, scaled from 1024 to 512 pixels and saved as JPEG. The sky was reduced from 2048 × 1024
+to 512 × 256 and saved as a JPEG of the light as the walkthrough shows it (twice the captured
+brightness, clipped): the scene's sun light carries the sunlight, so the sky need not be HDR. Downloaded on 2026-11-12.
 
 | Folder | Source | Licence |
 | --- | --- | --- |

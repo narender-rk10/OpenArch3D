@@ -693,6 +693,16 @@ describe('F-144 F-148 F-149 marketing, hand edits and sharing', () => {
     expect(view.modelUrl).toContain('district.glb');
     expect(view.parcels.map((p: { name: string }) => p.name)).toContain('Central Park');
     expect((await mediaApp.request(`/api/projects/${projectId}/district`, get(other))).status).toBe(404);
+    // Leave the home as it was, for the tests after this one.
+    await new PgSpecStore(db).putProject(orgId, stored!);
+  });
+
+  it('an object asked for from the walkthrough needs a district, a description and the right owner', async () => {
+    const asked = await mediaApp.request(`/api/projects/${projectId}/objects`, json({ description: 'a bench', at: [1, 1] }));
+    expect(asked.status).toBe(400);
+    expect((await asked.json()).error.message).toMatch(/only in a district/);
+    expect((await mediaApp.request(`/api/projects/${projectId}/objects`, json({ at: [1, 1] }))).status).toBe(400);
+    expect((await mediaApp.request(`/api/projects/${projectId}/objects`, json({ description: 'a bench', at: [1, 1] }, 'POST', other))).status).toBe(400);
   });
 
   it('hands the editor the picture a plan was read from, placed by where its walls are', async () => {

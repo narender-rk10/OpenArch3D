@@ -30,7 +30,7 @@ export const SCAN_MATERIALS: Readonly<Record<string, ScanSet>> = {
 export interface ScanPack {
   sets: Record<string, { size: number; color: Uint8Array; normal: Uint8Array; roughness: Uint8Array }>;
   materials: Record<string, string>;
-  /** A captured daylight sky, Radiance HDR. */
+  /** A captured daylight sky, as a JPEG panorama. The scene's sun light carries the sunlight itself. */
   sky: Uint8Array;
 }
 
@@ -47,5 +47,5 @@ export function loadScanPack(materialIds: Iterable<string>): ScanPack {
   for (const set of [...new Set(Object.values(materials))].sort() as ScanSet[]) {
     sets[set] = { size: SCAN_SETS[set], color: read(`${set}/color.jpg`), normal: read(`${set}/normal.jpg`), roughness: read(`${set}/roughness.jpg`) };
   }
-  return { sets, materials, sky: read('sky/sky.hdr') };
+  return { sets, materials, sky: read('sky/sky.jpg') };
 }

@@ -854,6 +854,30 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     return c.json({ district: { ...rest, modelUrl: deps.artifacts.signedUrl(modelRelative).url } });
   });
 
+  // F-170: an object asked for from the walkthrough's toolbox, at the spot the user stands.
+  const ToolboxObjectSchema = z.object({
+    description: z.string().trim().min(1).max(1000),
+    image: z.string().regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/).max(3_000_000).optional(),
+    at: z.tuple([z.number().finite(), z.number().finite()]),
+  });
+  auth.post('/projects/:id/objects', async (c) => {
+    const { orgId } = c.get('account');
+    const project = await withProject(c);
+    if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
+    const parsed = ToolboxObjectSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: { message: 'Describe the object, and stand where it should go.' } }, 400);
+    const stored = await specs.getProject(orgId, project.specId);
+    if (!stored?.spec.district) return c.json({ error: { message: 'Objects can be placed only in a district for now.', hint: 'Ask in the chat to plan the district round this building.' } }, 400);
+    const result = await tool(orgId, 'make_object', {
+      specId: project.specId,
+      description: parsed.data.description,
+      place: 'where the user stands',
+      at: parsed.data.at,
+      ...(parsed.data.image ? { images: [parsed.data.image] } : {}),
+    });
+    return result.ok ? c.json(result.value) : c.json(result.value, 422);
+  });
+
   auth.get('/projects/:id/editor', async (c) => {
     const { orgId } = c.get('account');
     const project = await withProject(c);

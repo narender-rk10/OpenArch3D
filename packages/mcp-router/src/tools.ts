@@ -889,7 +889,10 @@ function roomBeside(district: NonNullable<ProjectSpec['district']>, lineId: stri
   return { ...room, half, length };
 }
 
-async function makeObject(input: { specId?: string | undefined; description: string; place?: string | undefined; count?: number | undefined; images?: string[] | undefined }, ctx: ToolContext) {
+async function makeObject(
+  input: { specId?: string | undefined; description: string; place?: string | undefined; count?: number | undefined; images?: string[] | undefined; at?: [number, number] | undefined },
+  ctx: ToolContext,
+) {
   const stored = input.specId ? await ctx.specs.getProject(ctx.orgId, input.specId) : undefined;
   if (input.specId && !stored) throw new SpecError('SPEC_INVALID', `No project "${input.specId}".`, { hint: 'Leave out specId to start a new one.' });
   const base = stored?.spec ?? emptyProject();
@@ -916,7 +919,12 @@ async function makeObject(input: { specId?: string | undefined; description: str
     }
   }
   const placeIds: string[] = [];
-  if (input.place && answer.place && next.district) {
+  // A point the user stood at, in the walkthrough, wins over any place the model chose.
+  if (input.at && next.district) {
+    answer.place = { at: input.at, ...(answer.place?.rotation !== undefined ? { rotation: answer.place.rotation } : {}) };
+    notPlaced = undefined;
+  }
+  if ((input.place || input.at) && answer.place && next.district) {
     const used = new Set((next.district.objects ?? []).map((o) => o.placeId));
     const p = answer.place;
     const count = Math.max(1, Math.min(10, input.count ?? 1));
@@ -978,7 +986,9 @@ async function makeObject(input: { specId?: string | undefined; description: str
       const hit = plan.objects.find((o) => o !== mine && Math.abs(o.elevation - mine.elevation) < height && polygonsOverlap(o.footprint, mine.footprint));
       if (hit) throw new SpecError('SPEC_INVALID', `${answer.name} would stand on top of ${hit.name} (${hit.placeId}).`, { hint: 'Put it on the other side, or make it smaller.' });
       if (!polygonWithin(mine.footprint, project.district!.boundary)) throw new SpecError('SPEC_INVALID', `${answer.name} would stand outside the district.`, { hint: 'Make it smaller, or place it elsewhere.' });
-      const plot = mine.elevation < 3 ? plan.parcels.find((q) => polygonsOverlap(q.polygon, mine.footprint)) : undefined;
+      // Beside a line, a plot is someone's land; at a point the user chose, such as a bench in a park, it is fine.
+      const alongLine = Boolean(answer.place?.along);
+      const plot = alongLine && mine.elevation < 3 ? plan.parcels.find((q) => polygonsOverlap(q.polygon, mine.footprint)) : undefined;
       if (plot) throw new SpecError('SPEC_INVALID', `${answer.name} would stand on the plot ${plot.name}.`, { hint: 'Make it narrower, or put it on the other side.' });
     }
   }
@@ -1368,7 +1378,15 @@ export const TOOLS: Record<string, ToolDefinition> = {
   },
   make_object: {
     description: 'Make any object (vehicle, train, station, kiosk, sign, machine) as a 3D model from a description, real size; place: where in the district; count: copies spread along it.',
-    input: z.object({ specId: z.string().optional(), description: z.string().min(1).max(1000), place: z.string().max(300).optional(), count: z.number().int().min(1).max(10).optional(), images: ImagesSchema.optional() }),
+    input: z.object({
+      specId: z.string().optional(),
+      description: z.string().min(1).max(1000),
+      place: z.string().max(300).optional(),
+      count: z.number().int().min(1).max(10).optional(),
+      images: ImagesSchema.optional(),
+      /** A point in district metres, from the walkthrough's toolbox. Chat never fills it. */
+      at: z.tuple([z.number(), z.number()]).optional(),
+    }),
     output: z.object({
       specId: z.string(),
       defId: z.string(),
@@ -1381,7 +1399,7 @@ export const TOOLS: Record<string, ToolDefinition> = {
       masterPlanUrl: z.string().optional(),
       modelUrl: z.string().optional(),
     }),
-    run: (input, ctx) => makeObject(input as { specId?: string; description: string; place?: string; count?: number; images?: string[] }, ctx),
+    run: (input, ctx) => makeObject(input as { specId?: string; description: string; place?: string; count?: number; images?: string[]; at?: [number, number] }, ctx),
   },
   update_spec: {
     description: 'Change a spec with RFC 6902 JSON Patch, validated before saving. Wall paint: /decor/wallColors/<wallId> = {a,b} hex; add /decor first if absent.',

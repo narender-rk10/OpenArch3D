@@ -517,6 +517,8 @@ function TourTab({ project, version }: { project: Project; version: number }) {
   const [tour, setTour] = useState<{ url?: string; error?: string } | null>(null);
   const [saved, setSaved] = useState('');
   const frame = useRef<HTMLIFrameElement>(null);
+  /** Bumped after an object is added from the toolbox, so the walkthrough is built again with it. */
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (!project.specId) return;
@@ -528,7 +530,7 @@ function TourTab({ project, version }: { project: Project; version: number }) {
     return () => {
       live = false;
     };
-  }, [project.id, project.specId, mode, version]);
+  }, [project.id, project.specId, mode, version, reload]);
 
   // The tour runs sandboxed and cannot reach the server, so this page saves its material choices.
   useEffect(() => {
@@ -543,6 +545,20 @@ function TourTab({ project, version }: { project: Project; version: number }) {
         const label = `Photo · ${String(event.data.label ?? 'View').slice(0, 60)}`;
         api(`/projects/${project.id}/pictures/upload`, { dataUrl: event.data.dataUrl, label, source: 'photo' })
           .then(() => setSaved('Photo saved with your pictures, in the Marketing tab.'))
+          .catch((error: Error) => setSaved(error.message));
+        return;
+      }
+      if (event.data?.type === 'tour-make-object' && typeof event.data.description === 'string' && Array.isArray(event.data.at)) {
+        setSaved('Designing the object… this can take a minute or two.');
+        api<{ name: string; placed: string }>(`/projects/${project.id}/objects`, {
+          description: event.data.description,
+          at: event.data.at,
+          ...(typeof event.data.image === 'string' ? { image: event.data.image } : {}),
+        })
+          .then((result) => {
+            setSaved(`${result.name}: ${result.placed}. Reloading the walkthrough…`);
+            setReload((n) => n + 1);
+          })
           .catch((error: Error) => setSaved(error.message));
         return;
       }

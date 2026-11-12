@@ -973,6 +973,18 @@ describe('F-170 make_object', () => {
     expect(JSON.stringify(tooWide.result.value)).toMatch(/m wide, but there is/);
   });
 
+  it('a point from the walkthrough wins over where the model wanted it, and a park is fine for it', async () => {
+    const bench = { name: 'Bench', recipe: { materials: { wood: { color: '#8b5a2b' } }, parts: [{ shape: 'box', size: [1.8, 0.5, 0.45], at: [0, 0, 0.45], material: 'wood' }] }, place: { along: 'avenue', t: 0.9 } };
+    const ctx = context({ complete: async () => JSON.stringify(bench) });
+    const spec = parseSpec(project());
+    await ctx.specs.putProject('org-a', { spec, furniture: {} });
+    const out = await value('make_object', { specId: spec.specId, description: 'a bench', place: 'where the user stands', at: [200, 220] }, ctx);
+    expect(out.placed).toBe('placed in the district');
+    const stored = (await ctx.specs.getProject('org-a', spec.specId))!.spec;
+    // In Central Park, which a placement beside a line would have been refused.
+    expect(stored.district!.objects![0]!.at).toEqual([200, 220]);
+  });
+
   it('says plainly when it could not place an object, and still keeps it', async () => {
     const llm: Llm = { complete: async () => JSON.stringify({ ...train, place: { along: 'Moon Line', t: 0.5 } }) };
     const ctx = context(llm);

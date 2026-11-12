@@ -187,7 +187,7 @@ try {
     check('starts in the entry room', s.roomId === 'living', s.roomId);
     check('desktop quality on a non-touch device', s.quality === 'desktop', s.quality);
     const tools = await page.eval<string[]>("[...document.querySelectorAll('.tour-tools .tour-tool')].map((b) => b.firstChild.textContent)");
-    check('the toolbox offers photo, outside, stairs and lift, dimensions and materials', JSON.stringify(tools) === JSON.stringify(['Photo', 'Outside', 'Stairs / lift', 'Dimensions', 'Materials']), tools);
+    check('the toolbox offers photo, outside, stairs and lift, dimensions and materials', JSON.stringify(tools) === JSON.stringify(['Photo', 'Outside', 'Stairs / lift', 'Add object', 'Dimensions', 'Materials']), tools);
     const framesAt = s.frames;
     const timedAt = Date.now();
     await sleep(2000);
@@ -405,7 +405,7 @@ try {
     s = await state(page);
     check('dragging the right side looks', s.yaw !== yawBefore, s.yaw);
     const buttons = await page.eval<string[]>("[...document.querySelectorAll('.tour-button')].filter(b => b.style.display === 'block').map(b => b.textContent)");
-    check('door, materials, dimensions, stairs, the outside view and photo are all reachable by touch', buttons.length === 6, buttons);
+    check('door, materials, dimensions, stairs, the outside view, photo and add object are all reachable by touch', buttons.length === 7, buttons);
     const overlapping = await page.eval<string[]>(`(() => {
       const items = [...document.querySelectorAll('.tour-room, .tour-help, .tour-prompt, .tour-stick, .tour-button')].filter((e) => getComputedStyle(e).display !== 'none');
       const hits = [];
