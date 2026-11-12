@@ -60,7 +60,7 @@ describe('F-160 a plan read off a picture', () => {
       expect(Math.abs(polygonArea(after.polygon) - polygonArea(room.polygon)) / polygonArea(room.polygon)).toBeLessThan(0.01);
     }
     const lint = lintPlan(layouts, rebuilt);
-    expect(lint.issues.filter((i) => i.severity === 'error').map((i) => `${i.rule}: ${i.message}`)).toEqual([]);
+    expect(lint.issues.filter((i) => i.severity === 'error').map((i) => `${i.code}: ${i.message}`)).toEqual([]);
   });
 
   it('puts a door where along the wall the drawing shows it, and gives lived-in rooms a window', () => {
