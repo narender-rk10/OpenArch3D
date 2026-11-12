@@ -276,3 +276,88 @@ describe('queue_render without Blender: the walkthrough takes the photo', () => 
     expect(done.error?.message).toMatch(/graphics card stopped/);
   }, 60000);
 });
+
+describe('job queue limits', () => {
+  const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+  it('runs no more than the limit at once, and starts the rest as places free up', async () => {
+    const queue = new JobQueue(undefined, undefined, undefined, { maxRunning: 2 });
+    let running = 0;
+    let most = 0;
+    const work = async () => {
+      running++;
+      most = Math.max(most, running);
+      await wait(10);
+      running--;
+      return 1;
+    };
+    const jobs = Array.from({ length: 6 }, () => queue.enqueue('org-a', 'video', {}, work));
+    await wait(1);
+    expect(queue.load).toEqual({ running: 2, waiting: 4 });
+    expect(jobs.filter((job) => job.status === 'queued').length).toBe(4);
+    await Promise.all(jobs.map((job) => queue.settle(job.jobId, 1000)));
+    expect(most).toBe(2);
+    expect(jobs.every((job) => job.status === 'succeeded')).toBe(true);
+    expect(queue.load).toEqual({ running: 0, waiting: 0 });
+  });
+
+  it('a failing job frees its place', async () => {
+    const queue = new JobQueue(undefined, undefined, undefined, { maxRunning: 1 });
+    const bad = queue.enqueue('org-a', 'export', {}, async () => Promise.reject(new Error('no')));
+    const good = queue.enqueue('org-a', 'export', {}, async () => 2);
+    await queue.settle(good.jobId, 1000);
+    expect([bad.status, good.status]).toEqual(['failed', 'succeeded']);
+  });
+
+  it('forgets finished jobs after a while, or when too many are kept', async () => {
+    const timed = new JobQueue(undefined, undefined, undefined, { keepMs: 20 });
+    const job = timed.enqueue('org-a', 'export', {}, async () => 1);
+    await timed.settle(job.jobId, 1000);
+    expect(timed.get('org-a', job.jobId)).toBeDefined();
+    await wait(40);
+    expect(timed.get('org-a', job.jobId)).toBeUndefined();
+
+    const small = new JobQueue(undefined, undefined, undefined, { maxKept: 2 });
+    const done = [];
+    for (let i = 0; i < 3; i++) {
+      const next = small.enqueue('org-a', 'export', {}, async () => i);
+      await small.settle(next.jobId, 1000);
+      await wait(1);
+      done.push(next);
+    }
+    expect(small.get('org-a', done[0]!.jobId)).toBeUndefined();
+    expect(small.get('org-a', done[2]!.jobId)).toBeDefined();
+  });
+
+  it('a forgotten job can still be found in the store', async () => {
+    const store = memoryStore();
+    const queue = new JobQueue(undefined, store, undefined, { keepMs: 10 });
+    const job = queue.enqueue('org-a', 'export', {}, async () => ({ url: 'kept' }));
+    await queue.settle(job.jobId, 1000);
+    await queue.flush();
+    await wait(30);
+    expect(queue.get('org-a', job.jobId)).toBeUndefined();
+    expect(await queue.find('org-a', job.jobId)).toMatchObject({ status: 'succeeded' });
+  });
+});
+
+describe('artifact store paths', () => {
+  let root: string;
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), 'store-paths-'));
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  it('never reads another organization through ".."', () => {
+    const store = new ArtifactStore(root, 'http://localhost', 'key');
+    const theirs = store.put('org-b', 'spec1', 'secret.txt', 'private');
+    const mine = store.put('org-a', 'spec1', 'mine.txt', 'hello');
+    expect(store.read('org-a', mine.relative)?.toString()).toBe('hello');
+    expect(store.read('org-b', theirs.relative)?.toString()).toBe('private');
+    const sneaky = `org/org-a/../org-b/${theirs.relative.slice('org/org-b/'.length)}`;
+    expect(store.read('org-a', sneaky)).toBeNull();
+    expect(store.localPath('org-a', sneaky)).toBeNull();
+    expect(store.read('org-a', 'org/org-a')).toBeNull();
+    expect(store.read('org-a', 'org/org-a/spec1')).toBeNull();
+  });
+});

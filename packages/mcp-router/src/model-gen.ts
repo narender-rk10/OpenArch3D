@@ -62,22 +62,49 @@ export function createTripoGenerator(opts: { apiKey: string; fetch?: typeof glob
 
 /** Each model costs money, so an organization has a daily limit. Counts reset on restart. */
 export class DailyLimit {
-  private readonly used = new Map<string, number>();
+  /** Counts for one day only: when the day changes, yesterday's counts are dropped. */
+  private used = new Map<string, number>();
+  private day = '';
+  /** The day of each organization's last take, so a give-back after midnight returns it to that day. */
+  private readonly lastTake = new Map<string, string>();
+
   constructor(
     private readonly limit: number,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
+  private today(): string {
+    const day = this.now().toISOString().slice(0, 10);
+    if (day !== this.day) {
+      this.day = day;
+      this.used = new Map();
+      this.lastTake.clear();
+    }
+    return day;
+  }
+
   take(orgId: string): boolean {
-    const key = `${orgId}|${this.now().toISOString().slice(0, 10)}`;
-    const count = this.used.get(key) ?? 0;
+    this.today();
+    const count = this.used.get(orgId) ?? 0;
     if (count >= this.limit) return false;
-    this.used.set(key, count + 1);
+    this.used.set(orgId, count + 1);
+    this.lastTake.set(orgId, this.day);
     return true;
   }
 
+  /** Undo a take whose work could not start. A take from a day that has passed is already forgotten. */
   giveBack(orgId: string): void {
-    const key = `${orgId}|${this.now().toISOString().slice(0, 10)}`;
-    this.used.set(key, Math.max(0, (this.used.get(key) ?? 0) - 1));
+    const takenOn = this.lastTake.get(orgId);
+    this.today();
+    if (takenOn !== this.day) return;
+    const left = (this.used.get(orgId) ?? 0) - 1;
+    if (left > 0) this.used.set(orgId, left);
+    else this.used.delete(orgId);
+  }
+
+  /** Organizations with a count today. */
+  get size(): number {
+    this.today();
+    return this.used.size;
   }
 }

@@ -48,6 +48,7 @@ try {
     ...(modelDailyLimit > 0 ? { modelDailyLimit } : {}),
     ...(metricsToken ? { metricsToken } : {}),
     secureCookies: publicUrl.startsWith('https://'),
+    trustProxy: ['1', 'true'].includes(read('TRUST_PROXY') ?? ''),
     publicUrl,
     webDir: join('apps', 'studio', 'dist', 'web'),
     editorDir: join('apps', 'pascal-editor', 'dist'),

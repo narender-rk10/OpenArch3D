@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,6 +17,19 @@ export function findChrome(explicit?: string): string | undefined {
 }
 
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/**
+ * The port this Chrome chose. Chrome writes it to DevToolsActivePort in its own profile once
+ * DevTools is listening, so it can only be this process's port, never another Chrome's.
+ */
+export function readDevToolsPort(profile: string): number | undefined {
+  try {
+    const port = Number(readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split(/\r?\n/)[0]);
+    return Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** One tab, driven over the DevTools protocol. */
 export class ChromePage {
@@ -64,7 +77,6 @@ export class ChromePage {
 /** A private headless Chrome, with its own empty profile, that lasts for one piece of work. */
 export async function withChrome<T>(chromePath: string, work: (page: ChromePage) => Promise<T>, opts: { software?: boolean } = {}): Promise<T> {
   const profile = mkdtempSync(join(tmpdir(), 'media-chrome-'));
-  const port = 9500 + Math.floor(Math.random() * 400);
   // Chrome refuses its sandbox when run as root, which is usual inside a container.
   const asRoot = process.getuid?.() === 0;
   const proc: ChildProcess = spawn(
@@ -79,7 +91,8 @@ export async function withChrome<T>(chromePath: string, work: (page: ChromePage)
       '--mute-audio',
       ...(asRoot ? ['--no-sandbox'] : []),
       `--user-data-dir=${profile}`,
-      `--remote-debugging-port=${port}`,
+      // Port 0 lets the system pick a free port, so jobs running at once never share a browser.
+      '--remote-debugging-port=0',
       'about:blank',
     ],
     { stdio: 'ignore' },
@@ -87,8 +100,12 @@ export async function withChrome<T>(chromePath: string, work: (page: ChromePage)
   let ws: WebSocket | undefined;
   try {
     let target: { webSocketDebuggerUrl: string } | undefined;
+    let port: number | undefined;
     for (let i = 0; i < 80 && !target; i++) {
       await sleep(250);
+      if (proc.exitCode !== null) break;
+      port ??= readDevToolsPort(profile);
+      if (!port) continue;
       try {
         target = (await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json()) as { webSocketDebuggerUrl: string };
       } catch {
