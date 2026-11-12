@@ -891,7 +891,30 @@ describe('F-170 make_object', () => {
     expect(out.modelUrl).toContain('district.glb');
     const stored = (await ctx.specs.getProject('org-a', spec.specId))!.spec;
     expect(stored.catalog![0]!.defId).toBe('metro-train');
-    expect(stored.district!.objects![0]!.at).toEqual({ along: 'metro', t: 0.3 });
+    // On the first of its two tracks, 2 m left of the centre line.
+    expect(stored.district!.objects![0]!.at).toEqual({ along: 'metro', t: 0.3, offset: 2 });
+  });
+
+  it('spreads copies along a line, beside it, and refuses one too long or too wide for the room there', async () => {
+    const platform = (long: number, wide: number) => ({
+      name: 'Platform',
+      recipe: { materials: { deck: { color: '#999999' } }, parts: [{ shape: 'box', size: [wide, long, 0.9], at: [0, 0, 0.45], material: 'deck' }] },
+      place: { along: 'rail', side: 'left' },
+    });
+    const run = async (long: number, wide: number) => {
+      const ctx = context({ complete: async () => JSON.stringify(platform(long, wide)) });
+      const spec = parseSpec(project());
+      await ctx.specs.putProject('org-a', { spec, furniture: {} });
+      const result = await callTool('make_object', { specId: spec.specId, description: 'a platform', place: 'beside the railway', count: 3 }, ctx);
+      return { result, stored: (await ctx.specs.getProject('org-a', spec.specId))!.spec };
+    };
+    const ok = await run(80, 4);
+    expect(ok.result.ok).toBe(true);
+    expect(ok.stored.district!.objects!.map((o) => (o.at as { t: number }).t)).toEqual([0.167, 0.5, 0.833]);
+    const tooLong = await run(140, 4);
+    expect(JSON.stringify(tooLong.result.value)).toMatch(/at most 129 m long/);
+    const tooWide = await run(80, 9);
+    expect(JSON.stringify(tooWide.result.value)).toMatch(/m wide, but there is/);
   });
 
   it('says plainly when it could not place an object, and still keeps it', async () => {
