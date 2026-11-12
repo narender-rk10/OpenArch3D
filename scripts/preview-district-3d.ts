@@ -1,21 +1,22 @@
 // Dev helper: build a fixture's district as a 3D model and photograph it from the air in
 // software-rendered headless Chrome (no graphics card is used).
-//   tsx --conditions=workspace-source scripts/preview-district-3d.ts <fixture> <outDir> [width height]
+//   tsx --conditions=workspace-source scripts/preview-district-3d.ts <fixture | spec.json> <outDir> [width height]
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { extname, join, resolve } from 'node:path';
+import { basename, extname, join, resolve } from 'node:path';
 import { compileDistrict } from '@openarch3d/compiler-2d';
 import { buildDistrictScene, exportGLB } from '@openarch3d/compiler-3d';
 import { parseSpec } from '@openarch3d/spec';
 
-const [fixture, outDir, w = '1600', h = '1000'] = process.argv.slice(2);
-if (!fixture || !outDir) {
+const [source, outDir, w = '1600', h = '1000'] = process.argv.slice(2);
+if (!source || !outDir) {
   console.error('usage: preview-district-3d <fixture> <outDir> [width height]');
   process.exit(2);
 }
-const spec = parseSpec(JSON.parse(readFileSync(join('examples', fixture, 'spec.json'), 'utf8')));
+const fixture = basename(source).replace(/\.json$/, '');
+const spec = parseSpec(JSON.parse(readFileSync(source.endsWith('.json') ? source : join('examples', source, 'spec.json'), 'utf8')));
 const plan = compileDistrict(spec);
 if (!plan) {
   console.error(`${fixture} has no district.`);

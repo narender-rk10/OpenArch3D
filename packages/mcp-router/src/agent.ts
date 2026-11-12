@@ -68,16 +68,16 @@ const PATCH_PARAMETERS = {
   required: ['patch'],
 };
 
-/** The same patch, with no notes: the tool's own description says where the district is. */
+/** A brief, or the same patch with no notes: the tool's own description says where the district is. */
 const DISTRICT_PATCH = {
   type: 'object',
   properties: {
+    brief: { type: 'string' },
     patch: {
       type: 'array',
       items: { type: 'object', properties: { op: { type: 'string', enum: ['add', 'remove', 'replace'] }, path: { type: 'string' }, value: {} }, required: ['op', 'path'] },
     },
   },
-  required: ['patch'],
 };
 
 /** Keep to the small JSON Schema subset that every provider's function calling accepts. */
@@ -219,6 +219,7 @@ How to work:
 - Never state this plan's area, floor count, seats or capacity from memory or a guess. A rule-of-thumb figure for a future building must be called a rough estimate and must not be described as this plan.
 - Furniture limits: furnish_room puts a small standard set in one room. Nothing here can place a requested number of items, such as 1,000 chairs, and the furnish_room catalog has no chairs. Say so plainly when asked, and do not suggest that more floors or a bigger plot would make them appear. The user can place items by hand from Items in the Edit tab. Never explain furniture rules you were not told.
 - If a request for a new building does not say how big it should be or what rooms it needs, do not build yet. Ask for what is missing in one short message, with at most three questions, such as plot size, number of bedrooms and floors. Once you know the size and rooms, go ahead.
+- For a township, campus, city block or several buildings with roads, call edit_district with brief set to everything the user asked for; to change one part of it afterwards, use edit_district with a patch. Do not use parse_brief for a district. The studio has no tab for a district yet: say its master plan and 3D model are saved with the project, and do not send the user to a tab for them.
 - For a new requirement with enough detail: call parse_brief with all the details the user has given across the conversation, then compile_plan. If lint fails, call fix_plan once or twice.
 - If a message would replace an existing plan with a different one, check with the user first, unless they clearly said to start again.
 - Build more (build_3d, furnish_room, create_tour, export_pdf) only when the user asks, or offer it as a next step.

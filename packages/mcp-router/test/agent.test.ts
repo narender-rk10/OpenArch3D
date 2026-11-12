@@ -108,6 +108,28 @@ beforeEach(async () => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('the model picks tools from MCP', () => {
+  it('plans a township from plain words in chat (F-155)', async () => {
+    nestedLlm = { complete: async () => JSON.stringify({
+      name: 'Riverside',
+      areaHectares: 12,
+      uses: [
+        { zone: 'residential', name: 'Towers', count: 6, floors: 22 },
+        { zone: 'school', name: 'School', count: 1 },
+        { zone: 'park', name: 'Park', count: 1 },
+      ],
+      metro: 'elevated',
+      railway: false,
+      unresolved: [],
+    }) };
+    const words = 'Make a 30 acre township with 6 towers of 22 floors, a school, a park and a metro line.';
+    const llm = new ScriptedChat([() => call('edit_district', { brief: words }), () => say('Your township is planned.')]);
+    const result = await run(llm, words);
+    expect(result.tools).toEqual([{ name: 'edit_district', ok: true }]);
+    const stored = await specs.getProject(LOCAL_ORG, result.specId!);
+    expect(stored!.spec.district!.parcels.filter((p) => p.zone === 'residential')).toHaveLength(6);
+    expect(llm.seen[0]!.messages[0]!.content).toContain('edit_district with brief');
+  });
+
   it('draws a district from chat with no plan yet, and that starts the project (F-155)', async () => {
     const district = JSON.parse(readFileSync(join(EXAMPLES, '07-township', 'spec.json'), 'utf8')).district;
     const llm = new ScriptedChat([

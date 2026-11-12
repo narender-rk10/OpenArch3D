@@ -859,6 +859,43 @@ describe('a live local gateway', () => {
 describe('F-155 edit_district', () => {
   const district = () => JSON.parse(readFileSync(join(EXAMPLES, '07-township', 'spec.json'), 'utf8')).district;
 
+  it('plans a district from a brief: the model gives the program, the solver the layout', async () => {
+    const asked: string[] = [];
+    const llm: Llm = {
+      complete: async (request) => {
+        asked.push(request.user);
+        return JSON.stringify({
+      name: 'Riverside',
+      areaHectares: 12,
+      uses: [
+        { zone: 'residential', name: 'Towers', count: 6, floors: 22 },
+        { zone: 'school', name: 'School', count: 1 },
+        { zone: 'park', name: 'Park', count: 1 },
+      ],
+      metro: 'elevated',
+      railway: false,
+      unresolved: [],
+    });
+      },
+    };
+    const ctx = context(llm);
+    const brief = 'A 30 acre township with 6 residential towers of 22 floors, a school, a park and an elevated metro.';
+    const out = await value('edit_district', { brief }, ctx);
+    expect(asked[0]).toBe(brief);
+    expect(out.parcels.filter((p: { zone: string }) => p.zone === 'residential')).toHaveLength(6);
+    expect(out.parcels.find((p: { parcelId: string }) => p.parcelId === 'towers-1').floors).toBe(22);
+    expect(out.masterPlanUrl).toContain('masterplan.svg');
+    const stored = (await ctx.specs.getProject('org-a', out.specId))!.spec;
+    expect(stored.district!.rails.map((r) => r.kind)).toEqual(['metro']);
+    expect(stored.metadata.brief).toBe(brief);
+  });
+
+  it('a brief that needs more land than it gives fails with the reason', async () => {
+    const llm: Llm = { complete: async () => JSON.stringify({ name: 'Tiny', areaHectares: 0.5, uses: [{ zone: 'residential', name: 'Block', count: 12 }], metro: 'none', railway: false, unresolved: [] }) };
+    const error = await failure('edit_district', { brief: 'twelve blocks on half a hectare' }, context(llm));
+    expect(error.message).toMatch(/too small/);
+  });
+
   it('starts a project from a district, keeps it, and draws a master plan and a model', async () => {
     const ctx = context();
     const out = await value('edit_district', { patch: [{ op: 'add', path: '/district', value: district() }] }, ctx);
