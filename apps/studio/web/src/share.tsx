@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, type Project } from './api.js';
 import { useConfirm } from './confirm.js';
 import { Brand } from './main.js';
 import { ThemeSwitch } from './theme-switch.js';
+import { answerTourSounds } from './tour-sounds.js';
+import { answerTourVoice } from './voice-input.js';
 
 const SQFT_PER_M2 = 10.7639;
 
@@ -81,12 +83,157 @@ export function ShareCard({ project }: { project: Project }) {
   );
 }
 
+/**
+ * F-191: the link for buyers, beside the walkthrough: make it, copy it, try it, withdraw it. It shows
+ * the latest saved design, with the name, address, price and contact from the Marketing tab.
+ */
+export function BuyerLinkCard({ project, onClose, go }: { project: Project; onClose: () => void; go: (to: string) => void }) {
+  const [state, setState] = useState<{ expiresAt: string | null; listing: Record<string, string> } | null>(null);
+  const [link, setLink] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState('');
+  const [confirm, confirmDialog] = useConfirm();
+  useEffect(() => {
+    api<{ share: { expiresAt: string } | null; listing: Record<string, string> }>(`/projects/${project.id}/buyer-link`)
+      .then((result) => setState({ expiresAt: result.share?.expiresAt ?? null, listing: result.listing }))
+      .catch((failure: Error) => setError(failure.message));
+  }, [project.id]);
+  const make = async () => {
+    setError('');
+    try {
+      const result = await api<{ path: string; expiresAt: string }>(`/projects/${project.id}/buyer-link`, {});
+      setState((was) => ({ listing: was?.listing ?? {}, expiresAt: result.expiresAt }));
+      setLink(`${location.origin}${result.path}`);
+    } catch (failure) {
+      setError((failure as Error).message);
+    }
+  };
+  const withdraw = async () => {
+    const yes = await confirm({ title: 'Withdraw the buyer link?', message: 'The walkthrough stops opening for everyone you sent it to. You can make a new link later.', action: 'Withdraw link', danger: true });
+    if (!yes) return;
+    try {
+      await api(`/projects/${project.id}/buyer-link`, undefined, 'DELETE');
+      setState((was) => ({ listing: was?.listing ?? {}, expiresAt: null }));
+      setLink('');
+    } catch (failure) {
+      setError((failure as Error).message);
+    }
+  };
+  const listing = state?.listing ?? {};
+  const missing = [!listing.location && 'address', !listing.price && 'price', !(listing.phone || listing.email) && 'phone or email'].filter(Boolean) as string[];
+  const missingText = missing.length > 1 ? `${missing.slice(0, -1).join(', ')} or ${missing.at(-1)}` : missing[0];
+  return (
+    <div className="card buyer-card" role="dialog" aria-label="Share with buyers">
+      {confirmDialog}
+      <h2>Share with buyers</h2>
+      <p className="muted small">
+        A link that opens the walkthrough on a phone or computer, with no account: a welcome screen with {listing.headline ? `"${listing.headline}"` : 'the project name'}, then the tour of every room, styles and the view from above. It always shows your latest saved design.
+      </p>
+      {state && missing.length > 0 && (
+        <p className="notice small">
+          The welcome screen has no {missingText} yet.{' '}
+          <button className="link-button" onClick={() => go(`/s/${project.id}/marketing`)}>
+            Add them in Marketing
+          </button>
+        </p>
+      )}
+      {link && (
+        <label className="field">
+          Send this link to buyers
+          <input readOnly value={link} onFocus={(event) => event.target.select()} />
+        </label>
+      )}
+      <div className="toolbar" style={{ marginTop: 8 }}>
+        {link && (
+          <button
+            className="button primary"
+            onClick={() => {
+              void navigator.clipboard?.writeText(link);
+              setCopied(true);
+            }}
+          >
+            {copied ? 'Copied' : 'Copy link'}
+          </button>
+        )}
+        {link && (
+          <a className="button" href={link} target="_blank" rel="noopener noreferrer">
+            Open it as a buyer
+          </a>
+        )}
+        <button className={`button ${link ? '' : 'primary'}`} onClick={() => void make()}>
+          {state?.expiresAt ? 'Make a new link' : 'Create the link'}
+        </button>
+        {state?.expiresAt && (
+          <button className="button quiet" onClick={() => void withdraw()}>
+            Withdraw link
+          </button>
+        )}
+        <button className="button quiet" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      {state?.expiresAt && (
+        <p className="muted small" style={{ marginTop: 8 }}>
+          {link ? 'A new link replaces the old one.' : 'A link is active. For safety it is shown only once: make a new one to copy it again.'} It expires on {new Date(state.expiresAt).toLocaleDateString()}.
+        </p>
+      )}
+      {error && (
+        <p className="notice bad" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** F-191: what a buyer's link opens: the walkthrough, the whole screen, and nothing of the studio. */
+export function BuyerPage({ token }: { token: string }) {
+  const [view, setView] = useState<{ title: string; tourUrl: string } | null>(null);
+  const [error, setError] = useState('');
+  const frame = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => void (answerTourSounds(event, frame.current?.contentWindow) || answerTourVoice(event, frame.current?.contentWindow));
+    addEventListener('message', onMessage);
+    return () => removeEventListener('message', onMessage);
+  }, []);
+  useEffect(() => {
+    api<{ title: string; tourUrl: string }>(`/view/${token}`)
+      .then((result) => {
+        setView(result);
+        document.title = result.title;
+      })
+      .catch((failure: Error) => setError(failure.message));
+  }, [token]);
+  if (error) return <div className="placeholder">{error}</div>;
+  if (!view) return <div className="placeholder">Preparing the walkthrough… the first visit can take a minute.</div>;
+  const url = `${view.tourUrl}${view.tourUrl.includes('?') ? '&' : '?'}buyer=1`;
+  return (
+    <iframe
+      ref={frame}
+      className="buyer-tour"
+      title={view.title}
+      src={url}
+      sandbox="allow-scripts allow-pointer-lock allow-popups allow-popups-to-escape-sandbox"
+      allow="fullscreen; microphone"
+      allowFullScreen
+      onLoad={() => frame.current?.focus()}
+    />
+  );
+}
+
 /** What the professional sees. Read only, with no way into the owner's account. */
 export function SharedPage({ token, go }: { token: string; go: (to: string) => void }) {
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState('');
   const [level, setLevel] = useState(0);
   const [tourOpen, setTourOpen] = useState(false);
+  const tourFrame = useRef<HTMLIFrameElement>(null);
+  // F-182: the walkthrough asks this page for its sounds.
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => void (answerTourSounds(event, tourFrame.current?.contentWindow) || answerTourVoice(event, tourFrame.current?.contentWindow));
+    addEventListener('message', onMessage);
+    return () => removeEventListener('message', onMessage);
+  }, []);
   useEffect(() => {
     api(`/shared/${token}`)
       .then(setData)
@@ -130,7 +277,7 @@ export function SharedPage({ token, go }: { token: string; go: (to: string) => v
             </button>
           )}
         </div>
-        {tourOpen && <iframe className="shared-tour" title="Walkthrough" src={data.tourUrl} sandbox="allow-scripts allow-pointer-lock" />}
+        {tourOpen && <iframe ref={tourFrame} className="shared-tour" title="Walkthrough" src={data.tourUrl} sandbox="allow-scripts allow-pointer-lock" />}
         {data.levels.length > 1 && (
           <div className="toolbar" role="group" aria-label="Level">
             {data.levels.map((item: any, i: number) => (

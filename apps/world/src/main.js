@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { World, CHUNK, CITY_H } from './world.js';
+import { World, CHUNK, CITY_H, ROAD } from './world.js';
 import { Atmosphere } from './sky.js';
 import { Voxels, BLOCKS } from './voxels.js';
 import { ObjectManager } from './objects.js';
@@ -495,6 +495,7 @@ let mmCache = null, mmAt = new THREE.Vector3(1e9, 0, 0), mmTime = 0;
 function terrainColor(x, z) {
   if (world.roadAt(x, z)) return '#3a3b40';
   const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
+  if (world.inPlot(cx, cz)) return '#e8b04a';
   if (world.isCity(cx, cz)) {
     const c = world.chunks.get(cx + ',' + cz);
     if (c?.park) return '#4f8f3a';
@@ -593,14 +594,31 @@ const dirty = () => edits !== savedEdits;
 function save(quiet) {
   saving = saving.catch(() => undefined).then(async () => {
     const at = edits;
-    await store.put('world', serialize());
+    await store.put(SLOT, serialize());
     savedEdits = at;
     try { localStorage.removeItem(BACKUP_KEY); } catch { /* storage off */ }
     if (!quiet) toast('World saved 💾');
   });
   return saving.catch((e) => { console.error(e); toast('Could not save: ' + e.message, 3000); });
 }
-const BACKUP_KEY = 'oa3d-world-backup';
+/**
+ * A project opened from the studio (`?project=name&model=/artifacts/…`): its model stands on a plot
+ * cleared in the middle of the city, and the visit is kept in a save of its own, so the sandbox
+ * world is never overwritten by it.
+ */
+const VISIT = (() => {
+  const q = new URLSearchParams(location.search);
+  const raw = q.get('model');
+  if (!raw) return null;
+  try {
+    const url = new URL(raw, location.href);
+    // Only this site's own model files: the page never fetches from elsewhere.
+    if (url.origin !== location.origin || !url.pathname.startsWith('/artifacts/')) return null;
+    return { url: url.href, name: (q.get('project') || 'Your project').slice(0, 80) };
+  } catch { return null; }
+})();
+const SLOT = VISIT ? `world:${VISIT.name}` : 'world';
+const BACKUP_KEY = VISIT ? `oa3d-world-backup:${VISIT.name}` : 'oa3d-world-backup';
 async function loadState(data) {
   if (player.mode === 'drive') toggleVehicle();
   for (const name of data.imports || []) await restoreImport(name);
@@ -616,7 +634,7 @@ async function loadState(data) {
   drawHotbar();
 }
 async function load() {
-  const d = await store.get('world');
+  const d = await store.get(SLOT);
   if (!d) return toast('No saved world yet');
   await loadState(d); toast('World loaded 📂');
 }
@@ -694,7 +712,7 @@ async function gltfToGlb(file, companions) {
     for (const u of byName.values()) URL.revokeObjectURL(u);
   }
 }
-async function importModel(name, buffer, persist = true) {
+async function importModel(name, buffer, persist = true, project = false) {
   const g = await gltf.parseAsync(buffer, '');
   const tpl = g.scene;
   tpl.updateMatrixWorld(true);
@@ -702,14 +720,16 @@ async function importModel(name, buffer, persist = true) {
   const size = box.getSize(new THREE.Vector3());
   const c = box.getCenter(new THREE.Vector3());
   const wrap = new THREE.Group();
-  tpl.position.sub(new THREE.Vector3(c.x, box.min.y, c.z));
+  // A project's ground is at its own height 0, whatever is dug below it; a dropped model sits on its lowest point.
+  tpl.position.sub(new THREE.Vector3(c.x, project ? 0 : box.min.y, c.z));
   wrap.add(tpl);
   wrap.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } });
-  const id = 'glb:' + name;
+  const id = (project ? 'project:' : 'glb:') + name;
   if (size.lengthSq() === 0) throw new Error('the model has no visible geometry');
-  objects.register({ id, name: name.replace(/\.(glb|gltf)$/i, ''), icon: '🏛️', group: 'Imported', build: () => wrap.clone(true), collider: 'auto' });
+  // A whole project is walked through, not bumped into as one box.
+  objects.register({ id, name: name.replace(/\.(glb|gltf)$/i, ''), icon: '🏛️', group: project ? 'Your project' : 'Imported', build: () => wrap.clone(true), collider: project ? null : 'auto' });
   if (persist) await store.put(id, buffer);
-  return id;
+  return { id, size };
 }
 async function restoreImport(id) {
   if (objects.catalog.has(id)) return;
@@ -730,7 +750,7 @@ async function handleFiles(list) {
         continue;
       }
       const glb = /\.gltf$/i.test(file.name) ? await gltfToGlb(file, files.filter((f) => f !== file)) : await file.arrayBuffer();
-      const id = await importModel(file.name.replace(/\.gltf$/i, '.glb'), glb);
+      const { id } = await importModel(file.name.replace(/\.gltf$/i, '.glb'), glb);
       hotbar[slot] = id; drawHotbar(); invTab = 'Imported';
       toast(`Imported ${file.name} — right-click to place it (as many as you want)`, 3000);
     } catch (e) { console.error(e); toast(`Could not read ${file.name}: ${e.message}`, 3000); }
@@ -865,10 +885,38 @@ function frame() {
   requestAnimationFrame(frame);
 }
 
+/** Bring the project from the studio: a plot cleared for it, the model on it, and the walker at its edge. */
+async function bringProject() {
+  $('loading').textContent = `BRINGING ${VISIT.name.toUpperCase()} FROM THE STUDIO…`;
+  const response = await fetch(VISIT.url);
+  if (!response.ok) throw new Error(`the model did not load (${response.status})`);
+  const { id, size } = await importModel(VISIT.name, await response.arrayBuffer(), false, true);
+  // The plot reaches past the model on every side, so the city's ring road clears it.
+  const plot = world.setPlot(0, 0, Math.max(size.x, size.z) / 2 + 16);
+  const item = objects.add(id, plot.x, CITY_H, plot.z, 0);
+  if (item) item.temp = true;
+  player.pos.set(plot.x, CITY_H, plot.z + plot.half + ROAD);
+  player.yaw = 0;
+  player.pitch = -0.04;
+  // The menu says whose project this is, and that it is a visit kept apart from the sandbox.
+  const sub = document.querySelector('#menu .sub');
+  if (sub) sub.textContent = `${VISIT.name}, from the studio, stands on the gold plot in the middle of the city. Walk in, fly over it, or take a car round it. This visit is saved on its own; your sandbox world is untouched.`;
+  return plot;
+}
+
 async function boot() {
+  let visit = null;
+  if (VISIT) {
+    try {
+      visit = await bringProject();
+    } catch (e) {
+      console.error(e);
+      toast(`Could not bring ${VISIT.name}: ${e.message}`, 5000);
+    }
+  }
   // first chunks around spawn
   for (let i = 0; i < 6; i++) world.update(player.pos);
-  const saved = await store.get('world').catch(() => null);
+  const saved = await store.get(SLOT).catch(() => null);
   const backup = readBackup(saved);
   if (backup) {
     // the page closed before its last save finished: this copy is newer, so keep it
@@ -876,7 +924,13 @@ async function boot() {
     markDirty(); await save(true);
     toast('Welcome back — your last changes were recovered', 3000);
   } else if (saved) { await loadState(saved).catch((e) => console.error(e)); toast('Welcome back — your world was loaded', 2500); }
-  else { starter(); markDirty(); }
+  else if (!visit) { starter(); markDirty(); }
+  if (visit) {
+    // Whatever a saved visit says, it starts at the edge of the plot, looking at the project.
+    player.pos.set(visit.x, CITY_H, visit.z + visit.half + ROAD);
+    player.yaw = 0;
+    toast(`${VISIT.name} stands here, in the middle of the city. Walk in, fly over it, or take a car round it.`, 6000);
+  }
   player.pos.y = Math.max(player.pos.y, world.surface(player.pos.x, player.pos.z));
   setMode(player.mode);
   drawHotbar();
@@ -887,4 +941,4 @@ async function boot() {
 boot();
 
 // handle for debugging from the console
-window.game = { THREE, scene, camera, renderer, world, atmo, voxels, objects, traffic, peds, player, physics, settings, save, load, toggleVehicle, setMode, keys, action, hotbar: () => hotbar, setLocked: (v) => (locked = v) };
+window.game = { visit: () => (VISIT ? { name: VISIT.name, plot: world.plot } : null), THREE, scene, camera, renderer, world, atmo, voxels, objects, traffic, peds, player, physics, settings, save, load, toggleVehicle, setMode, keys, action, hotbar: () => hotbar, setLocked: (v) => (locked = v) };

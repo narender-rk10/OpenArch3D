@@ -4,9 +4,12 @@ import { api, ApiError, type Project, type Status } from './api.js';
 import { useConfirm } from './confirm.js';
 import { Landing } from './landing.js';
 import { ProjectPage } from './project.js';
-import { SharedPage } from './share.js';
+import { BuyerPage, SharedPage } from './share.js';
 import { ThemeSwitch } from './theme-switch.js';
+import { ModelPicker } from './models.js';
+import { StartBox, type StartRequest } from './start.js';
 import './styles.css';
+import './studio-f197.css';
 
 const MIN_PASSWORD = 10;
 
@@ -110,15 +113,8 @@ function SignIn({ onDone, go, initial }: { onDone: (email: string) => void; go: 
   );
 }
 
-const EXAMPLES = [
-  'A 2-bedroom apartment of about 90 m², with an en-suite for the main bedroom.',
-  'A 1,200 sq ft home with 3 bedrooms and a study.',
-  'A small office of 120 m² with reception, a meeting room and an open workspace.',
-];
-
 function Home({ go, email, status, onSignOut }: { go: (to: string) => void; email: string; status: Status; onSignOut: () => void }) {
   const [projects, setProjects] = useState<Project[] | null>(null);
-  const [text, setText] = useState('');
   const [region, setRegion] = useState(() => localStorage.getItem('region') ?? 'generic');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -134,22 +130,31 @@ function Home({ go, email, status, onSignOut }: { go: (to: string) => void; emai
       .catch((failure: Error) => setError(failure.message));
   }, []);
 
-  const start = async (event: FormEvent) => {
-    event.preventDefault();
-    const brief = text.trim();
-    if (!brief) return;
+  /** Make the project, then either build it part by part or talk it through in the chat first. */
+  const begin = async (brief: string, then: (project: Project) => Promise<void>) => {
     setBusy(true);
+    setError('');
     try {
       localStorage.setItem('region', region);
-      const title = brief.length > 70 ? `${brief.slice(0, 67)}…` : brief;
+      const first = brief.split('\n')[0]!.trim();
+      const title = first.length > 70 ? `${first.slice(0, 67)}…` : first || 'New project';
       const { project } = await api<{ project: Project }>('/projects', { title, region });
-      sessionStorage.setItem(`pending:${project.id}`, brief);
-      go(`/s/${project.id}/plan`);
+      await then(project);
     } catch (failure) {
       setError((failure as Error).message);
       setBusy(false);
     }
   };
+  const build = (request: StartRequest) =>
+    begin(request.brief, async (project) => {
+      await api(`/projects/${project.id}/build`, request);
+      go(`/s/${project.id}/design`);
+    });
+  const talk = (brief: string) =>
+    begin(brief, async (project) => {
+      sessionStorage.setItem(`pending:${project.id}`, brief);
+      go(`/s/${project.id}/plan`);
+    });
 
   const regionLabel = (id: string) => status.regions.find((r) => r.id === id)?.label ?? id;
 
@@ -180,6 +185,10 @@ function Home({ go, email, status, onSignOut }: { go: (to: string) => void; emai
       <header className="topbar">
         <Brand go={go} />
         <span className="spacer" />
+        <ModelPicker />
+        <a className="button quiet" href="/world/" title="An endless open world: a city with mountains and sea round it, to walk, fly, drive and build in. Open a project in it from its Tour tab.">
+          World
+        </a>
         <span className="muted small topbar-text topbar-email">{email}</span>
         <ThemeSwitch />
         <button className="button quiet" onClick={() => void signOut()}>
@@ -188,49 +197,27 @@ function Home({ go, email, status, onSignOut }: { go: (to: string) => void; emai
         {confirmDialog}
       </header>
       <main className="home">
-        <h1>Describe the building you want.</h1>
-        <p className="lede">The assistant picks the right tools to draw a checked floor plan, then builds the documents, a 3D model and a walkthrough from it.</p>
+        <p className="eyebrow">From one room to a whole city</p>
+        <h1>What would you like to build?</h1>
+        <p className="lede">Describe it in your words, add pictures you like, and it is laid out, designed part by part in that style, and ready as a plan, a 3D model, a walkthrough, a video and marketing.</p>
         {!status.llmConfigured && (
           <p className="notice" role="status" style={{ marginTop: 16 }}>
             The AI assistant is not connected, so new requirements cannot be read yet. Set <code>OPENARCH3D_LLM_BASE_URL</code> and restart the server.
           </p>
         )}
-        <form className="composer-card" onSubmit={start}>
-          <label htmlFor="brief" className="muted small">
-            Your requirement
+        <StartBox busy={busy} onStart={(request) => void build(request)} secondary={{ label: 'Talk it through first', onClick: (brief) => void talk(brief) }} />
+        <div className="composer-row region-row">
+          <label className="muted small" htmlFor="region">
+            Region
           </label>
-          <textarea
-            id="brief"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) start(e);
-            }}
-            placeholder="How many rooms, what size, and anything else that matters to you…"
-          />
-          <div className="composer-row">
-            <label className="muted small" htmlFor="region">
-              Region
-            </label>
-            <select id="region" className="plain" value={region} onChange={(e) => setRegion(e.target.value)}>
-              {status.regions.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.label} ({r.currency})
-                </option>
-              ))}
-            </select>
-            <span className="spacer" />
-            <button className="button primary" disabled={busy || !text.trim()}>
-              {busy ? 'Starting…' : 'Design it'}
-            </button>
-          </div>
-        </form>
-        <div className="examples" aria-label="Examples">
-          {EXAMPLES.map((example) => (
-            <button key={example} type="button" className="chip" onClick={() => setText(example)}>
-              {example}
-            </button>
-          ))}
+          <select id="region" className="plain" value={region} onChange={(e) => setRegion(e.target.value)}>
+            {status.regions.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.label} ({r.currency})
+              </option>
+            ))}
+          </select>
+          <span className="muted small">Sets units, rough costs and building rules.</span>
         </div>
 
         <div className="section-row">
@@ -257,7 +244,7 @@ function Home({ go, email, status, onSignOut }: { go: (to: string) => void; emai
           </p>
         )}
         {projects === null && !error && <p className="muted">Loading…</p>}
-        {projects?.length === 0 && <p className="empty">Nothing here yet. Describe a building above to start your first project.</p>}
+        {projects?.length === 0 && <p className="empty">Nothing here yet. Describe anything above to start your first project.</p>}
         {projects && projects.length > 0 && (
           <div className="project-grid">
             {projects.map((project) => (
@@ -307,6 +294,9 @@ function App() {
   // A shared project opens for anyone with the link, signed in or not.
   const shared = /^\/shared\/([^/]+)/.exec(path);
   if (shared) return <SharedPage token={shared[1]!} go={go} />;
+  // F-191: a buyer's link opens the walkthrough alone.
+  const buyer = /^\/view\/([^/]+)/.exec(path);
+  if (buyer) return <BuyerPage token={buyer[1]!} />;
 
   let page: ReactNode;
   if (email === undefined || !status) page = <div className="placeholder">Loading…</div>;
@@ -322,7 +312,43 @@ function App() {
     const match = /^\/s\/([^/]+)(?:\/([^/]+))?/.exec(path);
     page = match ? <ProjectPage key={match[1]} id={match[1]!} tab={match[2] ?? 'plan'} go={go} status={status} /> : <Home go={go} email={email} status={status} onSignOut={signOut} />;
   }
-  return page;
+  return (
+    <>
+      {status?.version && <UpdateNotice version={status.version} />}
+      {page}
+    </>
+  );
+}
+
+/**
+ * A tab left open while the studio is updated keeps running the old page, with its old 3D and tools.
+ * It asks every minute, and when the tab comes back into view, and offers a reload once it changes.
+ */
+function UpdateNotice({ version }: { version: string }) {
+  const [stale, setStale] = useState(false);
+  useEffect(() => {
+    const check = () => {
+      if (document.visibilityState !== 'visible') return;
+      api<Status>('/status')
+        .then((now) => now.version && now.version !== version && setStale(true))
+        .catch(() => undefined);
+    };
+    const timer = setInterval(check, 60_000);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [version]);
+  if (!stale) return null;
+  return (
+    <div className="notice update-notice" role="status">
+      The studio has been updated. Reload to use the new version; your work is saved.
+      <button className="button primary" onClick={() => location.reload()}>
+        Reload
+      </button>
+    </div>
+  );
 }
 
 createRoot(document.getElementById('root')!).render(

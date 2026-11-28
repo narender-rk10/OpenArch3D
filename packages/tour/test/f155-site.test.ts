@@ -105,3 +105,50 @@ describe('F-155 a building in its district', () => {
     expect(standaloneHtml({ title: 't', bundleJs: '', glb: new Uint8Array([1]), data })).not.toContain('tour-site-glb');
   });
 });
+
+describe('F-173 a walkthrough of a whole area', () => {
+  const township = () => parseSpec(JSON.parse(readFileSync(join(EXAMPLES, '07-township', 'spec.json'), 'utf8')));
+
+  it('starts on a street, named by where the walker stands, and walks along it', async () => {
+    const { buildAreaTour } = await import('../src/site.js');
+    const data = buildAreaTour(township())!;
+    expect(data.levels).toHaveLength(1);
+    const at: Point = [data.start.x, data.start.y];
+    expect(placeAt(data.site!, at)).toBeDefined();
+    // Ten metres on in the direction it faces: yaw 0 faces north and turns counter-clockwise.
+    const ahead: Point = [at[0] - Math.sin(data.start.yaw) * 10, at[1] + Math.cos(data.start.yaw) * 10];
+    const end = walk(data, at, ahead);
+    expect(Math.hypot(end[0] - ahead[0], end[1] - ahead[1])).toBeLessThan(0.5);
+  });
+
+  it('a designed building in the area stands solid for the walker', async () => {
+    const { buildAreaTour } = await import('../src/site.js');
+    const p = project();
+    const data = buildAreaTour({ ...p, buildings: p.buildings })!;
+    const towerOutline = Object.values((await import('@openarch3d/spec')).partTree(p).parts).find((part) => part.kind === 'building')!.outline!;
+    const xs = towerOutline.map((q) => q[0]);
+    const ys = towerOutline.map((q) => q[1]);
+    const inside: Point = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+    const from: Point = [inside[0], Math.min(...ys) - 6];
+    const end = walk(data, from, inside);
+    expect(end[1]).toBeLessThan(Math.min(...ys));
+  });
+
+  it('a place from a map, whose [0, 0] is its south-west corner, starts in its middle and can walk', async () => {
+    const { buildAreaTour } = await import('../src/site.js');
+    const t = township();
+    const mapped = { ...t, district: { ...t.district!, context: { source: 'test', origin: { lat: 19.01, lng: 72.84 }, buildings: [], areas: [], labels: [] } } };
+    const data = buildAreaTour(mapped)!;
+    const at: Point = [data.start.x, data.start.y];
+    expect(Math.hypot(at[0], at[1])).toBeGreaterThan(50);
+    for (const step of [[3, 0], [-3, 0], [0, 3], [0, -3]] as const) {
+      const end = walk(data, at, [at[0] + step[0], at[1] + step[1]]);
+      expect(Math.hypot(end[0] - at[0], end[1] - at[1])).toBeGreaterThan(2);
+    }
+  });
+
+  it('is null with no area', async () => {
+    const { buildAreaTour } = await import('../src/site.js');
+    expect(buildAreaTour(parseSpec(JSON.parse(readFileSync(join(EXAMPLES, '03-2br-90m2', 'spec.json'), 'utf8'))))).toBeNull();
+  });
+});

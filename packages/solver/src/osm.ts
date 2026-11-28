@@ -83,6 +83,35 @@ function clipLine(line: Point[], w: number, h: number): Point[][] {
   return pieces.filter((piece) => length(piece) >= 5);
 }
 
+/** Douglas-Peucker: the fewest points that keep a line within `tolerance` metres of itself. */
+export function simplifyLine(line: Point[], tolerance: number): Point[] {
+  if (line.length <= 2) return line;
+  const keep = new Uint8Array(line.length);
+  keep[0] = keep[line.length - 1] = 1;
+  const stack: [number, number][] = [[0, line.length - 1]];
+  while (stack.length > 0) {
+    const [first, last] = stack.pop()!;
+    const [ax, ay] = line[first]!;
+    const [bx, by] = line[last]!;
+    const len = Math.hypot(bx - ax, by - ay) || 1;
+    let far = -1;
+    let farthest = tolerance;
+    for (let i = first + 1; i < last; i++) {
+      const [px, py] = line[i]!;
+      const d = Math.abs((bx - ax) * (ay - py) - (ax - px) * (by - ay)) / len;
+      if (d > farthest) {
+        farthest = d;
+        far = i;
+      }
+    }
+    if (far > 0) {
+      keep[far] = 1;
+      stack.push([first, far], [far, last]);
+    }
+  }
+  return line.filter((_, i) => keep[i]);
+}
+
 /** A strip round a polyline, for a platform the map draws as a line. */
 function strip(line: Point[], width: number): Point[] | null {
   if (line.length < 2) return null;
@@ -107,7 +136,9 @@ function strip(line: Point[], width: number): Point[] | null {
  * the box's south-west corner.
  * @deterministic
  */
-export function districtFromOsm(osm: OsmData, area: OsmArea): { district: District; notes: string[] } {
+export function districtFromOsm(osm: OsmData, area: OsmArea, opts: { simplify?: number } = {}): { district: District; notes: string[] } {
+  // F-177: for a region, lines keep only the points that bend them by more than `simplify` metres.
+  const thin = (line: Point[]) => (opts.simplify ? simplifyLine(line, opts.simplify) : line);
   const lat0 = (area.south + area.north) / 2;
   const mPerLng = 111320 * Math.cos((lat0 * Math.PI) / 180);
   const mPerLat = 110540;
@@ -131,6 +162,11 @@ export function districtFromOsm(osm: OsmData, area: OsmArea): { district: Distri
       if (inside(p) && tags.name && !labels.some((l) => l.text === `${tags.name} station` && Math.hypot(l.at[0] - p[0], l.at[1] - p[1]) < 150)) labels.push({ text: `${tags.name} station`, at: p });
       continue;
     }
+    if (element.type === 'node' && tags.place && tags.name && element.lat !== undefined && element.lon !== undefined) {
+      const p = at(element.lat, element.lon);
+      if (inside(p)) labels.push({ text: tags.name, at: p });
+      continue;
+    }
     if (element.type !== 'way' || !element.geometry || element.geometry.length < 2) continue;
     const line = element.geometry.map((g) => at(g.lat, g.lon));
     const closed = line.length > 3 && Math.hypot(line[0]![0] - line.at(-1)![0], line[0]![1] - line.at(-1)![1]) < 0.01;
@@ -147,8 +183,8 @@ export function districtFromOsm(osm: OsmData, area: OsmArea): { district: Distri
       buildings.push({ outline: ring, height: round(Math.min(height, 500)), ...(guessed ? { estimated: true } : {}), ...(tags.name ? { name: tags.name } : {}) });
       continue;
     }
-    if ((tags.leisure || tags.natural === 'water') && closed && polygonArea(ring) > 20 && !selfIntersects(ring) && inside(polygonCentroid(ring))) {
-      areas.push({ kind: tags.natural === 'water' ? 'water' : 'park', polygon: ring, ...(tags.name ? { name: tags.name } : {}) });
+    if ((tags.leisure || tags.natural === 'water' || tags.waterway === 'riverbank') && closed && polygonArea(ring) > 20 && !selfIntersects(ring) && inside(polygonCentroid(ring))) {
+      areas.push({ kind: tags.natural === 'water' || tags.waterway === 'riverbank' ? 'water' : 'park', polygon: ring, ...(tags.name ? { name: tags.name } : {}) });
       continue;
     }
     if (tags.railway === 'platform') {
@@ -157,7 +193,7 @@ export function districtFromOsm(osm: OsmData, area: OsmArea): { district: Distri
       continue;
     }
     if (tags.railway === 'rail' || tags.railway === 'subway') {
-      clipLine(line, width, depth).forEach((piece, k) => {
+      clipLine(line, width, depth).map(thin).forEach((piece, k) => {
         rails.push({
           railId: `rail-${element.id}-${k + 1}`,
           ...(tags.name ? { name: tags.name } : {}),
@@ -172,7 +208,7 @@ export function districtFromOsm(osm: OsmData, area: OsmArea): { district: Distri
     }
     const road = tags.highway ? ROADS[tags.highway] : undefined;
     if (road) {
-      clipLine(line, width, depth).forEach((piece, k) => {
+      clipLine(line, width, depth).map(thin).forEach((piece, k) => {
         roads.push({ roadId: `road-${element.id}-${k + 1}`, ...(tags.name ? { name: tags.name } : {}), kind: road.kind, centerline: piece, width: road.width, lanes: road.lanes });
       });
     }

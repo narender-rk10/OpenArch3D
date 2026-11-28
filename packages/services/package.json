@@ -1,0 +1,38 @@
+{
+  "name": "@openarch3d/services",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "workspace-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./three": {
+      "workspace-source": "./src/three.ts",
+      "types": "./dist/three.d.ts",
+      "default": "./dist/three.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE-house-planner.txt"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@openarch3d/compiler-2d": "workspace:*",
+    "@openarch3d/spec": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "sideEffects": false,
+  "devDependencies": {
+    "@types/three": "0.187.0",
+    "three": "0.187.0"
+  },
+  "peerDependencies": {
+    "three": "0.187.0"
+  }
+}

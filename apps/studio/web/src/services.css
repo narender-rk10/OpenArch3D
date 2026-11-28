@@ -1,0 +1,237 @@
+/* F-199: the Services step: the plan editor with its toolbox, the 3D view, circuits and quantities. */
+.stack.services {
+  /* The plan needs the room: wider than the other steps' reading width. */
+  max-width: 1500px;
+}
+.services .svc-ask textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  resize: vertical;
+}
+.services .svc-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.services .section-row label {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  margin-right: 12px;
+}
+.svc-bar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.segmented button {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  padding: 6px 14px;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.segmented button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.segmented button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.svc-editor {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr) 260px;
+  gap: 12px;
+  align-items: start;
+}
+.svc-toolbox {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  position: sticky;
+  top: 8px;
+}
+.svc-tool {
+  text-align: left;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 6px 9px;
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.svc-tool.on {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+.svc-plan {
+  width: 100%;
+  height: auto;
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  touch-action: none;
+  user-select: none;
+}
+.svc-plan:not(.tool-select) {
+  cursor: crosshair;
+}
+.svc-room {
+  fill: #f6f3ee;
+}
+.svc-wall {
+  fill: #9aa5b1;
+}
+.svc-room-label {
+  fill: #9aa5b1;
+  font: 600 11px sans-serif;
+  text-anchor: middle;
+  pointer-events: none;
+}
+.svc-run {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  opacity: 0.9;
+  pointer-events: none;
+}
+.svc-run.drain {
+  stroke-dasharray: 7 4;
+}
+.svc-flow {
+  fill: none;
+  stroke: #ffffff;
+  stroke-linecap: round;
+  stroke-dasharray: 1.5 13;
+  animation: svc-flow 0.9s linear infinite;
+  pointer-events: none;
+}
+@keyframes svc-flow {
+  to {
+    stroke-dashoffset: -14.5;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .svc-flow {
+    animation: none;
+  }
+}
+.svc-mark {
+  cursor: grab;
+}
+.svc-plan:not(.tool-select) .svc-mark {
+  cursor: pointer;
+}
+.svc-mark circle {
+  fill: #ffffff;
+  stroke-width: 2.2;
+}
+.svc-mark rect.big {
+  fill: #1f2933;
+}
+.svc-mark text {
+  font: 700 8px sans-serif;
+  text-anchor: middle;
+  fill: #1f2933;
+  pointer-events: none;
+}
+.svc-mark rect.big + text {
+  fill: #ffffff;
+}
+.svc-mark.sel circle,
+.svc-mark.sel rect {
+  stroke: #f5a524;
+  stroke-width: 4;
+}
+.svc-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.svc-side label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+}
+.svc-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 360px;
+  overflow: auto;
+}
+.svc-checks li button {
+  text-align: left;
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+.svc-checks li.error strong {
+  color: var(--bad);
+}
+.svc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+}
+.svc-table th,
+.svc-table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.svc-table td.bad {
+  color: var(--bad);
+  font-weight: 600;
+}
+.svc-table .swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  vertical-align: -1px;
+}
+.svc-3d-host {
+  width: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.svc-3d-host canvas {
+  display: block;
+}
+.notice.good {
+  color: var(--good);
+}
+@media (max-width: 1100px) {
+  .svc-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .svc-toolbox {
+    flex-direction: row;
+    flex-wrap: wrap;
+    position: static;
+  }
+}

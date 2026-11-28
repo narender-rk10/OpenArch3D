@@ -324,3 +324,21 @@ describe('tour data and packaging', () => {
     expect(html).toContain('&lt;b&gt;&quot;t&quot;&lt;/b&gt;');
   });
 });
+
+describe('F-179 walking speed', () => {
+  it('goes from slower than a walk to fast enough for an area, in order, with a walk among them', async () => {
+    const { SPEEDS, NORMAL_SPEED, movePlayer: move } = await import('../src/core.js');
+    const factors = SPEEDS.map((s) => s.factor);
+    expect([...factors].sort((a, b) => a - b)).toEqual(factors);
+    expect(SPEEDS[NORMAL_SPEED]!.factor).toBe(1);
+    expect(factors.at(-1)!).toBeGreaterThanOrEqual(10);
+    // At the fastest, a frame's step still cannot jump a wall: the move is checked every 5 cm.
+    const wall = [{ x: 1.1, y: 0, halfLength: 5, halfThickness: 0.1, angle: Math.PI / 2, zMin: 0, zMax: 3 }];
+    const room = [[[-10, -10], [10, -10], [10, 10], [-10, 10]]] as [number, number][][];
+    // 30 frames a second, sprinting: a step of over a metre, from just short of the wall.
+    const step = (3 * factors.at(-1)!) / 30;
+    expect(step).toBeGreaterThan(1);
+    const [x] = move([0.5, 0], [step, 0], wall, room);
+    expect(x).toBeLessThan(1);
+  });
+});

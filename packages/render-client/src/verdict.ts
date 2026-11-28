@@ -54,7 +54,7 @@ function sunPatch(spec: BuildingSpec, factor: number): JsonPatchOp[] | undefined
   const current = spec.render?.sunIntensity ?? DEFAULT_SUN;
   const next = Math.min(MAX_SUN, Math.round(current * factor * 100) / 100);
   if (next === current) return undefined;
-  const patch: JsonPatchOp[] = spec.render ? [{ op: 'replace', path: '/render/sunIntensity', value: next }] : [{ op: 'add', path: '/render', value: { sunIntensity: next } }];
+  const patch: JsonPatchOp[] = spec.render ? [{ op: spec.render.sunIntensity === undefined ? 'add' : 'replace', path: '/render/sunIntensity', value: next }] : [{ op: 'add', path: '/render', value: { sunIntensity: next } }];
   // A hint only carries a patch that really produces a valid spec.
   return validateBuilding(applyOps(spec, patch)).spec ? patch : undefined;
 }

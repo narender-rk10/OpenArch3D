@@ -9,10 +9,26 @@ import { compilePlan } from '@openarch3d/compiler-2d';
 import { addFurniture, buildBuilding, exportGLB, placeFurniture } from '@openarch3d/compiler-3d';
 import { buildingSpec, parseSpec, type BuildingSpec, type ProjectSpec } from '@openarch3d/spec';
 import { buildTourData } from '@openarch3d/tour/data';
+import type { TourListing } from '@openarch3d/tour/core';
 import { loadScanPack } from '@openarch3d/assets/scans';
+import { loadSoundPack } from '@openarch3d/assets/sounds';
 import { buildTourSite } from '@openarch3d/tour/site';
 import { standaloneHtml } from '@openarch3d/tour/standalone';
-import { build } from 'esbuild';
+import { build as esbuild, stop, type BuildOptions } from 'esbuild';
+
+/**
+ * esbuild runs a helper process. If the system stops it (as Windows does when memory runs low),
+ * every later build fails with "The service was stopped", so start a fresh one and try once more.
+ */
+async function build(options: BuildOptions & { write: false }) {
+  try {
+    return await esbuild(options);
+  } catch (error) {
+    if (!/service was stopped|service is no longer running/i.test((error as Error).message)) throw error;
+    await stop();
+    return esbuild(options);
+  }
+}
 
 export async function buildBundle(): Promise<string> {
   const result = await build({
@@ -45,8 +61,11 @@ export async function buildRecorderBundle(): Promise<string> {
   return result.outputFiles[0]!.text;
 }
 
-/** `project`, when given, puts the building in its district (F-155), if it stands on a parcel. */
-export async function tourHtml(spec: BuildingSpec, title: string, bundleJs: string, project?: ProjectSpec): Promise<string> {
+/**
+ * `project`, when given, puts the building in its district (F-155), if it stands on a parcel. A file to
+ * open on its own carries its sounds (F-182); `sounds: false` leaves them out, as the web app does.
+ */
+export async function tourHtml(spec: BuildingSpec, title: string, bundleJs: string, project?: ProjectSpec, opts: { sounds?: boolean; listing?: TourListing } = {}): Promise<string> {
   const layouts = compilePlan(spec);
   let scene = buildBuilding(spec, layouts);
   for (const layout of layouts) {
@@ -58,12 +77,14 @@ export async function tourHtml(spec: BuildingSpec, title: string, bundleJs: stri
     }
   }
   const glb = await exportGLB(scene, { draco: false, embedTextures: 'auto' });
-  const data = buildTourData(spec, scene);
+  // F-176: the weather and time of day it is saved with, as the web app's walkthrough has them.
+  const data = { ...buildTourData(spec, scene), ...(spec.render?.mood ? { mood: spec.render.mood } : {}), ...(opts.listing ? { listing: opts.listing } : {}) };
   const site = project?.district && spec.building ? buildTourSite(project, spec.building.buildingId) : null;
   const scans = loadScanPack([...Object.keys(scene.materials), ...Object.keys(site?.scene.materials ?? {})]);
-  if (!site) return standaloneHtml({ title, bundleJs, glb: glb.bytes, data, scans });
+  const sounds = opts.sounds === false ? {} : { sounds: loadSoundPack() };
+  if (!site) return standaloneHtml({ title, bundleJs, glb: glb.bytes, data, scans, ...sounds });
   const siteGlb = await exportGLB(site.scene, { draco: false, embedTextures: 'auto' });
-  return standaloneHtml({ title, bundleJs, glb: glb.bytes, data: { ...data, site: site.site }, siteGlb: siteGlb.bytes, scans });
+  return standaloneHtml({ title, bundleJs, glb: glb.bytes, data: { ...data, site: site.site }, siteGlb: siteGlb.bytes, scans, ...sounds });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolvePath(process.argv[1])).href) {

@@ -24,7 +24,6 @@ export interface RouterOptions {
   jobs: JobQueue;
   render?: RenderClient | null;
   signingKey: string;
-  editorUrl: string;
   tourBundle: () => Promise<string>;
   /** Picks the model route. The argument is the MCP server, for routes that use the client's model. */
   llmFor: (server: Server) => Llm;
@@ -60,7 +59,6 @@ export function createMcpServer(options: RouterOptions): Server {
       jobs: options.jobs,
       render: options.render,
       signingKey: options.signingKey,
-      editorUrl: options.editorUrl,
       tourBundle: options.tourBundle,
       media: options.media,
       onOutput: options.onOutput,
@@ -145,7 +143,6 @@ export interface BootConfig {
   publicUrl: string;
   token: string | undefined;
   signingKey: string;
-  editorUrl: string;
   llmMode: 'gateway' | 'sampling';
 }
 
@@ -172,7 +169,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BootConfig {
     publicUrl,
     token,
     signingKey: loadSigningKey(env),
-    editorUrl: read('EDITOR_URL') ?? `${publicUrl}/editor`,
     llmMode: mode,
   };
 }
@@ -185,7 +181,6 @@ export function routerOptions(config: BootConfig, tourBundle: () => Promise<stri
     jobs: new JobQueue(),
     render: env[`${ENV_PREFIX}BLENDER_PATH`] ? createRenderClient(createBlenderProvider({ blenderPath: env[`${ENV_PREFIX}BLENDER_PATH`]!, workDir: join(config.dataDir, 'renders') })) : null,
     signingKey: config.signingKey,
-    editorUrl: config.editorUrl,
     tourBundle,
     llmFor: (server) =>
       config.llmMode === 'sampling'

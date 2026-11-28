@@ -2,6 +2,7 @@ import { materialFor, type Material } from '@openarch3d/assets';
 import { insidePolygon, type ObjectDef, type Point } from '@openarch3d/spec';
 import { VIADUCT_DECK as DECK, type DistrictPlan, type ParcelPlan } from '@openarch3d/compiler-2d';
 import Module from 'manifold-3d';
+import { ShapeUtils, Vector2 } from 'three';
 import { buildRecipe, placedMesh, recipeMaterial } from './recipe.js';
 import type { MeshData, SceneGraph, SceneGroup, SceneNode } from './scene.js';
 
@@ -16,6 +17,24 @@ const KERB = 0.15;
 /** Deck level of an elevated line, above the street. */
 const VIADUCT_DECK = DECK;
 const VIADUCT_PIER_SPACING = 30;
+/**
+ * F-177: an area wider than this, metres, is drawn the light way: roads and rails as flat strips,
+ * existing buildings as plain blocks, and no sleepers, road markings or street trees. Past about
+ * 2 km, the full drawing took minutes and gigabytes on an ordinary laptop.
+ */
+export const LEAN_ABOVE = 2000;
+/**
+ * Whether an area is drawn the light way: too wide, or with more roads, tracks or buildings than the
+ * full drawing manages in under a minute (Dadar's 408 roads, 42 tracks and 634 buildings took 36 s).
+ * @deterministic
+ */
+export function drawsLight(plan: DistrictPlan): boolean {
+  const xs = plan.boundary.map((p) => p[0]);
+  const ys = plan.boundary.map((p) => p[1]);
+  const across = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  return across > LEAN_ABOVE || plan.roads.length > 600 || plan.rails.length > 80 || (plan.context?.buildings.length ?? 0) > 3000;
+}
+
 /** Street trees stand this far apart along a footpath. */
 const STREET_TREE_SPACING = 16;
 
@@ -33,11 +52,155 @@ function meshOf(solid: Solid): MeshData {
   return { positions, indices: Array.from(triVerts) };
 }
 
-const section = (polygon: readonly Point[]): Section => new CrossSection([polygon.map((p) => [p[0], p[1]] as [number, number])], 'NonZero');
+const section = (polygon: readonly Point[]): Section => keep(new CrossSection([polygon.map((p) => [p[0], p[1]] as [number, number])], 'NonZero'));
+
+/**
+ * The geometry library keeps every shape in its own memory until it is deleted, and a city makes
+ * hundreds of thousands of them (sleepers above all). Built and never freed, they filled that memory
+ * until the library broke for good. So while a scene is built, every shape made is noted, and all of
+ * them are deleted once the meshes have been copied out.
+ */
+let made: unknown[] | null = null;
+function keep<T>(shape: T): T {
+  made?.push(shape);
+  return shape;
+}
+const NEW_SECTION = { statics: ['square', 'circle', 'union', 'difference', 'intersection', 'compose', 'ofPolygons', 'hull'], members: ['add', 'subtract', 'intersect', 'rectClip', 'decompose', 'transform', 'translate', 'rotate', 'scale', 'mirror', 'simplify', 'offset', 'hull'] };
+const NEW_SOLID = {
+  statics: ['cube', 'cylinder', 'sphere', 'tetrahedron', 'extrude', 'revolve', 'compose', 'union', 'difference', 'intersection', 'levelSet', 'smooth', 'ofMesh', 'hull'],
+  members: ['add', 'subtract', 'intersect', 'decompose', 'warp', 'transform', 'translate', 'rotate', 'scale', 'mirror', 'calculateCurvature', 'calculateNormals', 'smoothByNormals', 'smoothOut', 'refine', 'refineToLength', 'refineToTolerance', 'setProperties', 'setTolerance', 'simplify', 'asOriginal', 'trimByPlane', 'split', 'splitByPlane', 'slice', 'project', 'hull'],
+};
+function freeing<T>(work: () => T): T {
+  if (made) return work();
+  made = [];
+  const restore: (() => void)[] = [];
+  const wrap = (target: Record<string, unknown>, name: string) => {
+    const original = target[name];
+    if (typeof original !== 'function') return;
+    target[name] = function (this: unknown, ...args: unknown[]) {
+      return keep((original as (...a: unknown[]) => unknown).apply(this, args));
+    };
+    restore.push(() => (target[name] = original));
+  };
+  const section = CrossSection as unknown as Record<string, unknown> & { prototype: Record<string, unknown> };
+  const solid = Manifold as unknown as Record<string, unknown> & { prototype: Record<string, unknown> };
+  for (const name of NEW_SECTION.statics) wrap(section, name);
+  for (const name of NEW_SECTION.members) wrap(section.prototype, name);
+  for (const name of NEW_SOLID.statics) wrap(solid, name);
+  for (const name of NEW_SOLID.members) wrap(solid.prototype, name);
+  try {
+    return work();
+  } finally {
+    for (const undo of restore.reverse()) undo();
+    const gone = new Set<unknown>();
+    for (const shape of made.flat()) {
+      if (!shape || gone.has(shape) || typeof (shape as { delete?: unknown }).delete !== 'function') continue;
+      gone.add(shape);
+      try {
+        (shape as { delete(): void }).delete();
+      } catch {
+        // Already deleted.
+      }
+    }
+    made = null;
+  }
+}
 
 function slab(shape: Section, z0: number, z1: number): Solid | null {
   if (shape.isEmpty() || z1 <= z0) return null;
   return Manifold.extrude(shape, z1 - z0).translate([0, 0, z0]);
+}
+
+/**
+ * F-177: a flat strip `width` wide along a line, `y` metres up, as a mesh in glTF axes, facing up.
+ * No geometry library: a region has tens of thousands of these.
+ */
+function ribbon(line: readonly Point[], width: number, y: number): MeshData {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const half = width / 2;
+  line.forEach((p, i) => {
+    const a = line[Math.max(0, i - 1)]!;
+    const b = line[Math.min(line.length - 1, i + 1)]!;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const [nx, ny] = [(-(b[1] - a[1]) / len) * half, ((b[0] - a[0]) / len) * half];
+    // Plan (x east, y north) to glTF (x, up, -north).
+    positions.push(snap(p[0] + nx), snap(y), snap(-(p[1] + ny)), snap(p[0] - nx), snap(y), snap(-(p[1] - ny)));
+  });
+  for (let i = 0; i + 1 < line.length; i++) {
+    const [l0, r0, l1, r1] = [i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 3];
+    // Wound so the face looks up (+y), checked per quad as the line may turn either way.
+    const up = (u: number, v: number, w: number) => {
+      const [ax, az] = [positions[v * 3]! - positions[u * 3]!, positions[v * 3 + 2]! - positions[u * 3 + 2]!];
+      const [bx, bz] = [positions[w * 3]! - positions[u * 3]!, positions[w * 3 + 2]! - positions[u * 3 + 2]!];
+      return az * bx - ax * bz > 0;
+    };
+    for (const [u, v, w] of [[l0, r0, l1], [r0, r1, l1]] as const) {
+      if (up(u, v, w)) indices.push(u, v, w);
+      else indices.push(u, w, v);
+    }
+  }
+  return { positions, indices };
+}
+
+/**
+ * F-177: a block standing on an outline from `base` to `top`, walls and a flat roof, as a mesh in
+ * glTF axes with every face looking out. No geometry library: a city has thousands of these.
+ */
+function prism(outline: readonly Point[], base: number, top: number): MeshData {
+  // Corners counter-clockwise, so each wall's outside is to the right of the way round.
+  const ring = signedArea(outline) < 0 ? [...outline].reverse() : [...outline];
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const at = (p: Point, y: number) => {
+    positions.push(snap(p[0]), snap(y), snap(-p[1]));
+    return positions.length / 3 - 1;
+  };
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!;
+    const b = ring[(i + 1) % ring.length]!;
+    const [a0, b0, b1, a1] = [at(a, base), at(b, base), at(b, top), at(a, top)];
+    // Seen from outside, a to b runs left to right, so these turn counter-clockwise.
+    indices.push(a0, b0, b1, a0, b1, a1);
+  }
+  const roof = ShapeUtils.triangulateShape(ring.map((p) => new Vector2(p[0], p[1])), []);
+  const first = positions.length / 3;
+  for (const p of ring) at(p, top);
+  for (const [i, j, k] of roof) {
+    // Face up: counter-clockwise in plan. The triangulator does not promise an order, so check.
+    const [p, q, r] = [ring[i!]!, ring[j!]!, ring[k!]!];
+    const up = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]) > 0;
+    if (up) indices.push(first + i!, first + j!, first + k!);
+    else indices.push(first + i!, first + k!, first + j!);
+  }
+  return { positions, indices };
+}
+
+function signedArea(ring: readonly Point[]): number {
+  let sum = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [x1, y1] = ring[i]!;
+    const [x2, y2] = ring[(i + 1) % ring.length]!;
+    sum += x1 * y2 - x2 * y1;
+  }
+  return sum / 2;
+}
+
+function mergeMeshes(meshes: MeshData[]): MeshData {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (const mesh of meshes) {
+    const base = positions.length / 3;
+    for (const v of mesh.positions) positions.push(v);
+    for (const i of mesh.indices) indices.push(base + i);
+  }
+  return { positions, indices };
+}
+
+function pushMesh(nodes: SceneNode[], used: Set<string>, id: string, group: SceneGroup, material: string, mesh: MeshData, specRef: string): void {
+  if (mesh.indices.length === 0) return;
+  used.add(material);
+  nodes.push({ id, group, levelId: 'district', material, mesh, translation: [0, 0, 0], rotationY: 0, specRef });
 }
 
 /** A rectangle round the segment a-b, `width` across. */
@@ -165,6 +328,10 @@ function massingSolids(parcel: ParcelPlan): { body: Solid; bands: Solid; roof: S
  * @deterministic
  */
 export function buildDistrictScene(plan: DistrictPlan, specId: string, catalog: readonly ObjectDef[] = []): SceneGraph {
+  return freeing(() => districtScene(plan, specId, catalog));
+}
+
+function districtScene(plan: DistrictPlan, specId: string, catalog: readonly ObjectDef[]): SceneGraph {
   const nodes: SceneNode[] = [];
   const used = new Set<string>();
   const add = (id: string, group: SceneGroup, material: string, solid: Solid | null, specRef: string) => {
@@ -173,18 +340,43 @@ export function buildDistrictScene(plan: DistrictPlan, specId: string, catalog: 
     nodes.push({ id, group, levelId: 'district', material, mesh: meshOf(solid), translation: [0, 0, 0], rotationY: 0, specRef });
   };
   const boundary = section(plan.boundary);
+  // F-177: a region tens of kilometres across has millions of sleepers, dashes and street trees,
+  // which no one sees from the height it is looked at from. Its roads, rails and water still show.
+  const lean = drawsLight(plan);
 
-  // Ground, a little wider than the district so its edge is not a cliff.
-  add('ground', 'floors', 'site-ground', slab(boundary.offset(40, 'Miter'), -0.3, -0.02), 'district');
+  // Ground, a little wider than the district so its edge is not a cliff. Under a region it lies a
+  // metre down: seen from tens of kilometres away, a graphics card cannot tell centimetres apart.
+  add('ground', 'floors', 'site-ground', slab(boundary.offset(40, 'Miter'), lean ? -1.2 : -0.3, lean ? -1 : -0.02), 'district');
+
+  if (lean) {
+    // F-177: a region's roads and rails as flat strips, one mesh a material, with no cutting or
+    // joining: overlaps at junctions are the same colour, so they do not show.
+    const strips = (lines: { line: readonly Point[]; width: number; y: number }[]) => mergeMeshes(lines.map(({ line, width, y }) => ribbon(line, width, y)));
+    pushMesh(nodes, used, 'roads:carriageway', 'floors', 'asphalt', strips(plan.roads.map((road) => ({ line: road.centerline, width: road.width, y: 0 }))), 'district:roads');
+    const shown = plan.rails.filter((rail) => rail.level !== 'underground');
+    pushMesh(nodes, used, 'rails:ground', 'floors', 'ballast', strips(shown.filter((rail) => rail.level !== 'elevated').map((rail) => ({ line: rail.centerline, width: rail.corridor - 2, y: 0.4 }))), 'district:rails');
+    pushMesh(nodes, used, 'rails:viaduct', 'walls', 'viaduct-concrete', strips(shown.filter((rail) => rail.level === 'elevated').map((rail) => ({ line: rail.centerline, width: rail.corridor - 2, y: VIADUCT_DECK }))), 'district:rails');
+  }
 
   // Roads.
-  const carriageways = plan.roads.map((road) => CrossSection.intersection(corridor(road.centerline, road.width - 2 * road.footpath), boundary));
+  const carriageways = lean ? [] : plan.roads.map((road) => CrossSection.intersection(corridor(road.centerline, road.width - 2 * road.footpath), boundary));
+  // Each road's reach, to join it only with the roads that can touch it.
+  const reach = plan.roads.map((road) => {
+    const pad = road.width / 2 + 2;
+    const xs2 = road.centerline.map((p) => p[0]);
+    const ys2 = road.centerline.map((p) => p[1]);
+    return [Math.min(...xs2) - pad, Math.min(...ys2) - pad, Math.max(...xs2) + pad, Math.max(...ys2) + pad] as const;
+  });
+  const touching = (a: number, b: number) => reach[a]![0] <= reach[b]![2] && reach[b]![0] <= reach[a]![2] && reach[a]![1] <= reach[b]![3] && reach[b]![1] <= reach[a]![3];
+  if (!lean) {
   const allRoad = CrossSection.intersection(CrossSection.union(plan.roads.map((road) => corridor(road.centerline, road.width))), boundary);
   const allCarriage = CrossSection.union(carriageways);
   add('roads:carriageway', 'floors', 'asphalt', slab(allCarriage, -0.02, 0.02), 'district:roads');
   add('roads:footpath', 'floors', 'footpath-paving', slab(CrossSection.difference(allRoad, allCarriage), -0.02, KERB), 'district:roads');
   plan.roads.forEach((road, r) => {
-    const others = CrossSection.union(carriageways.filter((_, i) => i !== r));
+    // Only roads that reach this one can cut its markings: joining every other road made each road
+    // cost as much as the whole map, so a big area took minutes.
+    const others = CrossSection.union(carriageways.filter((_, i) => i !== r && touching(i, r)));
     const marks: Point[][] = [];
     const lanes = road.lanes ?? 2;
     if (lanes >= 4) {
@@ -225,12 +417,14 @@ export function buildDistrictScene(plan: DistrictPlan, specId: string, catalog: 
     const rails: Section[] = [];
     for (const offset of spread) {
       const track = offsetLine(rail.centerline, offset);
-      if (!elevated) for (const s of stations(track, 0.65)) sleepers.push(section(plank(s.at, s.dir, 0.24, 2.5)));
+      if (!elevated && !lean) for (const s of stations(track, 0.65)) sleepers.push(section(plank(s.at, s.dir, 0.24, 2.5)));
       for (const side of [-0.72, 0.72]) rails.push(corridor(offsetLine(track, side), 0.08));
     }
     const top = elevated ? base : 0.35;
     if (sleepers.length > 0) add(`rail:${rail.railId}:sleepers`, 'fixtures', 'sleeper-concrete', slab(CrossSection.intersection(CrossSection.compose(sleepers), boundary), top, top + 0.18), `rail:${rail.railId}`);
     add(`rail:${rail.railId}:rails`, 'fixtures', 'steel-rail', slab(CrossSection.intersection(CrossSection.union(rails), boundary), top + 0.18, top + 0.34), `rail:${rail.railId}`);
+  }
+
   }
 
   // Parcels: the plot, then its building.
@@ -251,7 +445,10 @@ export function buildDistrictScene(plan: DistrictPlan, specId: string, catalog: 
     const bodies: Solid[] = [];
     const bands: Solid[] = [];
     const roofs: Solid[] = [];
-    for (const b of context.buildings) {
+    if (lean) {
+      pushMesh(nodes, used, 'context:blocks', 'walls', 'plaster-facade', mergeMeshes(context.buildings.map((b) => prism(b.outline, 0, b.height))), 'district:context');
+    }
+    for (const b of lean ? [] : context.buildings) {
       const outline = section(b.outline);
       const inner = outline.offset(-0.3, 'Miter');
       const floors = Math.max(1, Math.round(b.height / 3.2));
@@ -271,7 +468,7 @@ export function buildDistrictScene(plan: DistrictPlan, specId: string, catalog: 
       add('context:walls', 'walls', 'plaster-facade', Manifold.compose(bands), 'district:context');
       add('context:roofs', 'walls', 'concrete-band', Manifold.compose(roofs), 'district:context');
     }
-    const kinds = { park: { material: 'lawn', z0: -0.02, z1: KERB }, water: { material: 'paint-#4f7f99', z0: -0.4, z1: -0.05 }, platform: { material: 'concrete-band', z0: 0, z1: 0.9 } } as const;
+    const kinds = { park: { material: 'lawn', z0: -0.02, z1: KERB - 0.04 }, water: { material: 'paint-#4f7f99', z0: -0.4, z1: -0.05 }, platform: { material: 'concrete-band', z0: 0, z1: 0.9 } } as const;
     for (const kind of ['park', 'water', 'platform'] as const) {
       const shapes = context.areas.filter((a) => a.kind === kind).map((a) => section(a.polygon));
       if (shapes.length === 0) continue;
@@ -286,7 +483,7 @@ export function buildDistrictScene(plan: DistrictPlan, specId: string, catalog: 
     insidePolygon(p, plan.boundary) &&
     !roadOutlines.some((outline) => insidePolygon(p, outline)) &&
     !plan.rails.some((rail) => (rail.level ?? 'ground') === 'ground' && rail.centerline.some((_, i, l) => i > 0 && distanceToSegment(p, l[i - 1]!, l[i]!) < rail.corridor / 2 + 1));
-  for (const road of plan.roads) {
+  for (const road of lean ? [] : plan.roads) {
     if (road.footpath < 2) continue;
     for (const side of [-1, 1]) {
       for (const s of stations(offsetLine(road.centerline, side * (road.width / 2 - road.footpath / 2)), STREET_TREE_SPACING)) if (clear(s.at)) spots.push(s.at);

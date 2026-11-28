@@ -44,6 +44,7 @@ const FORMATS = [
   ['brochure', 'Brochure', 'Several A4 pages: pictures, plans and room sizes.'],
   ['social-square', 'Square post', '1080 × 1080 image for Instagram and Facebook feeds.'],
   ['social-story', 'Story', '1080 × 1920 image for Stories and WhatsApp status.'],
+  ['infographic', 'Infographic', 'The plan, room sizes, features and nearby places, as one 1080 × 1350 image.'],
 ] as const;
 const VIDEOS = [
   ['16:9', 'Wide video', 'For YouTube and websites.'],
@@ -60,6 +61,7 @@ const NAMES: Record<string, string> = {
   brochure: 'Brochure',
   'social-square': 'Square post',
   'social-story': 'Story',
+  infographic: 'Infographic',
   '16:9': 'Wide video',
   '9:16': 'Tall video',
   '1:1': 'Square video',
@@ -333,7 +335,7 @@ export function MarketingTab({ project, version }: { project: Project; version: 
           </button>
         </div>
         <h2 style={{ marginTop: 20 }}>Your details</h2>
-        <p className="muted small">The assistant will never make up a price, contact details or a registration number, so add those here. Text that disagrees with the plan, such as the wrong number of bedrooms, is refused.</p>
+        <p className="muted small">The assistant will never make up a price, contact details or a registration number, so add those here. Text that disagrees with the plan, such as the wrong number of bedrooms, is refused. The headline, address, price and contact also open the walkthrough for buyers, on its welcome screen (Tour tab, Share with buyers).</p>
         <div className="form-grid">
           <Field label="Headline" value={copy.headline} onChange={set('headline')} maxLength={120} />
           <Field label="Tagline" value={copy.tagline} onChange={set('tagline')} maxLength={200} />
@@ -428,7 +430,7 @@ export function MarketingTab({ project, version }: { project: Project; version: 
               <div className="output" key={output.id}>
                 {output.kind === 'video' ? (
                   <video src={output.url} controls preload="metadata" className="output-media" aria-label={NAMES[output.format] ?? output.format} />
-                ) : output.format.startsWith('social') ? (
+                ) : output.format.startsWith('social') || output.format === 'infographic' ? (
                   <img src={output.url} alt={NAMES[output.format] ?? output.format} className="output-media" />
                 ) : null}
                 <a className="button" href={output.url} target="_blank" rel="noreferrer">

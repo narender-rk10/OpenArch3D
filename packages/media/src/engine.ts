@@ -65,7 +65,33 @@ export interface MediaEngine {
   pdf(html: string): Promise<Uint8Array>;
   /** A self-contained page to a PNG of exactly this size. */
   png(html: string, width: number, height: number): Promise<Uint8Array>;
+  /**
+   * F-188: open a walkthrough of a written scene with no network and a hard time limit, and read back
+   * what its code made: the report, pictures and the model. `errors` says why it could not.
+   */
+  sceneCheck?(tourHtml: string): Promise<SceneCheck>;
 }
+
+/** F-188: what a written scene's check run found. */
+export interface SceneCheck {
+  errors: string[];
+  report?: {
+    stats: { triangles: number; meshes: number; lights: number; box: number[]; animated: boolean };
+    colliders: { x: number; y: number; halfLength: number; halfThickness: number; angle: number; zMin: number; zMax: number }[];
+    spawn: { x: number; y: number; yaw: number };
+    bounds: [number, number][];
+    problems: string[];
+  };
+  /** JPEG data URLs. */
+  shots?: string[];
+  /** The scene as a binary glTF. */
+  glb?: Uint8Array;
+}
+
+/** A scene's code gets this long to build before it is stopped. */
+const SCENE_CHECK_MS = 45_000;
+/** The scene's page may reach nothing but its own data. */
+const SCENE_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src blob: data:";
 
 const SIZES: Record<VideoAspect, { width: number; height: number }> = {
   '16:9': { width: 1280, height: 720 },
@@ -118,9 +144,11 @@ async function addFonts(page: ChromePage): Promise<void> {
 }
 
 /** @returns null when this machine has no Chrome, so the app can say what is missing. */
-export function createMediaEngine(opts: { chromePath?: string | undefined; recorderBundle: () => Promise<string> }): MediaEngine | null {
+export function createMediaEngine(opts: { chromePath?: string | undefined; recorderBundle: () => Promise<string>; software?: boolean }): MediaEngine | null {
   const chromePath = findChrome(opts.chromePath);
   if (!chromePath) return null;
+  // Software graphics, when asked: for tests, and servers with no graphics card to share.
+  const chrome = <T,>(work: (page: ChromePage) => Promise<T>) => withChrome(chromePath, work, { software: opts.software === true });
 
   // Rendering is heavy and has no GPU to share, so work runs one piece at a time.
   let queue: Promise<unknown> = Promise.resolve();
@@ -160,7 +188,7 @@ export function createMediaEngine(opts: { chromePath?: string | undefined; recor
   ) =>
     inTurn(() =>
       serveTour(tourHtml, ({ page: url, upload, received }) =>
-        withChrome(chromePath, async (page) => {
+        chrome(async (page) => {
           await openTour(page, url, how.mode, SIZES[how.aspect]);
           await addFonts(page);
           await page.eval(await opts.recorderBundle());
@@ -233,7 +261,7 @@ export function createMediaEngine(opts: { chromePath?: string | undefined; recor
     photos: (tourHtml, requests, size = { width: 1600, height: 1000 }) =>
       inTurn(() =>
         serveTour(tourHtml, ({ page: url }) =>
-          withChrome(chromePath, async (page) => {
+          chrome(async (page) => {
             await openTour(page, url, 'free', size);
             const out: Photo[] = [];
             for (const request of requests) {
@@ -251,7 +279,7 @@ export function createMediaEngine(opts: { chromePath?: string | undefined; recor
     pathTraced: (tourHtml, request) =>
       inTurn(() =>
         serveTour(tourHtml, ({ page: url }) =>
-          withChrome(chromePath, async (page) => {
+          chrome(async (page) => {
             await openTour(page, url, 'free', { width: request.width, height: request.height });
             const view = request.shot.startsWith('aerial:')
               ? `window.tour.capture.aerial(${JSON.stringify(request.shot.slice('aerial:'.length))})`
@@ -265,16 +293,81 @@ export function createMediaEngine(opts: { chromePath?: string | undefined; recor
 
     pdf: (html) =>
       inTurn(() =>
-        withChrome(chromePath, async (page) => {
+        chrome(async (page) => {
           await staticPage(page, html);
           const { data } = await page.send('Page.printToPDF', { printBackground: true, preferCSSPageSize: true, marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0 });
           return Buffer.from(data, 'base64');
         }),
       ),
 
+    sceneCheck: (tourHtml) =>
+      inTurn(async () => {
+        const token = randomBytes(12).toString('hex');
+        const server = createServer((req, res) => {
+          if (req.url?.startsWith(`/${token}/scene`)) res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': SCENE_CSP }).end(tourHtml);
+          else res.writeHead(404).end();
+        });
+        await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+        const { port } = server.address() as { port: number };
+        try {
+          return await chrome(async (page): Promise<SceneCheck> => {
+            await page.size(960, 600);
+            await page.send('Network.enable');
+            // Nothing past the page itself: the code cannot call out, whatever it tries.
+            await page.send('Network.setBlockedURLs', { urls: ['https://*', 'ws://*', 'wss://*', 'file://*'] });
+            // Code stuck in a loop cannot answer; stopping it ends the check with an error instead.
+            const stopper = setTimeout(() => void page.send('Runtime.terminateExecution').catch(() => undefined), SCENE_CHECK_MS);
+            try {
+              await page.send('Page.navigate', { url: `http://127.0.0.1:${port}/${token}/scene?capture=1&quality=desktop&mode=free` });
+              const settled = await page.waitFor('window.tourEvents?.ready >= 1 || (window.tourEvents?.errors.length ?? 0) > 0', SCENE_CHECK_MS);
+              if (!settled) return { errors: ['The scene took too long to build and was stopped.'] };
+              const errors = await page.eval<string[]>('window.tourEvents.errors');
+              if (errors.length > 0) return { errors: errors.map((e) => e.replace(/^Error: /, '')) };
+              const report = await page.eval<SceneCheck['report']>('window.tour.sceneReport()');
+              const shots = await page.eval<string[]>('window.tour.sceneShots(960, 600)');
+              // F-188: a picture that is mostly white or mostly black is a lighting mistake.
+              const looks = await page.eval<{ white: number; black: number }[]>(`Promise.all(${JSON.stringify(shots)}.map((src) => new Promise((done) => {
+                const image = new Image();
+                image.onload = () => {
+                  const canvas = document.createElement('canvas');
+                  canvas.width = canvas.height = 64;
+                  const g = canvas.getContext('2d');
+                  g.drawImage(image, 0, 0, 64, 64);
+                  const d = g.getImageData(0, 0, 64, 64).data;
+                  let white = 0, black = 0;
+                  for (let i = 0; i < d.length; i += 4) {
+                    const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+                    if (l > 250) white++;
+                    if (l < 6) black++;
+                  }
+                  done({ white: white / 4096, black: black / 4096 });
+                };
+                image.onerror = () => done({ white: 0, black: 0 });
+                image.src = src;
+              })))`);
+              const views = ['from above', 'from the side', 'where a walk starts'];
+              if (report)
+                looks.forEach((look, i) => {
+                  if (look.white >= 0.35) report.problems.push(`The picture ${views[i]} is ${Math.round(look.white * 100)}% blown out to white: lights or emissive parts are too strong.`);
+                  if (look.black >= 0.9) report.problems.push(`The picture ${views[i]} is ${Math.round(look.black * 100)}% black: the scene there is unlit or hidden.`);
+                });
+              const glb = await page.eval<string>('window.tour.exportGlb()');
+              return { errors: [], ...(report ? { report } : {}), shots, glb: Buffer.from(glb, 'base64') };
+            } catch (error) {
+              return { errors: [/terminat/i.test((error as Error).message) ? 'The scene took too long to build and was stopped.' : (error as Error).message] };
+            } finally {
+              clearTimeout(stopper);
+            }
+          });
+        } finally {
+          server.closeAllConnections();
+          server.close();
+        }
+      }),
+
     png: (html, width, height) =>
       inTurn(() =>
-        withChrome(chromePath, async (page) => {
+        chrome(async (page) => {
           await page.size(width, height);
           await staticPage(page, html);
           const { data } = await page.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width, height, scale: 1 } });

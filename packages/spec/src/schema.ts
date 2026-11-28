@@ -120,10 +120,16 @@ export const LevelSchema = z.strictObject({
   repeat: z.strictObject({ from: z.int().min(0), to: z.int().min(1) }).optional(),
 });
 
-const HexColorSchema = z.string().regex(/^#[0-9a-f]{6}$/i, 'must be a colour such as #a1b2c3');
+// Both cases spelled out: a JSON Schema pattern has no `i` flag, so tools that publish this schema would
+// refuse a colour in capitals that the plan itself accepts.
+const HexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'must be a colour such as #a1b2c3');
 const Vector3Schema = z.tuple([finite, finite, finite]);
-/** An object file is an address on this site, or in the editor's own furniture library. */
-const OBJECT_SRC = /^(https:\/\/byrpxoiotywskoojsrzd\.supabase\.co\/storage\/v1\/object\/public\/items\/|https?:\/\/[^/]+\/api\/objects\/)/;
+/**
+ * An object file is a model in the 3D editor's own furniture library (`/items/<name>/model.glb`, served by
+ * this site), or one uploaded to this site. Projects saved before the library moved here still name the
+ * upstream library's storage address, and stay valid.
+ */
+const OBJECT_SRC = /^(\/items\/[a-z0-9-]+\/model\.glb$|https:\/\/byrpxoiotywskoojsrzd\.supabase\.co\/storage\/v1\/object\/public\/items\/|https?:\/\/[^/]+\/api\/objects\/)/;
 const MAX_EDITOR_LAYER_CHARS = 2_000_000;
 
 /** One thing standing in the home, such as a sofa, a person or a pet. Coordinates: +x east, +y up, +z south, from the level's floor. */
@@ -218,8 +224,71 @@ const constraintsShape = z.strictObject({
   /** Most floor area allowed per unit of site area (FSI or FAR), from the user's local rules. */
   maxFsi: positive.optional(),
 });
-/** Settings for photo-real renders (F-063). They change nothing about the building. */
-const renderShape = z.strictObject({ sunIntensity: positive.max(20) });
+/** F-176: the weather and time of day pictures, the 3D view and the walkthrough show. */
+export const MoodSchema = z.enum(['sunny', 'summer', 'cloudy', 'rainy', 'winter', 'evening', 'night']);
+/** Settings for pictures (F-063, F-176). They change nothing about the building. */
+const renderShape = z.strictObject({ sunIntensity: positive.max(20).optional(), mood: MoodSchema.optional() });
+
+/**
+ * F-199: a building's services, electrical wiring and plumbing, as points on the plan. The runs between
+ * them (cables, pipes) are always routed again from these, so editing a point re-routes its run.
+ */
+export const ELECTRIC_KINDS = ['socket', 'socket2', 'socket_wet', 'power', 'switch', 'switch2', 'light', 'light_wall', 'fan', 'ac', 'geyser', 'data', 'outdoor', 'junction'] as const;
+export const CIRCUIT_KINDS = ['light', 'socket', 'power', 'wet', 'ac', 'outdoor'] as const;
+export const FIXTURE_KINDS = ['wc', 'basin', 'shower', 'bath', 'sink', 'washer', 'dishwasher', 'tap'] as const;
+export const PLUMB_KINDS = ['fixture', 'tank', 'entry', 'pump', 'geyser', 'manifold', 'stack', 'trap', 'outlet'] as const;
+const ServiceIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/);
+export const ElectricPointSchema = z.strictObject({
+  id: ServiceIdSchema,
+  kind: z.enum(ELECTRIC_KINDS),
+  levelId: SlugSchema,
+  at: PointSchema,
+  /** Metres above the floor. */
+  height: nonNegative.max(10),
+  circuitId: ServiceIdSchema.optional(),
+  label: z.string().max(60).optional(),
+  powerW: nonNegative.max(20000).optional(),
+});
+export const CircuitSchema = z.strictObject({
+  id: ServiceIdSchema,
+  name: z.string().min(1).max(60),
+  kind: z.enum(CIRCUIT_KINDS),
+  breaker: z.strictObject({ type: z.enum(['MCB', 'RCBO', 'RCD']), rating: z.number().int().min(2).max(125) }),
+  /** Cores x square millimetres, such as 3x2.5. */
+  cable: z.string().regex(/^[1-9]x\d+(\.\d+)?$/),
+});
+export const ElectricalSchema = z.strictObject({
+  panel: z.strictObject({ levelId: SlugSchema, at: PointSchema, height: nonNegative.max(10).optional() }),
+  points: z.array(ElectricPointSchema).max(600),
+  circuits: z.array(CircuitSchema).max(60),
+  /** Volts at the board: 230 single phase by default. */
+  supply: z.enum(['single', 'three']).default('single'),
+  notes: z.array(z.string().max(300)).max(12).default([]),
+});
+export const PlumbNodeSchema = z.strictObject({
+  id: ServiceIdSchema,
+  kind: z.enum(PLUMB_KINDS),
+  fixture: z.enum(FIXTURE_KINDS).optional(),
+  levelId: SlugSchema,
+  at: PointSchema,
+  height: nonNegative.max(30).optional(),
+  /** Whether a fixture takes hot water. */
+  hot: z.boolean().optional(),
+  label: z.string().max(60).optional(),
+});
+export const PlumbingSchema = z.strictObject({
+  nodes: z.array(PlumbNodeSchema).max(400),
+  /** Where hot water comes from: a geyser in each wet room, one central heater, solar, or none. */
+  hotWater: z.enum(['geyser', 'central', 'solar', 'none']).default('geyser'),
+  notes: z.array(z.string().max(300)).max(12).default([]),
+});
+export const ServicesSchema = z.strictObject({
+  electrical: ElectricalSchema.optional(),
+  plumbing: PlumbingSchema.optional(),
+  /** How they were made: by the model from a description, by the rules from the plan, or edited by hand since. */
+  source: z.enum(['model', 'rules', 'edited']).optional(),
+  brief: z.string().max(4000).optional(),
+});
 
 /** One building of a project, as it is stored. */
 export const BuildingSchema = z.strictObject({
@@ -231,6 +300,7 @@ export const BuildingSchema = z.strictObject({
   program: z.strictObject({ rooms: z.array(RoomProgramSchema) }),
   units: z.array(UnitSchema),
   decor: DecorSchema.optional(),
+  services: ServicesSchema.optional(),
 });
 
 /** What a parcel of a district is for (F-155). */
@@ -373,9 +443,17 @@ export const ContextSchema = z.strictObject({
   labels: z.array(z.strictObject({ text: z.string().min(1), at: PointSchema })),
 });
 
-/** F-155: a township, campus or city block. Coordinates are metres east and north. */
+/** F-173: how big the outer area is, from a single site to a whole country. Only names and defaults depend on it. */
+export const AreaScaleSchema = z.enum(['site', 'campus', 'neighbourhood', 'city', 'region', 'country']);
+
+/**
+ * F-155, F-173: the outer area of a project, of any size: a site, a campus, a neighbourhood, a city or
+ * more. Stored as `district` for the projects saved before F-173. Coordinates are metres east and north.
+ */
 export const DistrictSchema = z.strictObject({
   name: z.string().min(1),
+  /** F-173: absent on areas saved before it, which read as a neighbourhood. */
+  scale: AreaScaleSchema.optional(),
   boundary: z.array(PointSchema).min(3),
   roads: z.array(RoadSchema),
   rails: z.array(RailSchema),
@@ -384,6 +462,71 @@ export const DistrictSchema = z.strictObject({
   objects: z.array(PlacementSchema).optional(),
   /** F-172: real surroundings imported from a map. */
   context: ContextSchema.optional(),
+});
+
+/**
+ * F-188: a whole scene written in three.js by the assistant: the words it was made from, and its code.
+ * The code is a `build({ THREE, kit, seed })` function; it is checked and run apart, never in the app.
+ */
+export const SceneCodeSchema = z.strictObject({
+  prompt: z.string().min(1).max(4000),
+  code: z.string().min(1).max(200_000),
+  /** The scene moves (its build gives an `update`), so walkthroughs run its code live. */
+  animated: z.boolean(),
+  /** The seed its random numbers come from, so it comes out the same every time. */
+  seed: z.number().int().min(0).max(2 ** 31 - 1),
+});
+
+/** F-195: the look of a project in words, written from its reference pictures; every design task reads it. */
+export const StyleBibleSchema = z.strictObject({
+  summary: z.string().max(600),
+  palette: z.array(HexColorSchema).max(8),
+  materials: z.array(z.string().max(80)).max(10),
+  windows: z.string().max(200),
+  roofs: z.string().max(200),
+  era: z.string().max(120),
+  furniture: z.string().max(300),
+  light: z.string().max(200),
+});
+
+/** F-194: one designed part of a project, as the orchestrator's registry keeps it. */
+export const DesignPartSchema = z.strictObject({
+  partId: SlugSchema,
+  kind: z.enum(['interior', 'exterior', 'site', 'building', 'copy', 'services']),
+  title: z.string().min(1).max(200),
+  /** The fingerprint of what it was made from: the same key means it need not be made again. */
+  key: z.string().min(1).max(64),
+  version: z.int().min(1),
+  /** What it decided, for parts that are choices (finishes, colours, words). */
+  value: z.record(z.string(), z.unknown()).optional(),
+  /** Its three.js code, for parts that are built (a garden, a park). The same contract as F-188's scenes. */
+  code: z.string().max(200_000).optional(),
+  /** Where a built part stands: metres east and north on the site, and its turn in degrees. */
+  place: z.strictObject({ at: PointSchema, rotation: finite.optional() }).optional(),
+  /** The critic's score out of 10 against the references, when it was judged. */
+  score: z.number().min(0).max(10).optional(),
+  /** A plain stand-in kept because the part could not be made well enough. */
+  fallback: z.boolean().optional(),
+  notes: z.array(z.string().max(400)).max(10),
+  /** The model that made it. */
+  model: z.string().max(120).optional(),
+  madeAt: z.string().max(40),
+  /** Earlier versions, newest first, kept as their scores; the project's own versions keep the rest. */
+  history: z.array(z.strictObject({ version: z.int().min(1), score: z.number().min(0).max(10).optional(), madeAt: z.string().max(40) })).max(5),
+});
+
+/** F-194 to F-196: how a project was designed: its route, its style bible, references and parts. */
+export const DesignSchema = z.strictObject({
+  scope: z.enum(['room', 'flat', 'house', 'building', 'township', 'city']),
+  title: z.string().min(1).max(80),
+  style: z.string().max(400),
+  outputs: z.array(z.enum(['plan', '3d', 'tour', 'video', 'marketing', 'electrical', 'plumbing'])),
+  bible: StyleBibleSchema.optional(),
+  /** The stored reference pictures every task was given. */
+  references: z.array(z.string().min(1).max(300)).max(8),
+  parts: z.array(DesignPartSchema).max(200),
+  /** The built parts stitched into one scene, shown round the buildings in the tour. Up to eight parts of a scene's size each. */
+  dressing: SceneCodeSchema.extend({ prompt: z.string().min(1).max(4000), code: z.string().min(1).max(1_700_000) }).optional(),
 });
 
 /**
@@ -403,6 +546,10 @@ export const ProjectSpecSchema = z.strictObject({
   district: DistrictSchema.optional(),
   /** F-170: objects this project has made, to place in it. */
   catalog: z.array(ObjectDefSchema).optional(),
+  /** F-188: a scene the assistant wrote in three.js, shown instead of buildings compiled from plans. */
+  scene: SceneCodeSchema.optional(),
+  /** F-194: how the orchestrator designed it, part by part. */
+  design: DesignSchema.optional(),
 });
 
 /** One building with the project fields it needs: what every compiler takes. */
@@ -417,6 +564,7 @@ export const BuildingSpecSchema = z.strictObject({
   metadata: metadataShape,
   render: renderShape.optional(),
   decor: DecorSchema.optional(),
+  services: ServicesSchema.optional(),
   /** Which building this is. Absent on a spec made for one building that is not yet in a project. */
   building: BuildingContextSchema.optional(),
 });
@@ -443,8 +591,22 @@ export type Rail = z.infer<typeof RailSchema>;
 export type Massing = z.infer<typeof MassingSchema>;
 export type Parcel = z.infer<typeof ParcelSchema>;
 export type District = z.infer<typeof DistrictSchema>;
+export type AreaScale = z.infer<typeof AreaScaleSchema>;
+export type Mood = z.infer<typeof MoodSchema>;
 export type DistrictContext = z.infer<typeof ContextSchema>;
 export type Recipe = z.infer<typeof RecipeSchema>;
+export type SceneCode = z.infer<typeof SceneCodeSchema>;
+export type StyleBible = z.infer<typeof StyleBibleSchema>;
+export type DesignPart = z.infer<typeof DesignPartSchema>;
+export type Design = z.infer<typeof DesignSchema>;
 export type RecipePart = z.infer<typeof RecipePartSchema>;
 export type ObjectDef = z.infer<typeof ObjectDefSchema>;
 export type Placement = z.infer<typeof PlacementSchema>;
+export type Services = z.infer<typeof ServicesSchema>;
+export type Electrical = z.infer<typeof ElectricalSchema>;
+export type ElectricPoint = z.infer<typeof ElectricPointSchema>;
+export type ElectricKind = ElectricPoint['kind'];
+export type Circuit = z.infer<typeof CircuitSchema>;
+export type Plumbing = z.infer<typeof PlumbingSchema>;
+export type PlumbNode = z.infer<typeof PlumbNodeSchema>;
+export type FixtureKind = (typeof FIXTURE_KINDS)[number];

@@ -1,5 +1,6 @@
+import { settle } from '@openarch3d/integrator';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import type { Placement } from '@openarch3d/compiler-3d';
 import {
@@ -45,7 +46,60 @@ export interface SpecStore {
   /** Write one building into its project, leaving the other buildings as they are. */
   put(orgId: string, record: SpecRecord): Promise<void>;
   getProject(orgId: string, specId: string): Promise<StoredProject | undefined>;
-  putProject(orgId: string, project: StoredProject): Promise<void>;
+  /** Save a project. Each save that changes something is kept as a version; `note` says what it was. */
+  putProject(orgId: string, project: StoredProject, note?: string): Promise<void>;
+  /** F-178: the versions kept of a project, newest first. */
+  versions(orgId: string, specId: string): Promise<VersionInfo[]>;
+  /** F-178: one kept version, whole. */
+  readVersion(orgId: string, specId: string, version: number): Promise<StoredProject | undefined>;
+  /** F-187: name a version, such as "Client review", or clear its name with null. A named one is kept for good. */
+  nameVersion?(orgId: string, specId: string, version: number, name: string | null): Promise<boolean>;
+}
+
+/** F-178: one saved state of a project, as listed. */
+export interface VersionInfo {
+  version: number;
+  /** When it was saved, ISO 8601. */
+  at: string;
+  /** What changed, in a few words. */
+  label: string;
+  /** F-187: a name someone gave it. Named versions are never cleared away. */
+  name?: string;
+}
+
+/**
+ * F-178: how many unnamed versions of a project are kept. A big area's project is over half a
+ * megabyte. F-187: named versions are kept on top of these.
+ */
+export const KEEP_VERSIONS = 50;
+
+/** F-187: a version's name, cleaned: one line, at most 60 characters, or null for none. */
+export function versionName(name: string | null | undefined): string | null {
+  const clean = (name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  return clean || null;
+}
+
+/** A fingerprint of a project's content, to tell a save that changes nothing. @deterministic */
+export function projectHash(project: StoredProject): string {
+  return createHash('sha256').update(JSON.stringify(project)).digest('hex');
+}
+
+/** F-178: what a save changed, in a few words, from the version before it. @deterministic */
+export function versionLabel(before: StoredProject | undefined, after: StoredProject): string {
+  if (!before) return 'First saved';
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const parts: string[] = [];
+  const [was, now] = [before.spec, after.spec];
+  if (!same(was.district, now.district)) parts.push('area changed');
+  if (was.buildings.length < now.buildings.length) parts.push('building added');
+  else if (was.buildings.length > now.buildings.length) parts.push('building removed');
+  else if (!same(was.buildings, now.buildings)) parts.push(now.buildings.length > 1 ? 'buildings changed' : 'plan changed');
+  if (!same(was.render, now.render)) parts.push('weather and light changed');
+  if (!same(was.scene, now.scene)) parts.push(was.scene ? 'scene changed' : 'scene written');
+  if (!same(before.furniture, after.furniture)) parts.push('furniture changed');
+  if (parts.length === 0) return 'Details changed';
+  const text = parts.join(', ');
+  return text[0]!.toUpperCase() + text.slice(1);
 }
 
 /** Read whatever was stored, from any spec version, as a current project. */
@@ -86,7 +140,10 @@ export function mergeRecord(previous: StoredProject | undefined, record: SpecRec
 /** The building-level calls of a `SpecStore`, from a store that reads and writes whole projects. */
 export abstract class ProjectSpecStore implements SpecStore {
   abstract getProject(orgId: string, specId: string): Promise<StoredProject | undefined>;
-  abstract putProject(orgId: string, project: StoredProject): Promise<void>;
+  abstract putProject(orgId: string, project: StoredProject, note?: string): Promise<void>;
+  abstract versions(orgId: string, specId: string): Promise<VersionInfo[]>;
+  abstract readVersion(orgId: string, specId: string, version: number): Promise<StoredProject | undefined>;
+  abstract nameVersion(orgId: string, specId: string, version: number, name: string | null): Promise<boolean>;
 
   async get(orgId: string, specId: string, buildingId?: string): Promise<SpecRecord | undefined> {
     const stored = await this.getProject(orgId, specId);
@@ -94,7 +151,9 @@ export abstract class ProjectSpecStore implements SpecStore {
   }
 
   async put(orgId: string, record: SpecRecord): Promise<void> {
-    await this.putProject(orgId, mergeRecord(await this.getProject(orgId, record.spec.specId), record));
+    const merged = mergeRecord(await this.getProject(orgId, record.spec.specId), record);
+    // F-173: a building saved into an area stands on a plot of it, so the two are one place.
+    await this.putProject(orgId, { ...merged, spec: settle(merged.spec).project });
   }
 }
 
@@ -134,14 +193,63 @@ export class FileSpecStore extends ProjectSpecStore {
     return existsSync(path) ? storedProject(JSON.parse(readFileSync(path, 'utf8'))) : undefined;
   }
 
-  async putProject(orgId: string, project: StoredProject): Promise<void> {
-    writeAtomic(this.path(orgId, project.spec.specId), JSON.stringify(project));
+  private historyDir(orgId: string, specId: string): string {
+    return join(this.dir, 'org', safeSegment(orgId), 'specs', `${safeSegment(specId)}.versions`);
+  }
+
+  private index(orgId: string, specId: string): (VersionInfo & { hash: string })[] {
+    const path = join(this.historyDir(orgId, specId), 'index.json');
+    return existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : [];
+  }
+
+  async putProject(orgId: string, project: StoredProject, note?: string): Promise<void> {
+    const specId = project.spec.specId;
+    const before = await this.getProject(orgId, specId);
+    writeAtomic(this.path(orgId, specId), JSON.stringify(project));
+    // F-178: keep each save that changes something, so any of the last few can be gone back to.
+    const index = this.index(orgId, specId);
+    const hash = projectHash(project);
+    if (index[0]?.hash === hash) return;
+    const dir = this.historyDir(orgId, specId);
+    const version = (index[0]?.version ?? 0) + 1;
+    writeAtomic(join(dir, `${version}.json`), JSON.stringify(project));
+    const all = [{ version, at: new Date().toISOString(), label: note ?? versionLabel(before, project), hash }, ...index];
+    // F-187: the newest unnamed ones are kept, and every named one.
+    let unnamed = 0;
+    const kept = all.filter((entry) => {
+      if (entry.name || ++unnamed <= KEEP_VERSIONS) return true;
+      rmSync(join(dir, `${entry.version}.json`), { force: true });
+      return false;
+    });
+    writeAtomic(join(dir, 'index.json'), JSON.stringify(kept));
+  }
+
+  async versions(orgId: string, specId: string): Promise<VersionInfo[]> {
+    return this.index(orgId, specId).map(({ version, at, label, name }) => ({ version, at, label, ...(name ? { name } : {}) }));
+  }
+
+  async nameVersion(orgId: string, specId: string, version: number, name: string | null): Promise<boolean> {
+    const index = this.index(orgId, specId);
+    const entry = index.find((candidate) => candidate.version === version);
+    if (!entry) return false;
+    const clean = versionName(name);
+    if (clean) entry.name = clean;
+    else delete entry.name;
+    writeAtomic(join(this.historyDir(orgId, specId), 'index.json'), JSON.stringify(index));
+    return true;
+  }
+
+  async readVersion(orgId: string, specId: string, version: number): Promise<StoredProject | undefined> {
+    if (!Number.isInteger(version) || version < 1) return undefined;
+    const path = join(this.historyDir(orgId, specId), `${version}.json`);
+    return existsSync(path) ? storedProject(JSON.parse(readFileSync(path, 'utf8'))) : undefined;
   }
 }
 
 const TYPES: Record<string, string> = {
   svg: 'image/svg+xml',
   dxf: 'application/dxf',
+  ifc: 'application/x-step',
   pdf: 'application/pdf',
   glb: 'model/gltf-binary',
   json: 'application/json',
@@ -151,6 +259,9 @@ const TYPES: Record<string, string> = {
 };
 
 const ONE_DAY_SECONDS = 24 * 3600;
+
+/** Files that can always be made again from the saved project, so old versions of them may go. */
+const REMAKEABLE = /^(scene\.glb|colliders\.json|scene-stats\.json|tour\.html|district\.glb|project\.glb|project-tiles\.json|project-tile-[a-z0-9_]+\.glb|masterplan\.svg|plan-[a-z0-9-]+\.(svg|dxf)|model(-[a-z0-9-]+)?\.ifc)$/;
 
 /**
  * Generated files, on local disk for now. An S3-compatible store replaces this behind the same
@@ -170,6 +281,72 @@ export class ArtifactStore {
     const relative = `org/${safeSegment(orgId)}/${safeSegment(specId)}/${hash}-${name}`;
     writeAtomic(join(this.dir, ...relative.split('/')), data);
     return { ...this.signedUrl(relative, ttlSeconds), relative };
+  }
+
+  /**
+   * A file that follows from its inputs alone, such as a walkthrough of a saved plan. `key` is a
+   * fingerprint of those inputs: the first call makes it, and later calls with the same key hand back
+   * the same file without making it again. Older versions of the same file are then cleared away.
+   */
+  async made(orgId: string, specId: string, name: string, key: string, make: () => Promise<string | Uint8Array> | string | Uint8Array, ttlSeconds = ONE_DAY_SECONDS): Promise<{ url: string; expiresAt: string; relative: string; reused: boolean }> {
+    const relative = `org/${safeSegment(orgId)}/${safeSegment(specId)}/v-${key.slice(0, 20)}-${name}`;
+    const path = join(this.dir, ...relative.split('/'));
+    const reused = isFile(path);
+    if (!reused) {
+      writeAtomic(path, await make());
+      this.clearOld(join(this.dir, 'org', safeSegment(orgId), safeSegment(specId)), (file) => file === name);
+    }
+    return { ...this.signedUrl(relative, ttlSeconds), relative, reused };
+  }
+
+  /**
+   * Clear away old versions of files that can always be made again from the saved project: models,
+   * walkthroughs, plan sheets. The newest of each is kept, and so is anything from the last day, as
+   * links to it may still be open. Videos, renders, documents and uploaded pictures are never touched.
+   * With no organization, every organization's folders. Returns how many files and bytes went.
+   */
+  clearRemakeable(orgId?: string): { files: number; bytes: number } {
+    const root = join(this.dir, 'org');
+    const orgs = orgId ? [safeSegment(orgId)] : existsSync(root) ? readdirSync(root) : [];
+    const total = { files: 0, bytes: 0 };
+    for (const org of orgs) {
+      const orgDir = join(root, org);
+      if (!existsSync(orgDir)) continue;
+      for (const folder of readdirSync(orgDir)) {
+        const dir = join(orgDir, folder);
+        if (!statSync(dir).isDirectory()) continue;
+        const gone = this.clearOld(dir, (file) => REMAKEABLE.test(file));
+        total.files += gone.files;
+        total.bytes += gone.bytes;
+      }
+    }
+    return total;
+  }
+
+  /** In one folder, delete all but the newest of each file name that `which` picks, keeping the last day's. */
+  private clearOld(dir: string, which: (name: string) => boolean): { files: number; bytes: number } {
+    const gone = { files: 0, bytes: 0 };
+    if (!existsSync(dir)) return gone;
+    const byName = new Map<string, { path: string; at: number; size: number }[]>();
+    for (const file of readdirSync(dir)) {
+      const match = /^(?:v-[0-9a-f]{20}|[0-9a-f]{16})-(.+)$/.exec(file);
+      if (!match || !which(match[1]!)) continue;
+      const path = join(dir, file);
+      const stat = statSync(path);
+      if (!stat.isFile()) continue;
+      byName.set(match[1]!, [...(byName.get(match[1]!) ?? []), { path, at: stat.mtimeMs, size: stat.size }]);
+    }
+    const cutoff = this.now() - ONE_DAY_SECONDS * 1000;
+    for (const versions of byName.values()) {
+      versions.sort((a, b) => b.at - a.at);
+      for (const old of versions.slice(1)) {
+        if (old.at >= cutoff) continue;
+        rmSync(old.path, { force: true });
+        gone.files++;
+        gone.bytes += old.size;
+      }
+    }
+    return gone;
   }
 
   signedUrl(relative: string, ttlSeconds = ONE_DAY_SECONDS): { url: string; expiresAt: string } {

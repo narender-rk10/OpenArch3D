@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { api, type Project } from './api.js';
+import { AreaEditor } from './area-editor.js';
 
 type Point = [number, number];
 interface Wall {
@@ -58,6 +59,11 @@ export function EditTab({ project, version, onChanged }: { project: Project; ver
   /** The picture the plan was read from, shown faded under it so the plan can be corrected against it. */
   const [references, setReferences] = useState<{ url: string; levelId: string; box: [number, number, number, number]; outline: [number, number, number, number] }[]>([]);
   const [showReference, setShowReference] = useState(true);
+  /** The project is an outer area with no building yet, such as a place from a map. */
+  const [districtOnly, setDistrictOnly] = useState(false);
+  /** F-175: the project also has an outer area, and which of the two is being edited. */
+  const [hasArea, setHasArea] = useState(false);
+  const [editing, setEditing] = useState<'building' | 'area'>('building');
   const history = useRef<unknown[]>([]);
   const spec = useRef<unknown>(null);
   const svg = useRef<SVGSVGElement>(null);
@@ -76,6 +82,8 @@ export function EditTab({ project, version, onChanged }: { project: Project; ver
       .then((result) => {
         if (!live) return;
         setLevels(result.levels);
+        setDistrictOnly(result.districtOnly === true);
+        setHasArea(result.hasArea === true);
         setReferences(result.references ?? []);
         spec.current = result.spec;
         history.current = [];
@@ -113,6 +121,15 @@ export function EditTab({ project, version, onChanged }: { project: Project; ver
 
   if (!project.specId) return <div className="placeholder">You can edit the plan by hand once there is one.</div>;
   if (levels === undefined) return <div className="placeholder">{problem ? problem.message : 'Loading the plan…'}</div>;
+  if (levels === null && districtOnly) return <AreaEditor project={project} version={version} onChanged={onChanged} />;
+  if (hasArea && editing === 'area') {
+    return (
+      <>
+        <EditSwitch editing={editing} onSwitch={setEditing} />
+        <AreaEditor project={project} version={version} onChanged={onChanged} />
+      </>
+    );
+  }
   if (levels === null) return <div className="placeholder">Open the Plan tab first, so the assistant can place the walls.</div>;
 
   const level = levels[levelIndex] ?? levels[0]!;
@@ -222,6 +239,7 @@ export function EditTab({ project, version, onChanged }: { project: Project; ver
 
   return (
     <div className="editor">
+      {hasArea && <EditSwitch editing={editing} onSwitch={setEditing} />}
       <div className="toolbar" role="toolbar" aria-label="Edit the plan">
         {levels.length > 1 &&
           levels.map((item, i) => (
@@ -243,9 +261,6 @@ export function EditTab({ project, version, onChanged }: { project: Project; ver
             <input type="checkbox" checked={showReference} onChange={(event) => setShowReference(event.target.checked)} /> Show sketch
           </label>
         )}
-        <a className="button" href={`/editor/${project.id}`}>
-          Open in 3D editor
-        </a>
         <span className="muted small" role="status" aria-live="polite">
           {busy ? 'Checking…' : adding ? `Click a wall to add a ${adding}.` : saved}
         </span>
@@ -405,6 +420,20 @@ export function EditTab({ project, version, onChanged }: { project: Project; ver
           </form>
         )}
       </div>
+    </div>
+  );
+}
+
+/** F-175: a project with an outer area edits either its building's plan or the area round it. */
+function EditSwitch({ editing, onSwitch }: { editing: 'building' | 'area'; onSwitch: (to: 'building' | 'area') => void }) {
+  return (
+    <div className="tabs small edit-switch" role="tablist" aria-label="What to edit">
+      <button role="tab" className="tab" aria-selected={editing === 'building'} onClick={() => onSwitch('building')}>
+        Building plan
+      </button>
+      <button role="tab" className="tab" aria-selected={editing === 'area'} onClick={() => onSwitch('area')}>
+        Area
+      </button>
     </div>
   );
 }

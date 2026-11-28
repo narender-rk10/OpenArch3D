@@ -41,7 +41,8 @@ try {
     llmConfigured: !(llm instanceof NoLlm),
     artifacts: new ArtifactStore(join(dataDir, 'artifacts'), publicUrl, signingKey),
     signingKey,
-    tourBundle: () => (bundle ??= buildBundle()),
+    // A failed build is not kept, so the next walkthrough tries again.
+    tourBundle: () => (bundle ??= buildBundle().catch((error: unknown) => { bundle = undefined; throw error; })),
     media,
     render,
     modelGenerator: modelKey ? createTripoGenerator({ apiKey: modelKey }) : null,
@@ -51,7 +52,7 @@ try {
     trustProxy: ['1', 'true'].includes(read('TRUST_PROXY') ?? ''),
     publicUrl,
     webDir: join('apps', 'studio', 'dist', 'web'),
-    editorDir: join('apps', 'pascal-editor', 'dist'),
+    worldDir: join('apps', 'world'),
   });
   serve({ fetch: app.fetch, port, hostname: host }, () => {
     process.stderr.write(`Studio running at ${publicUrl}\n`);

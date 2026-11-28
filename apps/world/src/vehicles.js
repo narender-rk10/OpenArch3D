@@ -455,7 +455,8 @@ export class Pedestrians {
     const w = this.world;
     const cx = Math.floor(p.x / CHUNK) + Math.floor(Math.random() * 9) - 4;
     const cz = Math.floor(p.z / CHUNK) + Math.floor(Math.random() * 9) - 4;
-    if (!w.isCity(cx, cz)) return;
+    // Nobody is placed inside a project's plot: the project has its own people.
+    if (!w.isCity(cx, cz) || w.inPlot(cx, cz)) return;
     const g = makePerson();
     this.scene.add(g);
     const L = CHUNK - 2 * (ROAD + 1.4);

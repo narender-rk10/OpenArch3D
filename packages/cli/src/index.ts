@@ -3,6 +3,7 @@
  * and with --json prints one object that matches `CliResultSchema`.
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { loadSoundPack } from '@openarch3d/assets/sounds';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -140,7 +141,7 @@ async function tourPage(spec: BuildingSpec, layouts: Layout2D[]): Promise<string
     write: false,
     logLevel: 'error',
   });
-  return standaloneHtml({ title: titleOf(spec), bundleJs: script.outputFiles[0]!.text, glb: glb.bytes, data: buildTourData(spec, scene) });
+  return standaloneHtml({ title: titleOf(spec), bundleJs: script.outputFiles[0]!.text, glb: glb.bytes, data: buildTourData(spec, scene), sounds: loadSoundPack() });
 }
 
 async function buildAll(spec: BuildingSpec, layouts: Layout2D[], out: string): Promise<string[]> {

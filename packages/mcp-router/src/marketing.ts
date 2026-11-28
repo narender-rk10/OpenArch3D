@@ -70,12 +70,17 @@ const dataUrl = (jpeg: Uint8Array) => `data:image/jpeg;base64,${Buffer.from(jpeg
 /** Build one marketing file, in a format ready to download. */
 export async function renderMarketing(
   media: MediaEngine,
-  opts: { format: MarketingFormat; copy: MarketingCopy; spec: BuildingSpec; layouts: Layout2D[]; title: string; tourHtml: string; pictures?: StoredPicture[] },
+  opts: { format: MarketingFormat; copy: MarketingCopy; spec: BuildingSpec; layouts: Layout2D[]; title: string; tourHtml: string; pictures?: StoredPicture[]; extra?: Pick<MarketingFacts, 'places' | 'options'> },
 ): Promise<{ name: string; bytes: Uint8Array }> {
   const { format, copy, spec, layouts, title, tourHtml, pictures = [] } = opts;
-  const facts = marketingFacts(spec, layouts, title);
+  const facts = { ...marketingFacts(spec, layouts, title), ...opts.extra };
   const problems = copyProblems(copy, facts);
   if (problems.length > 0) throw new SpecError('SPEC_INVALID', problems.join(' '), { hint: 'Correct the wording in the Marketing tab, so the advert matches the plan.' });
+  // F-198: an infographic is drawn from the plan's numbers alone, so it needs no pictures.
+  if (format === 'infographic') {
+    const [width, height] = SOCIAL_SIZE.infographic;
+    return { name: 'infographic.png', bytes: await media.png(marketingHtml(format, copy, facts, { rooms: [] }), width, height) };
+  }
   const portrait = format === 'social-story';
   const size = portrait ? { width: 1080, height: 1920 } : { width: 1600, height: 1000 };
   const chosen = pictures.map((picture) => ({ label: picture.label, dataUrl: picture.dataUrl }));
@@ -170,7 +175,23 @@ export function picturePrompt(label: string, copy: Pick<MarketingCopy, 'style' |
   ].join(' ');
 }
 
-const ROOM_TYPES_FOR_PICTURES = new Set(['living', 'kitchen', 'bedroom', 'dining', 'study', 'office', 'reception', 'meeting', 'bathroom']);
+/**
+ * F-180: the instruction for a realistic picture of whatever view the user is looking at, in the
+ * walkthrough or the 3D tab: a room, or a building, street or whole area seen from outside. Like an
+ * advert picture, it must show the design as it is, so it may change only materials and light.
+ * @deterministic
+ */
+export function realLookPrompt(label: string, outside: boolean, style: MarketingCopy['style'] = 'modern'): string {
+  if (!outside) return picturePrompt(label, { style });
+  return [
+    `Turn this rough 3D view of ${label} into a realistic architectural photograph, as a camera would take it on a clear day.`,
+    'Keep the camera angle exactly the same. Keep every building, road, railway, path, tree and open space in the same place, at the same size and the same height.',
+    'Do not add or remove any building, floor, road, bridge, track or other structure. Do not add people, cars, signs, text or logos.',
+    `Change only materials and light: real facade materials, glass, asphalt, paving, ballast, grass and foliage, with ${STYLE_WORDS[style ?? 'modern']} on the designed buildings, soft natural daylight, real shadows and a natural sky.`,
+  ].join(' ');
+}
+
+const ROOM_TYPES_FOR_PICTURES =new Set(['living', 'kitchen', 'bedroom', 'dining', 'study', 'office', 'reception', 'meeting', 'bathroom']);
 
 /** Make realistic pictures of the main rooms, each with the 3D view it came from, so they can be compared. */
 export async function makePictures(

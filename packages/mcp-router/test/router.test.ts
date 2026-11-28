@@ -83,7 +83,6 @@ function context(llm: Llm = new NoLlm(), orgId = 'org-a'): ToolContext {
     artifacts: new ArtifactStore(join(dir, 'artifacts'), BASE, KEY),
     jobs,
     signingKey: KEY,
-    editorUrl: `${BASE}/editor`,
     tourBundle: async () => 'void 0;',
     now: () => new Date('2026-06-01T12:00:00Z'),
     log: (fields) => logs.push(fields),
@@ -126,12 +125,13 @@ describe('a large home', () => {
 });
 
 describe('F-090 tool registry', () => {
-  it('keeps the tool list flat: 15 tools plus get_spec and update_spec', () => {
+  it('keeps the tool list flat: 25 tools plus get_spec and update_spec', () => {
     expect(Object.keys(TOOLS).sort()).toEqual(
       [
         'parse_brief', 'check_feasibility', 'compile_plan', 'fix_plan', 'build_3d', 'furnish_room', 'export_pdf',
-        'create_tour', 'queue_render', 'get_render', 'compose_video', 'create_marketing', 'create_pictures', 'open_in_editor', 'get_spec', 'update_spec',
-        'edit_district', 'make_object',
+        'create_tour', 'queue_render', 'get_render', 'compose_video', 'create_marketing', 'create_pictures', 'get_spec', 'update_spec',
+        'edit_district', 'make_object', 'versions', 'write_scene', 'export_ifc', 'plan_project', 'run_plan', 'redo_part', 'plan_options',
+        'design_services', 'edit_services', 'get_services',
       ].sort(),
     );
   });
@@ -173,7 +173,6 @@ describe('over MCP', () => {
       artifacts: new ArtifactStore(join(dir, 'artifacts'), BASE, KEY),
       jobs,
       signingKey: KEY,
-      editorUrl: `${BASE}/editor`,
       tourBundle: async () => 'void 0;',
       llmFor: () => new NoLlm(),
       log: () => undefined,
@@ -185,10 +184,10 @@ describe('over MCP', () => {
     return { client, server };
   };
 
-  it('lists all 18 tools with input and output schemas', async () => {
+  it('lists all 27 tools with input and output schemas', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(18);
+    expect(tools).toHaveLength(27);
     for (const tool of tools) {
       expect(tool.description, tool.name).toBeTruthy();
       expect(tool.inputSchema.type, tool.name).toBe('object');
@@ -219,7 +218,6 @@ describe('over MCP', () => {
       ['queue_render', { specId }],
       ['compose_video', { specId, aspect: '16:9', durationS: 15 }],
       ['create_marketing', { specId, format: 'flyer' }],
-      ['open_in_editor', { specId }],
       ['get_spec', { specId }],
       ['update_spec', { specId, patch: [{ op: 'replace', path: '/metadata/brief', value: 'Changed' }] }],
     ];
@@ -501,6 +499,19 @@ describe('F-098 create_tour', () => {
     expect(hours).toBeGreaterThan(23.9);
     expect(hours).toBeLessThanOrEqual(24);
   });
+
+  it('F-190: carries what the Marketing tab saved to the welcome screen, and nothing when nothing was', async () => {
+    const ctx = context();
+    const read = (url: string) => {
+      const link = new URL(url);
+      return ctx.artifacts.open(decodeURIComponent(link.pathname.slice('/artifacts/'.length)), link.searchParams.get('exp'), link.searchParams.get('sig'))!.data.toString();
+    };
+    const spec = load('02-1br-55m2');
+    const plain = read((await value('create_tour', { spec }, ctx)).tourUrl);
+    expect(plain).not.toContain('"listing"');
+    const listed = read((await value('create_tour', { spec, headline: 'Lakeview 1BHK', location: 'Baner, Pune', price: '₹ 62 lakh', contactName: 'Asha', phone: '+91 98765 43210', email: '' }, ctx)).tourUrl);
+    expect(listed).toContain('"listing":{"title":"Lakeview 1BHK","address":"Baner, Pune","price":"₹ 62 lakh","contactName":"Asha","phone":"+91 98765 43210"}');
+  });
 });
 
 describe('F-099 and F-100 render and video', () => {
@@ -566,7 +577,6 @@ describe('the whole conversation', () => {
       expect((await value('get_render', { jobId }, ctx)).job.status, type).toBe('succeeded');
     }
     expect((await value('create_tour', { specId }, ctx)).tourUrl).toContain('tour.html');
-    expect((await value('open_in_editor', { specId }, ctx)).url).toContain('/editor#');
   });
 });
 
@@ -651,7 +661,6 @@ describe('over HTTP', () => {
         artifacts: new ArtifactStore(join(dir, 'artifacts'), 'http://placeholder', KEY),
         jobs,
         signingKey: KEY,
-        editorUrl: `${BASE}/editor`,
         tourBundle: async () => 'void 0;',
         llmFor: () => new NoLlm(),
         log: () => undefined,
@@ -668,7 +677,7 @@ describe('over HTTP', () => {
   it('a real MCP client with the token can call a tool', async () => {
     const client = new Client({ name: 'test', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${TOKEN}` } } }));
-    expect((await client.listTools()).tools).toHaveLength(18);
+    expect((await client.listTools()).tools).toHaveLength(27);
     const result = await client.callTool({ name: 'compile_plan', arguments: { spec: load('01-studio-40m2') } });
     expect(result.isError).toBeFalsy();
     await client.close();
@@ -1022,6 +1031,82 @@ describe('F-172 a real place in chat', () => {
     const again = await failure('edit_district', { specId: out.specId, map: { lat: 19.02, lng: 72.84, name: 'Dadar' } }, ctx);
     expect(again.message).toMatch(/already has a district/);
   });
+
+  it('keeps an area once read, so importing it again needs no map server', async () => {
+    const asked: string[] = [];
+    const ctx = { ...context(), fetch: (async (url: string) => {
+      asked.push(url);
+      return new Response(JSON.stringify(answer), { status: 200 });
+    }) as unknown as typeof fetch };
+    await value('edit_district', { map: { lat: 19.02, lng: 72.84, size: 600, name: 'Dadar' } }, ctx);
+    const second = await value('edit_district', { map: { lat: 19.02, lng: 72.84, size: 600, name: 'Dadar again' } }, ctx);
+    expect(asked).toHaveLength(1);
+    expect((await ctx.specs.getProject('org-a', second.specId))!.spec.district!.context!.buildings).toHaveLength(1);
+  });
+
+  it('asks the next server when one is busy, including one that answers with only a note', async () => {
+    const asked: string[] = [];
+    const ctx = { ...context(), fetch: (async (url: string) => {
+      asked.push(url);
+      if (asked.length === 1) return new Response('busy', { status: 429 });
+      if (asked.length === 2) return new Response(JSON.stringify({ elements: [], remark: 'runtime error: Query timed out' }), { status: 200 });
+      return new Response(JSON.stringify(answer), { status: 200 });
+    }) as unknown as typeof fetch };
+    const out = await value('edit_district', { map: { lat: 19.02, lng: 72.84, size: 700, name: 'Dadar' } }, ctx);
+    expect(asked).toHaveLength(3);
+    expect(new Set(asked).size).toBe(3);
+    expect(out.specId).toBeTruthy();
+  });
+
+  // F-177: a road and a railway across the box asked for, wherever it is.
+  const across = (body: string) => {
+    const [south, west, north, east] = /\(([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)\)/.exec(body)!.slice(1).map(Number) as [number, number, number, number];
+    const mid = (south + north) / 2;
+    return {
+      elements: [
+        { type: 'way', id: Math.round(west * 1e4), tags: { highway: 'primary', name: 'Station Road' }, geometry: [{ lat: mid, lon: west }, { lat: mid, lon: east }] },
+        { type: 'way', id: Math.round(south * 1e4) + 7, tags: { railway: 'rail' }, geometry: [{ lat: south, lon: (west + east) / 2 }, { lat: north, lon: (west + east) / 2 }] },
+      ],
+    };
+  };
+
+  it('imports the land from one place to another, in pieces, with every building asked for', async () => {
+    const asked: string[] = [];
+    const ctx = { ...context(), fetch: (async (_url: string, init: { body: string }) => {
+      const body = decodeURIComponent(init.body);
+      asked.push(body);
+      return new Response(JSON.stringify(across(body)), { status: 200 });
+    }) as unknown as typeof fetch };
+    // Kalyan station to Gol Maidan, Ulhasnagar: about 4 km apart.
+    const out = await value('edit_district', { map: { lat: 19.2353, lng: 73.1306, to: { lat: 19.222, lng: 73.164 }, name: 'Kalyan to Ulhasnagar' } }, ctx);
+    expect(asked.length).toBeGreaterThan(1);
+    expect(asked.every((q) => q.includes('way["building"]'))).toBe(true);
+    const area = (await ctx.specs.getProject('org-a', out.specId))!.spec.district!;
+    const [width, depth] = area.boundary[2]!;
+    expect(width).toBeGreaterThan(3500);
+    expect(width).toBeLessThan(5000);
+    expect(depth).toBeGreaterThan(1500);
+    expect(area.scale).toBe('city');
+  });
+
+  it('imports a whole region with its major roads, rail and water only, in a few pieces', async () => {
+    const asked: string[] = [];
+    const ctx = { ...context(), fetch: (async (_url: string, init: { body: string }) => {
+      const body = decodeURIComponent(init.body);
+      asked.push(body);
+      return new Response(JSON.stringify(across(body)), { status: 200 });
+    }) as unknown as typeof fetch };
+    const out = await value('edit_district', { map: { lat: 19.2, lng: 73.1, size: 30000, name: 'Thane district' } }, ctx);
+    expect(asked).toHaveLength(4);
+    expect(asked.every((q) => q.includes('motorway|trunk') && !q.includes('way["building"]'))).toBe(true);
+    const area = (await ctx.specs.getProject('org-a', out.specId))!.spec.district!;
+    expect(area.scale).toBe('region');
+    expect(area.boundary[2]![0]).toBeGreaterThan(29000);
+    expect(out.assumptions.join(' ')).toMatch(/only major roads, rail lines, water and place names/);
+    // Never more than 100 km across.
+    const big = await value('edit_district', { map: { lat: 19.2, lng: 73.1, size: 500000, name: 'Too big' } }, ctx);
+    expect((await ctx.specs.getProject('org-a', big.specId))!.spec.district!.boundary[2]![0]).toBeLessThan(100500);
+  }, 120000);
 
   it('says plainly when the map servers cannot be reached', async () => {
     const ctx = { ...context(), fetch: (async () => new Response('busy', { status: 504 })) as unknown as typeof fetch };

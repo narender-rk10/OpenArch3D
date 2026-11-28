@@ -1,6 +1,23 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
-import { DenoiseMaterial, ProceduralEquirectTexture, WebGLPathTracer } from 'three-gpu-pathtracer';
+import { ProceduralEquirectTexture, WebGLPathTracer } from 'three-gpu-pathtracer';
+import { createGuidedDenoiser } from './denoise.js';
+
+/** The cleaned photo, shown with the walkthrough's tone curve and exposure. */
+const displayMaterial = () =>
+  new THREE.ShaderMaterial({
+    uniforms: { map: { value: null } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `uniform sampler2D map; varying vec2 vUv;
+      void main() {
+        gl_FragColor = vec4(texture2D(map, vUv).rgb, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    toneMapped: true,
+    depthTest: false,
+    depthWrite: false,
+  });
 
 /**
  * A photograph of the current view, path traced: light bounces round the rooms as it does in a
@@ -181,10 +198,11 @@ export async function takePhoto(renderer: THREE.WebGLRenderer, scene: THREE.Scen
   tracer.renderScale = Math.min(1, Math.sqrt(MAX_PIXELS / Math.max(1, drawn.x * drawn.y)));
   const tiles = Math.max(1, Math.ceil(Math.sqrt((drawn.x * drawn.y * tracer.renderScale ** 2) / TILE_PIXELS)));
   tracer.tiles.set(tiles, tiles);
-  const denoise = new DenoiseMaterial({ blending: THREE.NoBlending, premultipliedAlpha: renderer.getContextAttributes().premultipliedAlpha });
-  denoise.sigma = 5;
-  denoise.threshold = 0.1;
-  const quad = new FullScreenQuad(denoise);
+  // Guided by each surface's colour, normal and distance, so the noise goes and the detail stays.
+  const denoiser = createGuidedDenoiser(renderer);
+  let guided = false;
+  const display = displayMaterial();
+  const quad = new FullScreenQuad(display);
   const despeckle = despeckleMaterial();
   const despeckleQuad = new FullScreenQuad(despeckle);
   const clean = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
@@ -195,7 +213,6 @@ export async function takePhoto(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     opts.onProgress?.(0, 'preparing');
     await new Promise((done) => requestAnimationFrame(done));
     tracer.setScene(scene, camera);
-    denoise.map = clean.texture;
     const exposure = renderer.toneMappingExposure;
     const show = () => {
       const source = tracer.target;
@@ -205,6 +222,11 @@ export async function takePhoto(renderer: THREE.WebGLRenderer, scene: THREE.Scen
       renderer.setRenderTarget(clean);
       despeckleQuad.render(renderer);
       renderer.setRenderTarget(null);
+      if (!guided) {
+        denoiser.prepare(scene, camera, source.width, source.height);
+        guided = true;
+      }
+      display.uniforms.map!.value = denoiser.run(clean.texture);
       renderer.toneMappingExposure = exposure * PHOTO_EXPOSURE;
       quad.render(renderer);
       renderer.toneMappingExposure = exposure;
@@ -259,7 +281,8 @@ export async function takePhoto(renderer: THREE.WebGLRenderer, scene: THREE.Scen
   } finally {
     tracer.dispose();
     quad.dispose();
-    denoise.dispose();
+    display.dispose();
+    denoiser.dispose();
     despeckleQuad.dispose();
     despeckle.dispose();
     clean.dispose();

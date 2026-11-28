@@ -1,7 +1,18 @@
 import { gltfNameOf } from './names.js';
 import * as THREE from 'three';
-import { addRealism, type ScanTextures, type Realism } from './realism.js';
+import { addRealism, MOODS, type Mood, type ScanTextures, type Realism } from './realism.js';
 import { takePhoto, type PhotoOptions } from './photo.js';
+import { createSoundscape, floorSound, type Hum, type Soundscape } from './sound.js';
+import { createCityLife, type CityLife } from './city.js';
+import { listen, parseVoice, type VoiceCommand, type VoiceRoom } from './voice.js';
+import { homeFacts, mailOf, PASSAGE_TYPES, sellingPoint, showingPlan, sizeLine, telOf, areaOf } from './listing.js';
+import { createMusic } from './music.js';
+import { createStyler, STYLES, type InteriorStyle } from './styles.js';
+export type { InteriorStyle } from './styles.js';
+import { pointInPolygon } from '@openarch3d/compiler-2d';
+import { buildServices, type ServicesObject } from '@openarch3d/services/three';
+import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { runSceneCode, type SceneBuild, type SceneRun } from './scene-code/run.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -21,6 +32,8 @@ import {
   roomAt,
   stairLanding,
   sampleSpline,
+  NORMAL_SPEED,
+  SPEEDS,
   SPRINT_SPEED,
   swatchPatch,
   walkArea,
@@ -38,7 +51,19 @@ export * from './core.js';
  * `photo` comes with `{ blob, label }` when a photo taken from the toolbox is ready, and
  * `make-object` with `{ description, image?, at }` when the user asks for an object where they stand.
  */
-export type TourEvent = 'ready' | 'progress' | 'error' | 'photo' | 'make-object';
+export type TourEvent = 'ready' | 'progress' | 'error' | 'photo' | 'make-object' | 'real-look' | 'pick' | 'voice-wanted';
+
+/**
+ * F-184: what a click in the walkthrough found, for the page round it: where, in district metres, how
+ * high, what it is in the spec, and which designed building it is, if any.
+ */
+export interface TourPick {
+  at: [number, number];
+  height: number;
+  specRef?: string;
+  buildingId?: string;
+  name?: string;
+}
 export type { PhotoOptions } from './photo.js';
 
 export interface TourOptions {
@@ -55,14 +80,45 @@ export interface TourOptions {
   dracoDecoderPath?: string;
   /** The district round the building (F-155), when `TourData.site` is set. */
   siteGlbUrl?: string;
+  /**
+   * F-174: squares of detail, such as sleepers, road markings and trees, loaded only near the walker.
+   * Each is in the frame of the main model, or of the site model when `site` is set.
+   */
+  detail?: { center: [number, number]; half: number; site?: boolean; url: () => string }[];
   /** Photo-scanned surfaces, and a captured sky to light the scene. */
   scans?: ScanTextures;
   skyUrl?: string;
   headBob?: boolean;
+  /**
+   * F-180: a page round the walkthrough can turn a view into a realistic picture. The toolbox then has
+   * Real look, which sends `real-look` with `{ image, label, outside }`; the answer comes to `showRealLook`.
+   */
+  realLook?: boolean;
   onSpecPatch?: (op: JsonPatchOp) => void;
   /** For making videos and pictures: no HUD and no labels, and frames advance only when asked. */
   capture?: boolean;
+  /**
+   * F-182: the recorded sounds, by name, each with one or more takes, or a promise of them that the
+   * walkthrough need not wait for. With none, or a promise of null, the walkthrough is silent.
+   */
+  sounds?: Record<string, string[]> | Promise<Record<string, string[]> | null>;
+  /**
+   * F-186: who hears the walker speak. `self` uses this browser's speech recognition; `host` asks the
+   * page round the walkthrough (with `voice-wanted`), which answers through `say`. Off when left out.
+   */
+  voice?: 'self' | 'host';
+  /** F-188: a written scene's build, run here in place of the model when `TourData.scene` is set. */
+  sceneBuild?: SceneBuild;
+  /** The whole look, shadows and shading, even where there is no graphics card: for screenshots. */
+  fullLook?: boolean;
+  /** F-190: open on the welcome screen when `TourData.listing` is set, as a link sent to a buyer does. */
+  welcome?: boolean;
+  /** F-191: a buyer's view: everything to look round with, nothing that changes the design. */
+  viewOnly?: boolean;
 }
+
+/** F-190: how the walkthrough is seen: on foot, flying freely, or from above with the roof off. */
+export type TourView = 'walk' | 'fly' | 'top';
 
 /** `turn` starts an orbit from another side of the level, in radians. */
 export type TourShot = { kind: 'room'; roomId: string } | { kind: 'orbit'; levelId: string; turn?: number };
@@ -101,21 +157,78 @@ export interface TourState {
   objects: number;
   reachable: string[];
   guided: { playing: boolean; time: number; duration: number } | null;
+  /** F-182: `playing` once the browser lets sound start after a click or key; `none` with no sounds. */
+  sound: 'playing' | 'waiting' | 'off' | 'none';
+  /** F-185: the life on the streets round the building, and whether the walker is driving. */
+  city: { cars: number; people: number; trains: number; moving: number; signals: number; driving: boolean; nearestCar: Point | null } | null;
+  /** Looking at a building from outside (O, or a click on one). */
+  outside: boolean;
+  /** F-186: walking on by itself, as asked by voice. */
+  autoWalk: boolean;
+  /** What the last frame cost to draw, over every pass: the budget the tests hold it to. */
+  drawn: { calls: number; triangles: number };
+  /** The weather and time of day it is drawn in. */
+  mood: string;
+  /** F-190: on foot, flying or from above; everything plain white, like an architect's model; a showing under way. */
+  view: TourView;
+  clay: boolean;
+  /** F-190: the interior style shown, `designed` when as planned. */
+  style: InteriorStyle;
+  showing: { phase: 'approach' | 'rooms' | 'rise'; roomId: string | null } | null;
+  welcome: boolean;
 }
 
 export interface Tour {
   on(event: TourEvent, listener: (detail?: unknown) => void): void;
   state(): TourState;
+  /** F-182: turn the walkthrough's sound on or off, as the toolbox's Sound does. */
+  setSound(on: boolean): void;
+  /** F-186: do what was said, as the toolbox's Voice does with what it hears. Returns the reply shown. */
+  say(text: string): string;
+  /** F-186: show why nothing was heard. */
+  showVoice(message: string): void;
+  /** F-185: get into the nearest car, or out of the one being driven. Returns whether driving now. */
+  toggleDrive(): boolean;
+  /** F-184: what is at a point of the screen (-1 to 1 each way, the middle by default), as a click there. */
+  pick(x?: number, y?: number): TourPick | null;
+  /** F-184: walk round a building from outside: its middle in district metres, and its size. */
+  lookRound(at: [number, number], size: number): void;
+  /** F-188: what a written scene made: its cost, what stops a walker, where to start, and what is wrong. */
+  sceneReport(): Omit<SceneRun, 'root' | 'update'> | null;
+  /** F-188: pictures of a written scene from round it and from where a walk starts, as JPEG data URLs. */
+  sceneShots(width?: number, height?: number): string[];
+  /**
+   * F-188: the scene as it stands, dressed by the realism layer (scanned surfaces and all), as a
+   * binary glTF in base64: a written scene, or the building and the area round it. For outside renderers.
+   */
+  exportGlb(): Promise<string>;
+  /** Where the camera is and what it looks at, in glTF metres, and its vertical field of view in degrees. */
+  view(): { eye: [number, number, number]; target: [number, number, number]; fov: number };
   play(): void;
   pause(): void;
   seek(time: number): void;
   /** Place the player directly, such as when a host page links to a room. */
   moveTo(x: number, y: number, yaw?: number, pitch?: number): void;
+  /** F-179: walking speed, as an index into `SPEEDS` (0 slowest). Returns the label now in use. */
+  setSpeed(index: number): string;
   applySwatch(roomId: string, surface: Surface, materialId: string): void;
   /** A path-traced photo of the current view. The walkthrough pauses while it is taken. */
   photo(opts?: PhotoOptions): Promise<Blob>;
   /** Take a photo as the toolbox's Photo button does: with progress, a preview, and the `photo` event. */
   shootPhoto(): Promise<void>;
+  /** F-180: send this view for a realistic picture, as the toolbox's Real look does. */
+  realLook(): void;
+  /** F-180: show the realistic picture made, or why it was not. */
+  showRealLook(result: { dataUrl?: string; error?: string }): void;
+  /** F-190: walk, fly, or look down on a level with its roof off. Returns the reply shown. */
+  setView(view: TourView): string;
+  /** F-190: everything plain white like an architect's model, or back to its materials. */
+  setClay(on: boolean): string;
+  /** F-190: the same home in another interior style; `designed` gives it back as planned. */
+  setStyle(style: InteriorStyle): string;
+  /** F-190: a showing for a buyer: up to the door, through every room with its size, and up above the home. */
+  startShowing(): string;
+  stopShowing(): void;
   dispose(): void;
   capture: TourCapture;
 }
@@ -167,6 +280,7 @@ const HUD_CSS = `
 .tour-tool{min-width:112px;min-height:38px;padding:4px 12px;background:#000a;color:#fff;border:1px solid #fff6;border-radius:8px;font:14px system-ui,sans-serif;text-align:left;cursor:pointer}
 .tour-tool:hover{background:#000d;border-color:#fff}
 .tour-tool kbd{float:right;margin-left:10px;opacity:.7;font:12px system-ui,sans-serif}
+.tour-tool-note{margin-left:6px;opacity:.85;font:12px system-ui,sans-serif}
 .tour-tool:disabled{opacity:.5;cursor:default}
 .tour-lift{position:absolute;left:50%;bottom:90px;transform:translateX(-50%);display:none;flex-wrap:wrap;justify-content:center;gap:6px;max-width:min(560px,92vw);padding:10px;background:#101418e6;border-radius:10px;pointer-events:auto;font:14px system-ui,sans-serif;color:#fff}
 .tour-lift button{min-width:44px;min-height:38px;border-radius:8px;border:1px solid #fff6;background:#000a;color:#fff;font:14px system-ui,sans-serif;cursor:pointer}
@@ -178,8 +292,42 @@ const HUD_CSS = `
 .tour-photo img{display:block;width:100%;border-radius:6px;margin-bottom:10px}
 .tour-photo p{margin:0 0 10px}
 .tour-photo a,.tour-photo button{display:inline-block;margin-right:8px;padding:8px 14px;border-radius:8px;border:1px solid #fff6;background:#fff1;color:#fff;font:14px system-ui,sans-serif;text-decoration:none;cursor:pointer}
+.tour-voice{position:absolute;left:50%;top:64px;transform:translateX(-50%);max-width:min(560px,80vw);padding:8px 14px;background:#101418e6;border-radius:8px;display:none;text-align:center}
 .tour-button{position:absolute;right:24px;min-width:64px;min-height:44px;background:#000a;color:#fff;border:1px solid #fff6;border-radius:8px;display:none;pointer-events:auto;font:14px system-ui,sans-serif}
 @media (max-width:700px){.tour-help{left:16px;right:16px;top:60px;max-width:none}}
+.tour-views{position:absolute;left:50%;top:12px;transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:4px;padding:4px;background:#000a;border-radius:10px;pointer-events:auto;max-width:calc(100vw - 32px)}
+.tour-views button{min-height:36px;padding:4px 12px;border:0;border-radius:7px;background:transparent;color:#fff;font:14px system-ui,sans-serif;cursor:pointer}
+.tour-views button:hover{background:#fff2}
+.tour-views button[aria-pressed=true]{background:#fff;color:#101418}
+.tour-views .tour-start{background:#e8b04a;color:#101418;font-weight:600}
+.tour-floors{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);display:none;gap:6px;padding:6px;background:#000a;border-radius:10px;pointer-events:auto;max-width:calc(100vw - 32px);overflow-x:auto}
+.tour-floors button{flex:none;white-space:nowrap;min-width:40px;min-height:36px;padding:4px 12px;border:1px solid #fff6;border-radius:7px;background:transparent;color:#fff;font:14px system-ui,sans-serif;cursor:pointer}
+.tour-floors button[aria-current]{background:#fff;color:#101418}
+.tour-card{position:absolute;left:32px;bottom:96px;max-width:min(440px,80vw);padding:16px 20px;background:#101418d9;border-left:4px solid #e8b04a;border-radius:8px;opacity:0;transform:translateY(8px);transition:opacity .6s,transform .6s}
+.tour-card.shown{opacity:1;transform:none}
+.tour-card strong{display:block;font-size:24px;font-weight:600;letter-spacing:.01em}
+.tour-card .tour-size{margin:4px 0 8px;font-size:14px;opacity:.85}
+.tour-card p{margin:0;font-size:15px}
+.tour-showbar{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);display:none;gap:8px;pointer-events:auto}
+.tour-showbar button{min-height:38px;padding:4px 14px;border:1px solid #fff6;border-radius:8px;background:#000a;color:#fff;font:14px system-ui,sans-serif;cursor:pointer}
+.tour-fade{position:absolute;inset:0;background:#000;opacity:0;transition:opacity .9s ease-out}
+.tour-showing .tour-tools,.tour-showing .tour-views,.tour-showing .tour-button,.tour-showing .tour-stick,.tour-showing .tour-help,.tour-showing .tour-cross,.tour-showing .tour-prompt,.tour-showing .tour-room,.tour-showing .tour-floors,.tour-showing .tour-contact{display:none!important}
+.tour-showing .tour-showbar{display:flex}
+.tour-welcoming>*:not(.tour-welcome):not(style):not(.tour-fade){display:none!important}
+.tour-welcome{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;background:linear-gradient(180deg,#0000 30%,#0009);pointer-events:auto}
+.tour-welcome-card{width:min(520px,100%);padding:28px;background:#101418e6;border-radius:14px;box-shadow:0 20px 60px #0008}
+.tour-welcome h1{margin:0 0 6px;font-size:30px;line-height:1.15;font-weight:650}
+.tour-welcome .tour-tagline{margin:0 0 14px;font-size:16px;opacity:.85}
+.tour-welcome .tour-address{margin:0 0 4px;font-size:15px;opacity:.9}
+.tour-welcome .tour-price{margin:10px 0;font-size:24px;font-weight:600;color:#f0c063}
+.tour-welcome .tour-facts{margin:0 0 18px;font-size:14px;opacity:.85}
+.tour-welcome .tour-actions{display:flex;flex-wrap:wrap;gap:8px}
+.tour-welcome button{min-height:44px;padding:6px 18px;border-radius:10px;border:1px solid #fff6;background:transparent;color:#fff;font:15px system-ui,sans-serif;cursor:pointer}
+.tour-welcome button.tour-go{background:#e8b04a;border-color:#e8b04a;color:#101418;font-weight:600}
+.tour-welcome .tour-contact-line{margin:16px 0 0;font-size:14px;opacity:.9}
+.tour-contact{position:absolute;left:16px;top:56px;padding:6px 12px;background:#000a;border-radius:6px;pointer-events:auto;font-size:13px}
+.tour-contact a,.tour-welcome a{color:#f0c063;margin-left:8px}
+@media (max-width:700px){.tour-card{left:16px;right:16px;bottom:84px;max-width:none}.tour-card strong{font-size:20px}.tour-contact{top:auto;bottom:150px}}
 `;
 
 function labelSprite(text: string, big: boolean): THREE.Sprite {
@@ -247,10 +395,36 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   let pitch = 0;
   let focus: string | null = null;
   let dimsVisible = false;
+  /** F-199: the wiring and plumbing seen through the walls, and which of them is shown. */
+  let servicesView: ServicesObject | null = null;
+  let servicesShown: 'none' | 'electrical' | 'plumbing' | 'both' = 'none';
   let frames = 0;
   let disposed = false;
   let raf = 0;
   let bobPhase = 0;
+  // F-182: the walkthrough's sound, and what it last heard happen.
+  let sound: Soundscape | null = null;
+  const SOUND_KEY = 'openarch3d-tour-sound';
+  const soundWanted = (() => {
+    try {
+      return localStorage.getItem(SOUND_KEY) !== 'off';
+    } catch {
+      return true;
+    }
+  })();
+  const soundButtons: HTMLButtonElement[] = [];
+  const heardDoors = new Map<string, boolean>();
+  const lastHeard: Point = [Number.NaN, Number.NaN];
+  // F-185: traffic, people and trains, and the car the walker drives.
+  let life: CityLife | null = null;
+  // F-188: a written scene, run here, and its clock.
+  let sceneRun: SceneRun | null = null;
+  /** F-196: the designed parts round the buildings, when the tour has them. */
+  let dressRun: SceneRun | null = null;
+  let sceneTime = 0;
+  const driveButtons: HTMLButtonElement[] = [];
+  // F-186: walking on by voice until told to stop.
+  let autoWalk = false;
 
   const doorNodes = new Map<string, { object: THREE.Object3D; base: number; openAngle: number }>();
   const doorShadows = new Map<string, number>();
@@ -258,6 +432,71 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   const dimGroups = new Map<string, THREE.Group>();
   const surfaces = new Map<string, THREE.Mesh>();
   let root: THREE.Object3D | null = null;
+  // F-174: detail squares near the walker, loaded one or two at a time and dropped when far.
+  const detailLoader = new GLTFLoader();
+  const detailShown = new Map<number, { object: THREE.Object3D | null }>();
+  let detailClock = 0;
+  const DETAIL_NEAR = 300;
+  const DETAIL_FAR = 500;
+  const dropDetail = (object: THREE.Object3D) => {
+    object.removeFromParent();
+    object.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.geometry.dispose();
+      // In clay, its own materials are put by; they go too.
+      const kept = clayKept.get(mesh);
+      if (kept) {
+        clayKept.delete(mesh);
+        for (const material of Array.isArray(kept.material) ? kept.material : [kept.material]) {
+          clayMade.delete(material);
+          material.dispose();
+        }
+        return;
+      }
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) material.dispose();
+    });
+  };
+  const streamDetail = (dt: number) => {
+    detailClock += dt;
+    if (!opts.detail?.length || !root || detailClock < 0.3) return;
+    detailClock = 0;
+    const at = (tile: NonNullable<TourOptions['detail']>[number]) => {
+      const parent = tile.site ? siteRoot : root;
+      const offset = parent?.position ?? new THREE.Vector3();
+      const dx = Math.max(0, Math.abs(camera.position.x - (tile.center[0] + offset.x)) - tile.half);
+      const dz = Math.max(0, Math.abs(camera.position.z - (tile.center[1] + offset.z)) - tile.half);
+      return Math.hypot(dx, dz, Math.max(0, camera.position.y));
+    };
+    let loading = [...detailShown.values()].filter((entry) => !entry.object).length;
+    const order = opts.detail.map((tile, i) => ({ tile, i, distance: at(tile) })).sort((a, b) => a.distance - b.distance);
+    for (const { tile, i, distance } of order) {
+      const entry = detailShown.get(i);
+      const parent = tile.site ? siteRoot : root;
+      if (!entry && parent && distance < Math.max(DETAIL_NEAR, tile.half * 2) && loading < 2) {
+        loading++;
+        const wanted = { object: null as THREE.Object3D | null };
+        detailShown.set(i, wanted);
+        detailLoader.load(
+          tile.url(),
+          (gltf) => {
+            if (disposed || detailShown.get(i) !== wanted) return dropDetail(gltf.scene);
+            gltf.scene.traverse((object) => {
+              if ((object as THREE.Mesh).isMesh) object.castShadow = object.receiveShadow = true;
+            });
+            realism?.dress(gltf.scene);
+            parent.add(gltf.scene);
+            wanted.object = gltf.scene;
+          },
+          undefined,
+          () => detailShown.delete(i),
+        );
+      } else if (entry?.object && distance > Math.max(DETAIL_FAR, tile.half * 3.5)) {
+        dropDetail(entry.object);
+        detailShown.delete(i);
+      }
+    }
+  };
   /** The district round the building, when it has one. */
   let siteRoot: THREE.Object3D | null = null;
 
@@ -288,10 +527,19 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   make('tour-cross');
   const prompt = make('tour-prompt');
   const roomTag = make('tour-room');
+  const voiceBox = make('tour-voice');
+  voiceBox.setAttribute('role', 'status');
+  let voiceTimer: ReturnType<typeof setTimeout> | undefined;
+  const showVoice = (message: string, seconds = 5) => {
+    voiceBox.textContent = message;
+    voiceBox.style.display = 'block';
+    clearTimeout(voiceTimer);
+    voiceTimer = setTimeout(() => (voiceBox.style.display = 'none'), seconds * 1000);
+  };
   const help = make('tour-help');
   help.textContent = isTouch
     ? 'Left stick walks. Drag the right side to look.'
-    : 'Click or drag to look with the mouse. Hold WASD to walk, arrows look, Shift sprint, Space crouch, E door, G stairs, T dimensions, M materials, O outside, P photo.';
+    : 'Click or drag to look with the mouse. Hold WASD to walk, arrows look, Shift sprint, - and + speed, Space crouch, E door, G stairs, T dimensions, M materials, O outside, P photo, V voice. Click a building to tour it; F drives a car on the street. 1 walk, 2 fly, 3 top view, C clay, Y style, Enter starts a tour.';
   const sheet = make('tour-sheet');
   const stickEl = make('tour-stick');
   const knob = make('tour-stick-knob', stickEl);
@@ -418,15 +666,25 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   };
   /** Step outside to look at the whole building, standing on the ground; O again goes back in. */
   let outside: { angle: number; pitch: number; distance: number; center: THREE.Vector3; size: number } | null = null;
+  /** F-184: walk round something from outside: `center` on the ground in the world, `size` across. */
+  const viewRound = (center: THREE.Vector3, size: number) => {
+    camera.near = 0.3;
+    camera.far = Math.max(900, size * 8);
+    camera.updateProjectionMatrix();
+    const from = toWorld(position[0], position[1], 0).sub(center);
+    outside = { angle: Math.atan2(from.z, from.x), pitch: 0.12, distance: Math.max(12, size * 1.3), center: center.clone(), size: Math.max(8, size) };
+  };
   const toggleOutside = () => {
     if (outside || !root) {
       outside = null;
       realism?.clearView();
       camera.near = 0.05;
-      camera.far = 200;
+      camera.far = data?.site ? 2000 : 200;
       camera.updateProjectionMatrix();
       return;
     }
+    // Out from flying or from above lands on foot first, so coming back in is on foot.
+    if (view !== 'walk') landOnFoot();
     // A building seen whole is far off, so the view reaches further and starts a little out.
     camera.near = 0.3;
     camera.far = 900;
@@ -437,10 +695,18 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     const size = Math.max(extent.x, extent.y, extent.z);
     // Start facing the building from where the walker stands, looking up at it from the street.
     const from = toWorld(position[0], position[1], 0).sub(center);
-    outside = { angle: Math.atan2(from.z, from.x), pitch: 0, distance: size * OUTSIDE_REACH, center: new THREE.Vector3(center.x, box.min.y, center.z), size };
+    // A phone held upright sees a narrow slice: stand further back so the building still fits.
+    outside = { angle: Math.atan2(from.z, from.x), pitch: 0, distance: size * OUTSIDE_REACH * Math.max(1, 0.9 / camera.aspect), center: new THREE.Vector3(center.x, box.min.y, center.z), size };
   };
   const toggleDims = () => {
     dimsVisible = !dimsVisible;
+  };
+  const SERVICE_ORDER = ['none', 'electrical', 'plumbing', 'both'] as const;
+  const toggleServices = (want?: (typeof SERVICE_ORDER)[number]): string => {
+    if (!servicesView) return 'This home has no wiring or plumbing yet: design it on the Services step, or ask for it in the chat.';
+    servicesShown = want ?? SERVICE_ORDER[(SERVICE_ORDER.indexOf(servicesShown) + 1) % SERVICE_ORDER.length]!;
+    servicesView.show(servicesShown);
+    return { none: 'Services hidden.', electrical: 'Wiring: power flows out from the board along every cable.', plumbing: 'Plumbing: cold and hot water to the taps, waste down to the stack.', both: 'Wiring and plumbing together.' }[servicesShown];
   };
   const toggleSheet = () => {
     const open = sheet.style.display === 'block';
@@ -505,6 +771,28 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     objectPanel.style.display = 'flex';
     text.focus();
   };
+  // F-179: walking speed, kept for the next visit on this device.
+  let speedIndex: number = NORMAL_SPEED;
+  // A recording walks at its own pace, whatever this device last chose.
+  if (!opts.capture) try {
+    const kept = Number(localStorage.getItem('openarch3d.tour.speed'));
+    if (Number.isInteger(kept) && kept >= 0 && kept < SPEEDS.length && localStorage.getItem('openarch3d.tour.speed') !== null) speedIndex = kept;
+  } catch {
+    // No storage here, such as in a private window: start at a walk.
+  }
+  const speedLabels: HTMLElement[] = [];
+  const setSpeed = (index: number) => {
+    speedIndex = Math.max(0, Math.min(SPEEDS.length - 1, Math.round(index)));
+    const { label, factor } = SPEEDS[speedIndex]!;
+    for (const el of speedLabels) el.textContent = factor === 1 ? label : `${label} ×${factor}`;
+    if (!opts.capture) try {
+      localStorage.setItem('openarch3d.tour.speed', String(speedIndex));
+    } catch {
+      // Not kept; it still applies now.
+    }
+    return label;
+  };
+  const nextSpeed = () => setSpeed((speedIndex + 1) % SPEEDS.length);
   // The toolbox: what you can do here besides walking. On a touch screen its tools are big buttons.
   const photoPanel = make('tour-photo');
   const photoTools: HTMLButtonElement[] = [];
@@ -516,7 +804,21 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     makeButton('Stairs', 230, () => changeLevel(1));
     makeButton('Outside', 290, toggleOutside);
     photoTools.push(makeButton('Photo', 350, () => void shootPhoto()));
-    makeButton('Add object', 410, openObjectPanel);
+    if (!opts.viewOnly) makeButton('Add object', 410, openObjectPanel);
+    if (opts.sounds && !opts.capture) soundButtons.push(makeButton('Sound', 590, toggleSound));
+    if (opts.voice && !opts.capture) makeButton('Voice', 650, () => startVoice());
+    makeButton('Services', 770, () => showVoice(toggleServices(), 3));
+    if (!opts.capture) {
+      const drive = makeButton('Drive', 710, () => toggleDrive());
+      drive.style.display = 'none';
+      driveButtons.push(drive);
+    }
+    if (opts.realLook) photoTools.push(makeButton('Real look', 530, () => realLook()));
+    const speedButton = makeButton('Speed', 470, nextSpeed);
+    const speedNote = document.createElement('small');
+    speedNote.className = 'tour-tool-note';
+    speedButton.append(' ', speedNote);
+    speedLabels.push(speedNote);
   } else {
     const tools = make('tour-tools');
     tools.setAttribute('role', 'toolbar');
@@ -536,12 +838,528 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       return button;
     };
     photoTools.push(tool('Photo', 'P', 'A photo-real picture of this view. It takes a few seconds.', () => void shootPhoto()));
+    if (opts.realLook) photoTools.push(tool('Real look', 'R', 'A realistic picture of this view, made by AI: real materials and daylight. Takes up to a minute.', () => realLook()));
     if (opts.mode === 'free') tool('Outside', 'O', 'See the whole building from outside', toggleOutside);
     tool('Stairs / lift', 'G', 'Climb the stairs, or call the lift, where you stand', () => changeLevel(1));
-    tool('Add object', 'K', 'Make an object from a description or a photo, and put it here', openObjectPanel);
+    if (!opts.viewOnly) tool('Add object', 'K', 'Make an object from a description or a photo, and put it here', openObjectPanel);
     tool('Dimensions', 'T', 'Show room sizes', toggleDims);
     tool('Materials', 'M', 'Change floors and walls', toggleSheet);
+    tool('Services', 'X', 'See the wiring and plumbing through the walls, with power and water flowing: press again for wiring, plumbing, both, or none', () => showVoice(toggleServices(), 3));
+    const speed = tool('Speed', '+', 'Walk slower or faster: - and + on the keyboard. Shift still sprints.', nextSpeed);
+    const speedNote = document.createElement('small');
+    speedNote.className = 'tour-tool-note';
+    speed.insertBefore(speedNote, speed.lastChild);
+    speedLabels.push(speedNote);
+    if (opts.sounds && !opts.capture) soundButtons.push(tool('Sound', 'N', 'Sounds of the home and outside: birds or rain, the kitchen, doors and your steps', toggleSound));
+    if (opts.voice && !opts.capture) tool('Voice', 'V', 'Say where to go or what to do: "go to the kitchen", "walk", "stop", "open the door", "go outside", "drive"', () => startVoice());
+    if (!opts.capture) {
+      const drive = tool('Drive', 'F', 'Get into the car nearest you on the street, and drive it. F again gets out.', () => toggleDrive());
+      drive.style.display = 'none';
+      driveButtons.push(drive);
+    }
   }
+  setSpeed(speedIndex);
+
+  // F-190: how the walkthrough is seen, a plain white model, and a showing for a buyer.
+  let view: TourView = 'walk';
+  /** Where the walker looked before flying, so landing puts them back as they were. */
+  const flyFrom = { yaw: 0, pitch: 0 };
+  const flyAt = new THREE.Vector3();
+  /** A level from above with its roof off: which, how far round and how high, and what it hid. */
+  let top: { level: TourLevel; turn: number; rise: number; hidden: THREE.Object3D[]; doors: Map<string, boolean> } | null = null;
+  const walkFar = () => (data?.site ? 2000 : 200);
+  const showReply = (reply: string) => {
+    if (reply) showVoice(reply, 3);
+  };
+  const viewsBar = make('tour-views');
+  viewsBar.setAttribute('role', 'toolbar');
+  viewsBar.setAttribute('aria-label', 'Views');
+  const viewButton = (text: string, title: string, action: () => void, cls = '') => {
+    const button = make(cls, viewsBar, 'button') as HTMLButtonElement;
+    button.textContent = text;
+    button.title = title;
+    button.addEventListener('click', (event) => {
+      action();
+      (event.currentTarget as HTMLButtonElement).blur();
+    });
+    return button;
+  };
+  const viewButtons: Record<TourView, HTMLButtonElement> = {
+    walk: viewButton('Walk', 'Walk through on foot, at eye height (1)', () => showReply(setView('walk'))),
+    fly: viewButton('Fly', 'Fly freely, through walls and over the roof: WASD, E up, Q down (2)', () => showReply(setView('fly'))),
+    top: viewButton('Top view', 'The whole level from above with the roof off, so every room shows (3)', () => showReply(setView('top'))),
+  };
+  const styleButton = viewButton('Style', 'The same home in another style: as designed, modern, Scandinavian, warm luxury (Y)', () => showReply(nextStyle()));
+  const clayButton = viewButton('Clay', "Everything plain white, like an architect's model (C)", () => showReply(setClay(!clay)));
+  viewButton('▶ Start tour', 'A showing: up to the door, through every room, and up above the home (Enter)', () => showReply(startShowing()), 'tour-start');
+  if (opts.mode !== 'free' || opts.capture) viewsBar.style.display = 'none';
+  const showViews = () => {
+    for (const [name, button] of Object.entries(viewButtons)) button.setAttribute('aria-pressed', String(view === name));
+    clayButton.setAttribute('aria-pressed', String(clay));
+    const style = styler.current();
+    styleButton.textContent = style === 'designed' ? 'Style' : `Style: ${STYLES.find((entry) => entry.id === style)!.label}`;
+    styleButton.setAttribute('aria-pressed', String(style !== 'designed'));
+  };
+  const floorsBar = make('tour-floors');
+  floorsBar.setAttribute('aria-label', 'Floors');
+  const showFloors = () => {
+    if (!data || !top || data.levels.length < 2) {
+      floorsBar.style.display = 'none';
+      return;
+    }
+    const buttons = [...data.levels]
+      .sort((a, b) => a.elevation - b.elevation)
+      .map((lvl, i, all) => {
+        const button = document.createElement('button');
+        // A few floors go by name; a tower's many go by number, as a lift's buttons do.
+        button.textContent = all.length <= 4 ? lvl.name : i === 0 ? 'G' : String(i);
+        button.title = lvl.name;
+        button.setAttribute('aria-label', lvl.name);
+        if (lvl === top?.level) button.setAttribute('aria-current', 'true');
+        button.addEventListener('click', (event) => {
+          enterTop(lvl);
+          (event.currentTarget as HTMLButtonElement).blur();
+        });
+        return button;
+      });
+    floorsBar.replaceChildren(...buttons);
+    floorsBar.style.display = 'flex';
+  };
+
+  /** What belongs above a level, such as its ceilings and the storeys over it, so it can be hidden. */
+  function aboveLevel(lvl: TourLevel): THREE.Object3D[] {
+    const hidden: THREE.Object3D[] = [];
+    if (!root) return hidden;
+    // Anything starting in the top few centimetres belongs to the level above, such as its floor slab.
+    const ceiling = lvl.elevation + lvl.height - 0.1;
+    const box = new THREE.Box3();
+    root.traverse((object) => {
+      if (!(object as THREE.Mesh).isMesh || !object.visible) return;
+      box.setFromObject(object);
+      if (object.name.startsWith(gltfNameOf('ceiling:')) || box.min.y >= ceiling) hidden.push(object);
+    });
+    return hidden;
+  }
+
+  /** The camera over a level, turned `turn` radians round it and `rise` times as far off. Returns where it looks. */
+  function aerialPose(lvl: TourLevel, turn: number, rise: number): THREE.Vector3 {
+    const points = lvl.rooms.flatMap((room) => room.polygon);
+    const xs = points.map((p) => p[0]);
+    const ys = points.map((p) => p[1]);
+    const [cx, cy] = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+    const span = Math.max(4, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    const angle = AERIAL_ANGLE + turn;
+    // A tall frame is narrow, so the camera stands further back to keep the whole level in it.
+    const back = span * Math.max(1, 0.85 / camera.aspect);
+    camera.position.copy(toWorld(cx + Math.cos(angle) * back * AERIAL_REACH * rise, cy + Math.sin(angle) * back * AERIAL_REACH * rise, lvl.elevation + back * 0.95 * rise));
+    const target = toWorld(cx, cy, lvl.elevation);
+    camera.lookAt(target);
+    return target;
+  }
+
+  function enterTop(lvl: TourLevel): void {
+    if (!data || !root) return;
+    const kept = top?.doors;
+    const turn = top?.turn ?? 0;
+    const rise = top?.rise ?? 1;
+    if (top) for (const object of top.hidden) object.visible = true;
+    const hidden = aboveLevel(lvl);
+    for (const object of hidden) object.visible = false;
+    // Every door open, so the rooms read as one plan; back as they were on the way down.
+    const doorsBefore = kept ?? new Map(doors.doors.map((door) => [door.openingId, doors.isOpen(door.openingId)]));
+    for (const door of doors.doors) doors.set(door.openingId, true);
+    realism?.hideAbove(lvl.elevation + lvl.height - 0.1);
+    realism?.touchShadows();
+    top = { level: lvl, turn, rise, hidden, doors: doorsBefore };
+    camera.near = 0.3;
+    camera.far = Math.max(900, walkFar());
+    camera.updateProjectionMatrix();
+    showFloors();
+  }
+
+  function leaveTop(): void {
+    if (!top) return;
+    for (const object of top.hidden) object.visible = true;
+    for (const [id, open] of top.doors) doors.set(id, open);
+    top = null;
+    realism?.hideAbove();
+    realism?.clearView();
+    realism?.touchShadows();
+    floorsBar.style.display = 'none';
+    camera.near = 0.05;
+    camera.far = walkFar();
+    camera.updateProjectionMatrix();
+  }
+
+  /** Back on foot where the walker was, from flying or from above. */
+  function landOnFoot(): void {
+    leaveTop();
+    if (view === 'fly') {
+      yaw = flyFrom.yaw;
+      pitch = flyFrom.pitch;
+      camera.near = 0.05;
+      camera.far = walkFar();
+      camera.updateProjectionMatrix();
+    }
+    view = 'walk';
+    showViews();
+  }
+
+  function setView(next: TourView): string {
+    if (!data) return 'The walkthrough is still loading.';
+    if (opts.mode !== 'free') return 'Choose Walk first: the guided route keeps its own camera.';
+    if (showing) stopShowing(false);
+    closeWelcome();
+    if (life?.driving()) toggleDrive();
+    if (outside) toggleOutside();
+    if (next === view && next !== 'top') return '';
+    landOnFoot();
+    if (next === 'walk') return 'On foot.';
+    if (next === 'fly') {
+      if (move) return 'Wait until you are off the stairs.';
+      flyFrom.yaw = yaw;
+      flyFrom.pitch = pitch;
+      flyAt.copy(camera.position);
+      camera.near = 0.1;
+      camera.far = Math.max(900, walkFar());
+      camera.updateProjectionMatrix();
+      autoWalk = false;
+      view = 'fly';
+      showViews();
+      return isTouch ? 'Flying. The stick flies where you look; drag to look.' : 'Flying: WASD where you look, E up, Q down, Shift faster. 1 lands you back where you were.';
+    }
+    if (!root || level.rooms.length === 0) return 'There is no building here to see from above.';
+    enterTop(level);
+    view = 'top';
+    showViews();
+    return `${level.name} from above, roof off.${data.levels.length > 1 ? ' Pick a floor below.' : ''} Click a room to walk into it.`;
+  }
+
+  // Clay: each surface swapped for plain white, and given back as it was.
+  let clay = false;
+  let claySweep = 0;
+  const clayKept = new Map<THREE.Mesh, { material: THREE.Material | THREE.Material[]; colors: THREE.InstancedBufferAttribute | null }>();
+  const clayMade = new Map<THREE.Material, THREE.Material>();
+  const CLAY = { white: 0xe9e6e0, ground: 0xc7c3bb, glass: 0xcfdbe1, water: 0xb9c8cf };
+  function clayOf(material: THREE.Material): THREE.Material | null {
+    if ((material as THREE.ShaderMaterial).isShaderMaterial || material.blending === THREE.AdditiveBlending) return null;
+    const made = clayMade.get(material);
+    if (made) return made;
+    const source = material as THREE.MeshStandardMaterial;
+    const name = material.name.toLowerCase();
+    const glass = /glass|glazing|pane/.test(name) || (material.transparent && material.opacity < 0.9 && !source.map);
+    const water = /water|pool|sea|river/.test(name);
+    const ground = /grass|lawn|asphalt|road|paving|ground|terrain|gravel|soil|kerb|pavement|footpath/.test(name);
+    const lit = Boolean(source.emissive && source.emissiveIntensity > 0 && (source.emissive.r + source.emissive.g + source.emissive.b > 0 || source.emissiveMap));
+    const clayMaterial = new THREE.MeshStandardMaterial({
+      name: `clay:${material.name}`,
+      color: glass ? CLAY.glass : water ? CLAY.water : ground ? CLAY.ground : CLAY.white,
+      roughness: glass || water ? 0.08 : 0.88,
+      metalness: 0,
+      transparent: glass || material.transparent,
+      opacity: glass ? 0.3 : material.opacity,
+      depthWrite: glass ? false : material.depthWrite,
+      side: material.side,
+      alphaTest: material.alphaTest,
+      // Leaves keep their outline: the leaf picture's green says where a leaf is.
+      ...(material.alphaTest > 0 && source.map ? { alphaMap: source.map } : {}),
+      ...(lit ? { emissive: source.emissive.clone(), emissiveIntensity: source.emissiveIntensity, emissiveMap: source.emissiveMap ?? null } : {}),
+      polygonOffset: material.polygonOffset,
+      polygonOffsetFactor: material.polygonOffsetFactor,
+      polygonOffsetUnits: material.polygonOffsetUnits,
+    });
+    clayMade.set(material, clayMaterial);
+    return clayMaterial;
+  }
+  function applyClay(): void {
+    scene.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh || clayKept.has(mesh)) return;
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const swapped = materials.map(clayOf);
+      if (swapped.every((material) => material === null)) return;
+      const many = mesh as THREE.InstancedMesh;
+      clayKept.set(mesh, { material: mesh.material, colors: many.isInstancedMesh ? many.instanceColor : null });
+      mesh.material = Array.isArray(mesh.material) ? swapped.map((material, i) => material ?? materials[i]!) : swapped[0]!;
+      // Cars and people have a colour each; a model has none.
+      if (many.isInstancedMesh) many.instanceColor = null;
+    });
+  }
+  function removeClay(): void {
+    for (const [mesh, kept] of clayKept) {
+      mesh.material = kept.material;
+      if ((mesh as THREE.InstancedMesh).isInstancedMesh) (mesh as THREE.InstancedMesh).instanceColor = kept.colors;
+    }
+    clayKept.clear();
+  }
+  function setClay(on: boolean): string {
+    if (!data) return 'The walkthrough is still loading.';
+    clay = on;
+    if (on) applyClay();
+    else removeClay();
+    realism?.touchShadows();
+    showViews();
+    return on ? "Clay: everything plain white, like an architect's model. C brings the materials back." : 'Materials back.';
+  }
+
+  // Interior styles: the same rooms in another palette, never saved.
+  const styler = createStyler();
+  function setStyle(style: InteriorStyle): string {
+    if (!data) return 'The walkthrough is still loading.';
+    const entry = STYLES.find((candidate) => candidate.id === style);
+    if (!entry) return 'Not a style here.';
+    styler.include([...clayKept.values()].flatMap((kept) => (Array.isArray(kept.material) ? kept.material : [kept.material])));
+    styler.apply(style, scene);
+    realism?.touchShadows();
+    showViews();
+    return style === 'designed' ? 'As designed.' : `${entry.label}: the same home, restyled. Nothing is saved; Y again for the next style.`;
+  }
+  const nextStyle = () => setStyle(STYLES[(STYLES.findIndex((entry) => entry.id === styler.current()) + 1) % STYLES.length]!.id);
+
+  // The showing: a camera walk for a buyer, with soft music and a card for each room.
+  const SHOW_DWELL = 6;
+  /** Metres a second the showing walks at, at most, between rooms. */
+  const SHOW_PACE = 1.3;
+  const APPROACH_SECONDS = 5;
+  const RISE_SECONDS = 4;
+  const RISE_HOLD = 3.5;
+  const MUSIC_KEY = 'openarch3d-tour-music';
+  const music = createMusic(
+    (() => {
+      try {
+        return localStorage.getItem(MUSIC_KEY) === 'off';
+      } catch {
+        return false;
+      }
+    })(),
+  );
+  let showing: {
+    phase: 'approach' | 'rooms' | 'rise';
+    t: number;
+    largestId: string | undefined;
+    roomId: string | null;
+    segment: number;
+    main: TourLevel;
+    from?: { position: THREE.Vector3; quaternion: THREE.Quaternion };
+  } | null = null;
+  const card = make('tour-card');
+  card.setAttribute('role', 'status');
+  const fade = make('tour-fade');
+  const showBar = make('tour-showbar');
+  const stopShow = make('', showBar, 'button') as HTMLButtonElement;
+  stopShow.textContent = 'Stop tour';
+  stopShow.title = 'Stop here and walk on yourself (Esc)';
+  stopShow.addEventListener('click', () => stopShowing());
+  const musicButton = make('', showBar, 'button') as HTMLButtonElement;
+  const showMusic = () => {
+    musicButton.textContent = music.muted() ? 'Music off' : 'Music on';
+    musicButton.setAttribute('aria-pressed', String(!music.muted()));
+  };
+  musicButton.addEventListener('click', () => {
+    music.setMuted(!music.muted());
+    try {
+      localStorage.setItem(MUSIC_KEY, music.muted() ? 'off' : 'on');
+    } catch {
+      // Kept for this visit only.
+    }
+    showMusic();
+  });
+  showMusic();
+  /** A cut, softened: black, then the new view coming up out of it. */
+  const dip = () => {
+    fade.style.transition = 'none';
+    fade.style.opacity = '1';
+    void fade.offsetWidth;
+    fade.style.transition = '';
+    fade.style.opacity = '0';
+  };
+  const showCard = (room: TourRoom | null, lvl: TourLevel) => {
+    if (!room) {
+      card.classList.remove('shown');
+      return;
+    }
+    const name = document.createElement('strong');
+    name.textContent = room.label;
+    const size = document.createElement('div');
+    size.className = 'tour-size';
+    size.textContent = `${data && data.levels.length > 1 ? `${lvl.name} · ` : ''}${sizeLine(room)}`;
+    const point = document.createElement('p');
+    point.textContent = sellingPoint(room, lvl, showing?.largestId);
+    card.replaceChildren(name, size, point);
+    card.classList.add('shown');
+  };
+
+  function startShowing(): string {
+    if (!data) return 'The walkthrough is still loading.';
+    if (opts.mode !== 'free' || opts.capture) return 'Choose Walk to start a tour.';
+    const plan = showingPlan(data);
+    if (plan.length === 0) return 'There are no rooms here to show.';
+    closeWelcome();
+    if (showing) stopShowing(false);
+    if (life?.driving()) toggleDrive();
+    landOnFoot();
+    move = null;
+    autoWalk = false;
+    const d = data;
+    const startLevel = d.levels.find((lvl) => lvl.levelId === d.start.levelId) ?? d.levels[0]!;
+    let start = 0;
+    segments = plan.map(({ level: lvl, roomIds }, i) => {
+      const stair = lvl.rooms.find((room) => room.type === 'stair');
+      const entry: Point = lvl === startLevel ? [d.start.x, d.start.y] : (stair?.center ?? lvl.rooms[0]!.center);
+      const stops = defaultStops(lvl, entry, opts.seed, SHOW_DWELL).filter((stop) => roomIds.has(stop.roomId));
+      // Each level ends at its stair, so the cut to the next one follows a real route.
+      if (stair && i < plan.length - 1) stops.push({ roomId: stair.roomId, dwell: 2.5 });
+      // Unhurried between rooms: a long way from one to the next takes longer.
+      const first = guidedPath(lvl, { entry, stops });
+      const paced = stops.map((stop, k) => {
+        const points = first.legs[k]?.points ?? [];
+        const length = points.slice(1).reduce((sum, p, j) => sum + Math.hypot(p[0] - points[j]![0], p[1] - points[j]![1]), 0);
+        return { ...stop, dwell: Math.max(stop.dwell, length / SHOW_PACE / 0.45) };
+      });
+      const spline = guidedPath(lvl, { entry, stops: paced });
+      const segment = { level: lvl, spline, start };
+      start += spline.duration;
+      return segment;
+    });
+    guidedDuration = start;
+    guidedTime = 0;
+    playing = false;
+    const rooms = plan.flatMap((entry) => entry.level.rooms.filter((room) => entry.roomIds.has(room.roomId)));
+    const largestId = [...rooms].sort((a, b) => areaOf(b.polygon) - areaOf(a.polygon))[0]?.roomId;
+    const main = [...plan].sort((a, b) => b.roomIds.size - a.roomIds.size)[0]!.level;
+    showing = { phase: 'approach', t: 0, largestId, roomId: null, segment: -1, main };
+    hud.classList.add('tour-showing');
+    if (document.pointerLockElement === canvas) void document.exitPointerLock?.();
+    // From outside, the way a visitor arrives, unless there is no outside to see.
+    if (!outside && root && !sceneRun) {
+      level = segments[0]!.level;
+      position[0] = d.start.x;
+      position[1] = d.start.y;
+      toggleOutside();
+      if (outside) (outside as { distance: number }).distance *= 1.25;
+    }
+    if (!outside) beginRooms();
+    music.start();
+    showMusic();
+    return '';
+  }
+
+  function beginRooms(): void {
+    if (!showing) return;
+    if (outside) toggleOutside();
+    showing.phase = 'rooms';
+    showing.t = 0;
+    guidedTime = 0;
+    playing = true;
+    dip();
+  }
+
+  /** End the showing: on foot where it stopped, or, when it ran to the end, still above the home. */
+  function stopShowing(reply = true): void {
+    if (!showing) return;
+    const finished = showing.phase === 'rise';
+    showing = null;
+    playing = false;
+    segments = [];
+    guidedDuration = guidedTime = 0;
+    music.stop();
+    hud.classList.remove('tour-showing');
+    card.classList.remove('shown');
+    if (outside) toggleOutside();
+    if (finished && top) {
+      view = 'top';
+      showViews();
+      showFloors();
+      if (reply) showVoice('That is the home. Click a room to walk into it, or press 1 to walk.', 6);
+      return;
+    }
+    landOnFoot();
+    pitch = 0;
+    tracker.current = reachableRooms(level, roomAt(level, position)?.roomId, doors);
+    const here = roomAt(level, position);
+    if (reply) showVoice(`Tour stopped. Walk on from here${here ? `, in the ${here.label.toLowerCase()}` : ''}.`, 4);
+  }
+
+  // The welcome screen: what is offered, by whom, and two ways in.
+  let welcomeOpen = false;
+  const welcome = make('tour-welcome');
+  welcome.style.display = 'none';
+  /** Who to call or write to, as links. Returns whether there is anyone. */
+  const contactLine = (parent: HTMLElement) => {
+    const listing = data?.listing;
+    const tel = telOf(listing?.phone);
+    const mail = mailOf(listing?.email);
+    if (!listing || (!listing.contactName && !tel && !mail)) return false;
+    parent.append(document.createTextNode(listing.contactName ?? 'Contact'));
+    if (tel) {
+      const call = document.createElement('a');
+      call.href = `tel:${tel}`;
+      // Out of the walkthrough's frame, to the phone's dialler.
+      call.target = '_blank';
+      call.rel = 'noopener';
+      call.textContent = listing.phone!.trim();
+      parent.append(call);
+    }
+    if (mail) {
+      const write = document.createElement('a');
+      write.href = `mailto:${mail}`;
+      write.target = '_blank';
+      write.rel = 'noopener';
+      write.textContent = mail;
+      parent.append(write);
+    }
+    return true;
+  };
+  function openWelcome(): void {
+    const listing = data?.listing;
+    if (!listing || !data) return;
+    const box = document.createElement('div');
+    box.className = 'tour-welcome-card';
+    welcome.replaceChildren(box);
+    const add = (tag: string, cls: string, text: string | undefined) => {
+      if (!text) return;
+      const el = document.createElement(tag);
+      el.className = cls;
+      el.textContent = text;
+      box.append(el);
+    };
+    add('h1', '', listing.title);
+    add('p', 'tour-tagline', listing.tagline);
+    add('p', 'tour-address', listing.address);
+    add('p', 'tour-price', listing.price);
+    add('p', 'tour-facts', homeFacts(data).join(' · '));
+    const actions = make('tour-actions', box);
+    // An area of streets and plots has no rooms to show: there the visitor explores it themselves.
+    const rooms = showingPlan(data).length > 0;
+    const go = make('tour-go', actions, 'button') as HTMLButtonElement;
+    go.textContent = '▶ Start the tour';
+    go.addEventListener('click', () => showReply(startShowing()));
+    if (!rooms) go.style.display = 'none';
+    const walk = make(rooms ? '' : 'tour-go', actions, 'button') as HTMLButtonElement;
+    walk.textContent = rooms ? 'Walk around yourself' : 'Explore';
+    walk.addEventListener('click', () => {
+      closeWelcome();
+      if (outside) toggleOutside();
+    });
+    const contact = document.createElement('p');
+    contact.className = 'tour-contact-line';
+    if (contactLine(contact)) box.append(contact);
+    welcome.style.display = 'flex';
+    hud.classList.add('tour-welcoming');
+    welcomeOpen = true;
+    // Behind it, the home from outside, turning slowly.
+    if (!outside && root && !sceneRun) toggleOutside();
+    (rooms ? go : walk).focus();
+  }
+  function closeWelcome(): void {
+    if (!welcomeOpen) return;
+    welcomeOpen = false;
+    welcome.style.display = 'none';
+    hud.classList.remove('tour-welcoming');
+  }
+  const contactChip = make('tour-contact');
+  contactChip.style.display = 'none';
+
 
   let photoBusy = false;
   /**
@@ -610,28 +1428,139 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     }
   }
 
+  // F-180: the view as it is on screen, sent to the page round the walkthrough for a realistic picture.
+  let realLookBusy = false;
+  const closeButton = () => {
+    const close = document.createElement('button');
+    close.textContent = 'Close';
+    close.addEventListener('click', () => (photoPanel.style.display = 'none'));
+    return close;
+  };
+  function realLook(): void {
+    if (realLookBusy || !data || !opts.realLook) return;
+    realLookBusy = true;
+    for (const button of photoTools) button.disabled = true;
+    const label = outside ? 'the building from outside' : data.site && !roomAt(level, position) ? 'the street and buildings around' : `the ${(roomAt(level, position)?.label ?? level.name).toLowerCase()}`;
+    // A view no wider than an image model takes, from the canvas as last drawn.
+    const scale = Math.min(1, 1600 / canvas.width);
+    const shot = document.createElement('canvas');
+    shot.width = Math.round(canvas.width * scale);
+    shot.height = Math.round(canvas.height * scale);
+    shot.getContext('2d')!.drawImage(canvas, 0, 0, shot.width, shot.height);
+    const image = shot.toDataURL('image/jpeg', 0.9);
+    const status = document.createElement('p');
+    status.textContent = 'Making a realistic picture of this view… it can take up to a minute.';
+    photoPanel.replaceChildren(status);
+    photoPanel.style.display = 'block';
+    emit('real-look', { image, label, outside: Boolean(outside) || Boolean(data.site && !roomAt(level, position)) });
+  }
+  function showRealLook(result: { dataUrl?: string; error?: string }): void {
+    realLookBusy = false;
+    for (const button of photoTools) button.disabled = false;
+    const status = document.createElement('p');
+    if (!result.dataUrl) {
+      status.textContent = `The realistic picture could not be made: ${result.error ?? 'no answer came back'}`;
+      photoPanel.replaceChildren(status, closeButton());
+      photoPanel.style.display = 'block';
+      return;
+    }
+    const image = document.createElement('img');
+    image.src = result.dataUrl;
+    image.alt = 'Realistic picture of this view';
+    status.textContent = 'Made by AI from this view: materials and light may differ a little from the design. Kept with your pictures.';
+    const download = document.createElement('a');
+    download.href = result.dataUrl;
+    download.download = 'realistic-view.jpg';
+    download.textContent = 'Download';
+    photoPanel.replaceChildren(image, status, download, closeButton());
+    photoPanel.style.display = 'block';
+  }
+
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.repeat) return;
     keys.add(event.code);
+    // F-190: a showing stops at Esc, or as soon as the visitor walks themselves.
+    if (showing) {
+      if (['Escape', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) stopShowing();
+      return;
+    }
+    if (welcomeOpen) {
+      if (event.code === 'Escape') closeWelcome();
+      return;
+    }
+    if (opts.mode === 'free' && !opts.capture) {
+      if (event.code === 'Digit1') showReply(setView('walk'));
+      if (event.code === 'Digit2') showReply(setView('fly'));
+      if (event.code === 'Digit3') showReply(setView('top'));
+      if (event.code === 'Enter' && !(event.target instanceof HTMLButtonElement)) showReply(startShowing());
+    }
+    if (event.code === 'KeyC' && !event.ctrlKey && !event.metaKey) showReply(setClay(!clay));
+    if (event.code === 'KeyY') showReply(nextStyle());
+    if (view !== 'walk') {
+      // Flying and looking from above keep only what makes sense there.
+      if (event.code === 'KeyP') void shootPhoto();
+      if (event.code === 'KeyR') realLook();
+      if (event.code === 'KeyN' && sound) toggleSound();
+      if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
+      return;
+    }
     if (event.code === 'KeyE') activeDoor();
     if (event.code === 'KeyG') changeLevel(event.shiftKey ? -1 : 1);
     if (event.code === 'KeyM') toggleSheet();
     if (event.code === 'KeyT') toggleDims();
+    if (event.code === 'KeyX') showVoice(toggleServices(), 3);
     if (event.code === 'KeyO' && opts.mode === 'free') toggleOutside();
     if (event.code === 'KeyP') void shootPhoto();
-    if (event.code === 'KeyK' && opts.mode === 'free' && objectPanel.style.display !== 'flex') {
+    if (event.code === 'KeyR') realLook();
+    if (event.code === 'KeyN' && sound) toggleSound();
+    if (event.code === 'KeyF' && life) toggleDrive();
+    if (event.code === 'KeyV' && opts.voice) startVoice();
+    // Walking by hand ends a walk asked for by voice.
+    if (['KeyW', 'KeyS', 'KeyA', 'KeyD'].includes(event.code)) autoWalk = false;
+    if (event.code === 'Minus' || event.code === 'NumpadSubtract') setSpeed(speedIndex - 1);
+    if (event.code === 'Equal' || event.code === 'NumpadAdd') setSpeed(speedIndex + 1);
+    if (event.code === 'KeyK' && opts.mode === 'free' && !opts.viewOnly && objectPanel.style.display !== 'flex') {
       event.preventDefault();
       openObjectPanel();
     }
     if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
   };
   const onKeyUp = (event: KeyboardEvent) => keys.delete(event.code);
+  // Browsers start sound only once the person has clicked, tapped or pressed a key.
+  const unlockSound = () => sound?.unlock();
+  window.addEventListener('pointerdown', unlockSound);
+  window.addEventListener('keydown', unlockSound);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
 
-  const onCanvasClick = () => {
+  let pressedAt: [number, number] | null = null;
+  const onCanvasDown = (event: MouseEvent) => {
+    pressedAt = [event.clientX, event.clientY];
+  };
+  const onCanvasClick = (event: MouseEvent) => {
+    const dragged = pressedAt && Math.hypot(event.clientX - pressedAt[0], event.clientY - pressedAt[1]) > 5;
+    pressedAt = null;
+    if (showing || welcomeOpen) return;
+    // F-190: from above, a click on a room walks into it.
+    if (top) {
+      if (!dragged) {
+        const rect = canvas.getBoundingClientRect();
+        walkInto(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+      }
+      return;
+    }
+    // F-184: with the view held, a click picks what is under the cross; outside, what is under the mouse.
+    if (document.pointerLockElement === canvas) {
+      pick();
+      return;
+    }
+    if (outside && !dragged) {
+      const rect = canvas.getBoundingClientRect();
+      pick(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+      return;
+    }
     // A browser can refuse this, and then dragging still looks around.
-    if (!isTouch) void Promise.resolve(canvas.requestPointerLock?.()).catch(() => undefined);
+    if (!isTouch && !outside) void Promise.resolve(canvas.requestPointerLock?.()).catch(() => undefined);
   };
   const onMouseMove = (event: MouseEvent) => {
     if (document.pointerLockElement === canvas || (event.buttons & 1) === 1) {
@@ -639,6 +1568,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       lookY += event.movementY;
     }
   };
+  canvas.addEventListener('mousedown', onCanvasDown);
   canvas.addEventListener('click', onCanvasClick);
   document.addEventListener('mousemove', onMouseMove);
 
@@ -690,8 +1620,11 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     for (const touch of Array.from(event.changedTouches)) {
       const last = lookTouches.get(touch.identifier);
       if (!last) continue;
-      yaw -= (touch.clientX - last.x) * TOUCH_SENSITIVITY;
-      pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitch - (touch.clientY - last.y) * TOUCH_SENSITIVITY));
+      if (top) top.turn -= (touch.clientX - last.x) * TOUCH_SENSITIVITY;
+      else {
+        yaw -= (touch.clientX - last.x) * TOUCH_SENSITIVITY;
+        pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitch - (touch.clientY - last.y) * TOUCH_SENSITIVITY));
+      }
       lookTouches.set(touch.identifier, { x: touch.clientX, y: touch.clientY });
     }
   };
@@ -710,7 +1643,8 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     const source = data.materials[materialId];
     if (!room || !mesh || !source) return;
     // Each surface owns a clone, because the GLB shares one material across rooms using it.
-    const material = mesh.material as THREE.MeshStandardMaterial;
+    // In clay the surface wears white; its own material is what changes, and shows when clay is off.
+    const material = (clayKept.get(mesh)?.material ?? mesh.material) as THREE.MeshStandardMaterial;
     material.color.setRGB(source.color[0], source.color[1], source.color[2], THREE.SRGBColorSpace);
     material.roughness = source.roughness;
     material.metalness = source.metalness;
@@ -779,6 +1713,13 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
 
   function indexScene(gltfRoot: THREE.Object3D, d: TourData): void {
     root = gltfRoot;
+    servicesView?.dispose();
+    servicesView = null;
+    if (d.services && (d.services.runs.length || d.services.marks.length)) {
+      servicesView = buildServices(THREE, d.services, { to: toWorld, xray: true });
+      servicesView.show(servicesShown);
+      scene.add(servicesView.group);
+    }
     for (const door of d.colliders.doors) {
       const object = gltfRoot.getObjectByName(gltfNameOf(`door:${door.openingId}`));
       if (object) {
@@ -820,7 +1761,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     );
   }
 
-  function fanSpots(d: TourData): THREE.Vector3[] {
+  function fanSpots(d: TourData): { at: THREE.Vector3; roomId: string }[] {
     return d.levels.flatMap((lvl) =>
       lvl.rooms
         .filter((room) => FAN_ROOMS.has(room.type) && lvl.height >= MIN_FAN_CEILING)
@@ -829,7 +1770,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
           const ys = room.polygon.map((point) => point[1]);
           const [spanX, spanY] = [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
           const [x, y] = spanX >= spanY ? [room.center[0] + spanX * 0.26, room.center[1]] : [room.center[0], room.center[1] + spanY * 0.26];
-          return toWorld(x, y, lvl.elevation + lvl.height - 0.34);
+          return { at: toWorld(x, y, lvl.elevation + lvl.height - 0.34), roomId: room.roomId };
         }),
     );
   }
@@ -845,18 +1786,22 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     if (keys.has('ArrowUp')) pitch = Math.min(MAX_PITCH, pitch + LOOK_SPEED * dt);
     if (keys.has('ArrowDown')) pitch = Math.max(-MAX_PITCH, pitch - LOOK_SPEED * dt);
 
-    const forward = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0) - stick.y;
+    const forward = (keys.has('KeyW') || autoWalk ? 1 : 0) - (keys.has('KeyS') ? 1 : 0) - stick.y;
     const strafe = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0) + stick.x;
     const length = Math.hypot(forward, strafe);
     if (length > 0.01) {
-      const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? SPRINT_SPEED : WALK_SPEED) * dt * Math.min(1, length);
+      const pace = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? SPRINT_SPEED : WALK_SPEED) * dt * Math.min(1, length);
+      const speed = pace * SPEEDS[speedIndex]!.factor;
       const [fx, fy] = [forward / Math.max(1, length), strafe / Math.max(1, length)];
       const delta: Point = [(-Math.sin(yaw) * fx + Math.cos(yaw) * fy) * speed, (Math.cos(yaw) * fx + Math.sin(yaw) * fy) * speed];
       const area = walkArea(d, level, doors);
-      const next = movePlayer(position, delta, area.boxes, area.bounds);
+      // F-185: cars on the street are solid, standing or moving.
+      const cars = life && level === groundLevel(d) ? life.carBoxes(position, 15) : [];
+      const next = movePlayer(position, delta, cars.length > 0 ? [...area.boxes, ...cars] : area.boxes, area.bounds);
       position[0] = next[0];
       position[1] = next[1];
-      if (opts.headBob) bobPhase += speed * 6;
+      // The head bobs with the steps, not the speed: past a run it would shake.
+      if (opts.headBob) bobPhase += Math.min(speed, pace * 2) * 6;
     }
   }
 
@@ -896,8 +1841,9 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     camera.position.copy(toWorld(at[0], at[1], lvl.elevation + 1.35));
     camera.lookAt(toWorld(at[0] + Math.cos(heading) * reach, at[1] + Math.sin(heading) * reach, lvl.elevation + 0.75));
     realism!.touchShadows();
+    streamDetail(dt);
     realism!.update(dt, camera);
-    realism!.render(camera);
+    present();
   }
 
   /** The level from above with its ceiling off, turned `turn` radians around it and raised by `rise`. */
@@ -931,16 +1877,17 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     realism!.clearView(camera, toWorld(cx, cy, lvl.elevation));
     realism!.hideAbove(top);
     realism!.touchShadows();
+    streamDetail(dt);
     realism!.update(dt, camera);
-    realism!.render(camera);
+    present();
     for (const object of hidden) object.visible = true;
     realism!.clearView();
     realism!.hideAbove();
     realism!.touchShadows();
   }
 
-  function updateGuided(dt: number): void {
-    if (segments.length === 0) return;
+  function updateGuided(dt: number): ReturnType<typeof sampleSpline> {
+    if (segments.length === 0) return null;
     if (playing) {
       guidedTime = Math.min(guidedDuration, guidedTime + dt);
       if (guidedTime >= guidedDuration) playing = false;
@@ -949,16 +1896,16 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     const changedLevel = segment.level !== level;
     level = segment.level;
     const pose = sampleSpline(segment.spline, guidedTime - segment.start);
-    if (!pose) return;
+    if (!pose) return null;
     position[0] = pose.position[0];
     position[1] = pose.position[1];
     let lookAt = pose.lookAt;
     let sweep = (pose.dwell ?? 0) * GUIDED_SWEEP;
     // A recording steps back to the room's best corner and looks across it, as a photographer would.
-    const dwellRoom = opts.capture && pose.dwell !== undefined && data ? level.rooms.find((room) => room.roomId === pose.roomId) : undefined;
+    const dwellRoom = (opts.capture || showing) && pose.dwell !== undefined && data ? level.rooms.find((room) => room.roomId === pose.roomId) : undefined;
     if (dwellRoom && data) {
       const spot = viewpoint(dwellRoom, level, data);
-      const x = Math.min(1, pose.dwell! / 0.45);
+      const x = Math.max(0, Math.min(1, pose.dwell! / 0.45));
       const eased = x * x * (3 - 2 * x);
       position[0] = pose.position[0] + (spot[0] - pose.position[0]) * eased;
       position[1] = pose.position[1] + (spot[1] - pose.position[1]) * eased;
@@ -980,6 +1927,16 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       const near = Math.hypot(link.at[0] - position[0], link.at[1] - position[1]) < DOOR_AUTO_OPEN_RANGE;
       if (near !== doors.isOpen(link.doorId) && (near || playing)) doors.toggle(link.doorId);
     }
+    return pose;
+  }
+
+  // The quality budget: what the last frame cost, over all the realism layer's passes.
+  renderer.info.autoReset = false;
+  let drawn = { calls: 0, triangles: 0 };
+  function present(): void {
+    renderer.info.reset();
+    realism!.render(camera);
+    drawn = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
   }
 
   let last = 0;
@@ -1026,17 +1983,66 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     prompt.style.display = 'block';
     roomTag.textContent = 'Outside';
     realism!.clearView(camera, target);
+    streamDetail(dt);
     realism!.update(dt, camera);
-    realism!.render(camera);
+    present();
     frames++;
   }
 
   function advance(dt: number, d: TourData): void {
     for (const mixer of mixers) mixer.update(dt);
+    if (servicesView && servicesShown !== 'none') {
+      // From above, the level shown; walking, the level the walker is on.
+      servicesView.level(top ? top.level.levelId : view === 'fly' ? null : level.levelId);
+      servicesView.update(dt);
+    }
+    if (sceneRun?.update) {
+      sceneTime += dt;
+      try {
+        sceneRun.update(dt, sceneTime);
+      } catch (error) {
+        // A scene that fails while moving stands still; the walk goes on.
+        sceneRun.update = null;
+        emit('error', new Error(`The scene stopped moving: ${(error as Error)?.message ?? String(error)}`));
+      }
+    }
+    if (dressRun?.update) {
+      try {
+        dressRun.update(dt, (sceneTime += dt));
+      } catch {
+        dressRun.update = null;
+      }
+    }
+    // F-185: the streets live on whether the walker is out on them, driving, or looking from outside.
+    if (life) life.update(dt, !move && !outside && view === 'walk' && level === groundLevel(d) && !roomAt(level, position) ? position : undefined);
+    // F-190: new things, such as detail loaded near the walker, turn to clay as they come.
+    if (clay && (claySweep += dt) > 1) {
+      claySweep = 0;
+      applyClay();
+    }
+    if (showing) {
+      showingFrame(dt, d);
+      return;
+    }
+    if (top) {
+      topFrame(dt, d);
+      return;
+    }
+    if (view === 'fly') {
+      flyFrame(dt, d);
+      return;
+    }
+    if (life?.driving() && !outside) {
+      driveFrame(dt, d);
+      return;
+    }
     if (outside) {
       doors.update(dt);
       applyDoors();
+      // Behind the welcome screen, the home turns slowly.
+      if (welcomeOpen) outside.angle += dt * 0.06;
       viewOutside(dt, d, outside);
+      hear(dt, d, false);
       return;
     }
     const moving = advanceMove(dt);
@@ -1078,9 +2084,494 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       }
     }
 
+    hear(dt, d, true);
+    streamDetail(dt);
     realism!.update(dt, camera);
-    realism!.render(camera);
+    present();
     frames++;
+  }
+
+  /** F-190: one frame flying: no walls and no floor, only where the camera looks. */
+  function flyFrame(dt: number, d: TourData): void {
+    yaw -= lookX * MOUSE_SENSITIVITY;
+    pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitch - lookY * MOUSE_SENSITIVITY));
+    lookX = lookY = 0;
+    if (keys.has('ArrowLeft')) yaw += LOOK_SPEED * dt;
+    if (keys.has('ArrowRight')) yaw -= LOOK_SPEED * dt;
+    if (keys.has('ArrowUp')) pitch = Math.min(MAX_PITCH, pitch + LOOK_SPEED * dt);
+    if (keys.has('ArrowDown')) pitch = Math.max(-MAX_PITCH, pitch - LOOK_SPEED * dt);
+    const forward = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0) - stick.y;
+    const strafe = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0) + stick.x;
+    const rise = (keys.has('KeyE') || keys.has('Space') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0);
+    const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 16 : 5) * SPEEDS[speedIndex]!.factor * dt;
+    const look = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+    const side = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+    flyAt.addScaledVector(look, forward * speed).addScaledVector(side, strafe * speed);
+    flyAt.y = Math.max(0.3, Math.min(600, flyAt.y + rise * speed));
+    camera.position.copy(flyAt);
+    camera.rotation.set(pitch, yaw, 0);
+    doors.update(dt);
+    applyDoors();
+    for (const lvl of d.levels) {
+      dimGroups.get(lvl.levelId)!.visible = false;
+      for (const room of lvl.rooms) labels.get(room.roomId)!.visible = false;
+    }
+    prompt.textContent = isTouch ? 'Flying: the stick flies where you look' : 'Flying · WASD where you look · E up, Q down · Shift faster · 1 lands';
+    prompt.style.display = 'block';
+    roomTag.textContent = `Flying · ${Math.round(flyAt.y)} m up`;
+    hear(dt, d, false);
+    streamDetail(dt);
+    realism!.update(dt, camera);
+    present();
+    frames++;
+  }
+
+  /**
+   * F-190: one frame of a level from above with the roof off. Drag or A, D turn round it, W, S come
+   * nearer or go further. `blend` (0 to 1) moves there from where the camera was, for a showing.
+   */
+  function topFrame(dt: number, d: TourData, blend = 1): void {
+    const above = top!;
+    above.turn -= lookX * MOUSE_SENSITIVITY * 1.5 + ((keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0)) * OUTSIDE_TURN * dt;
+    const zoom = (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - stick.y;
+    above.rise = Math.max(0.4, Math.min(2.4, above.rise * (1 + zoom * OUTSIDE_ZOOM * dt)));
+    lookX = lookY = 0;
+    doors.update(dt);
+    applyDoors();
+    const target = aerialPose(above.level, above.turn, above.rise);
+    if (blend < 1 && showing?.from) {
+      const position = camera.position.clone();
+      const quaternion = camera.quaternion.clone();
+      // Straight up out of the room first, where the ceiling is already off, then across: never through a wall.
+      const up = 1 - (1 - blend) ** 3;
+      const across = blend * blend;
+      camera.position.set(
+        showing.from.position.x + (position.x - showing.from.position.x) * across,
+        showing.from.position.y + (position.y - showing.from.position.y) * up,
+        showing.from.position.z + (position.z - showing.from.position.z) * across,
+      );
+      camera.quaternion.slerpQuaternions(showing.from.quaternion, quaternion, blend);
+    }
+    // Every room named from above, so the plan reads at a glance.
+    for (const lvl of d.levels) {
+      dimGroups.get(lvl.levelId)!.visible = lvl === above.level && dimsVisible;
+      for (const room of lvl.rooms) {
+        const sprite = labels.get(room.roomId)!;
+        sprite.visible = lvl === above.level && !PASSAGE_TYPES.has(room.type) && blend >= 1;
+        sprite.material.opacity = 1;
+      }
+    }
+    prompt.textContent = isTouch ? 'Drag to turn · the stick comes nearer · tap a room to walk into it' : 'Drag or A, D to turn · W, S nearer or further · click a room to walk into it · 1 to walk';
+    prompt.style.display = 'block';
+    roomTag.textContent = `${above.level.name} from above`;
+    realism!.clearView(camera, target);
+    hear(dt, d, false);
+    streamDetail(dt);
+    realism!.update(dt, camera);
+    present();
+    frames++;
+  }
+
+  /** F-190: from above, walk into the room under a point of the screen. */
+  function walkInto(x: number, y: number): void {
+    if (!top || !root) return;
+    ray.setFromCamera(new THREE.Vector2(x, y), camera);
+    ray.far = 2000;
+    const hit = ray.intersectObject(root, true).find((h) => (h.object as THREE.Mesh).isMesh && h.object.visible);
+    if (!hit) return;
+    const at: Point = [hit.point.x, -hit.point.z];
+    const room = top.level.rooms.find((candidate) => pointInPolygon(at, candidate.polygon));
+    if (!room) {
+      showVoice('Click inside a room to walk into it.', 3);
+      return;
+    }
+    landOnFoot();
+    showVoice(obey({ kind: 'go', roomId: room.roomId, label: room.label }), 3);
+  }
+
+  /** F-190: one frame of a showing: the approach from outside, the rooms, then up above the home. */
+  function showingFrame(dt: number, d: TourData): void {
+    const show = showing!;
+    show.t += dt;
+    if (show.phase === 'approach') {
+      if (!outside) return beginRooms();
+      // Slowly in toward the door, turning a little, as a visitor walks up.
+      const k = Math.min(1, show.t / APPROACH_SECONDS);
+      outside.angle += dt * 0.07;
+      outside.distance *= 1 - dt * 0.06;
+      outside.pitch = 0.1 * (1 - k);
+      doors.update(dt);
+      applyDoors();
+      viewOutside(dt, d, outside);
+      if (show.t >= APPROACH_SECONDS) beginRooms();
+      return;
+    }
+    if (show.phase === 'rooms') {
+      const index = segments.findLastIndex((segment) => segment.start <= guidedTime);
+      if (index !== show.segment) {
+        if (show.segment >= 0) dip();
+        show.segment = index;
+      }
+      const pose = updateGuided(dt);
+      doors.update(dt);
+      tracker.update(dt);
+      applyDoors();
+      camera.position.copy(toWorld(position[0], position[1], level.elevation + EYE_HEIGHT));
+      camera.rotation.set(pitch, yaw, 0);
+      for (const lvl of d.levels) {
+        dimGroups.get(lvl.levelId)!.visible = false;
+        for (const room of lvl.rooms) labels.get(room.roomId)!.visible = false;
+      }
+      // The card comes up once the camera has stopped in a room, and goes as it moves on.
+      const room = pose?.dwell !== undefined && pose.dwell > 0.08 && pose.dwell < 0.92 ? level.rooms.find((candidate) => candidate.roomId === pose.roomId) : undefined;
+      const shown = room && !PASSAGE_TYPES.has(room.type) ? room : null;
+      if ((shown?.roomId ?? null) !== show.roomId) {
+        show.roomId = shown?.roomId ?? null;
+        showCard(shown, level);
+      }
+      hear(dt, d, true);
+      streamDetail(dt);
+      realism!.update(dt, camera);
+      present();
+      frames++;
+      if (!playing) {
+        show.phase = 'rise';
+        show.t = 0;
+        show.roomId = null;
+        showCard(null, level);
+        show.from = { position: camera.position.clone(), quaternion: camera.quaternion.clone() };
+        enterTop(show.main);
+        view = 'top';
+      }
+      return;
+    }
+    // Up through the ceiling to the whole level from above, then a slow turn round it.
+    if (!top) return stopShowing();
+    const x = Math.min(1, show.t / RISE_SECONDS);
+    top.turn += dt * 0.08;
+    topFrame(dt, d, x * x * (3 - 2 * x));
+    if (show.t >= RISE_SECONDS + RISE_HOLD) stopShowing();
+  }
+
+  /** F-185: one frame at the wheel: the car moves, and the camera follows behind it. */
+  function driveFrame(dt: number, d: TourData): void {
+    const car = life!.driving()!;
+    const throttle = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - stick.y;
+    const steer = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) - (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - stick.x;
+    const area = walkArea(d, groundLevel(d), doors);
+    const others = life!.carBoxes(car.at, 20);
+    const pedal = Math.max(-1, Math.min(1, throttle));
+    const speed = life!.drive(dt, { throttle: Math.max(-1, Math.min(1, throttle)), steer: Math.max(-1, Math.min(1, steer)), boost: keys.has('ShiftLeft') || keys.has('ShiftRight'), handbrake: keys.has('Space') }, [...area.boxes, ...others], area.bounds);
+    sound?.engine(speed, pedal);
+    position[0] = car.at[0];
+    position[1] = car.at[1];
+    yaw = car.heading - Math.PI / 2;
+    lookX = lookY = 0;
+    const view = life!.chase(dt)!;
+    camera.position.copy(view.eye);
+    camera.lookAt(view.target);
+    doors.update(dt);
+    applyDoors();
+    for (const lvl of d.levels) {
+      dimGroups.get(lvl.levelId)!.visible = false;
+      for (const room of lvl.rooms) labels.get(room.roomId)!.visible = false;
+    }
+    const where = d.site ? (placeAt(d.site, position) ?? d.site.name) : '';
+    roomTag.textContent = `Driving${where ? ` · ${where}` : ''} · ${Math.round(Math.abs(speed) * 3.6)} km/h`;
+    prompt.textContent = isTouch ? 'Stick drives. Tap Drive to get out' : 'W, S drive and brake · A, D steer · Shift faster · Space handbrake · F get out';
+    prompt.style.display = 'block';
+    hear(dt, d, true);
+    streamDetail(dt);
+    realism!.update(dt, camera);
+    present();
+    frames++;
+  }
+
+  const nearestCarAt = (): Point | null => {
+    const car = life?.city.nearestCar(position, Infinity);
+    return car ? [car.at[0], car.at[1]] : null;
+  };
+
+  function toggleDrive(): boolean {
+    if (!life || !data || opts.mode !== 'free') return false;
+    if (life.driving()) {
+      sound?.engine(null);
+      const out = life.leave();
+      if (out) {
+        // Out on the side away from the traffic, or where the car stands if that is blocked.
+        const area = walkArea(data, groundLevel(data), doors);
+        const to = movePlayer([position[0], position[1]], [out[0] - position[0], out[1] - position[1]], area.boxes, area.bounds);
+        position[0] = to[0];
+        position[1] = to[1];
+      }
+      pitch = 0;
+      showVoice('You got out. The car stays parked here.', 3);
+      return false;
+    }
+    if (move || outside || level !== groundLevel(data) || roomAt(level, position)) {
+      showVoice('Walk out onto the street, up to a car, to drive it.', 4);
+      return false;
+    }
+    const car = life.enter(position);
+    if (!car) {
+      showVoice('No car near enough. Walk up to one on the road and press F.', 4);
+      return false;
+    }
+    autoWalk = false;
+    showVoice(car.kind === 'bus' ? 'You are driving a bus. F gets out.' : 'You are driving. F gets out.', 3);
+    return true;
+  }
+
+  /** F-184: what is at a point of the screen, and what a click there does. */
+  const ray = new THREE.Raycaster();
+  function pick(x = 0, y = 0): TourPick | null {
+    if (!data) return null;
+    ray.setFromCamera(new THREE.Vector2(x, y), camera);
+    ray.far = 1500;
+    const moving = life?.hit(ray) ?? null;
+    const targets = [siteRoot, root].filter((o): o is THREE.Object3D => o !== null);
+    const hit = ray.intersectObjects(targets, true).find((h) => (h.object as THREE.Mesh).isMesh && h.object.visible);
+    if (moving && (!hit || moving.distance < hit.distance)) {
+      if (moving.kind === 'car') showVoice(moving.distance < 6 ? 'A car: press F to drive it.' : 'A car on the road. Walk up to it and press F to drive.', 3);
+      else showVoice(moving.kind === 'train' ? 'A train on its line. It waits at each end before going back.' : 'Someone out for a walk.', 3);
+      return null;
+    }
+    if (!hit) return null;
+    let mine = false;
+    let specRef: string | undefined;
+    for (let o: THREE.Object3D | null = hit.object; o; o = o.parent) {
+      if (o === root) mine = true;
+      specRef ??= o.userData?.specRef as string | undefined;
+    }
+    const site = data.site;
+    const origin = site?.origin ?? [0, 0];
+    const local: Point = [hit.point.x, -hit.point.z];
+    const result: TourPick = { at: [local[0] + origin[0], local[1] + origin[1]], height: hit.point.y, ...(specRef ? { specRef } : {}) };
+    if (mine) {
+      // This building: from outside, going back in is O; inside, a click is only for looking round.
+      if (outside) showVoice('This building. Press O to go back inside.', 3);
+      return null;
+    }
+    const designed = site?.designed?.find((b) => pointInPolygon(local, b.outline));
+    const box = new THREE.Box3().setFromObject(hit.object);
+    const size = box.getSize(new THREE.Vector3());
+    if (designed) {
+      result.buildingId = designed.buildingId;
+      result.name = designed.name;
+      if (window.parent === window) {
+        // On its own, a file holds one building's walkthrough: walk round this one from outside.
+        const xs = designed.outline.map((p) => p[0]);
+        const ys = designed.outline.map((p) => p[1]);
+        viewRound(toWorld((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2, 0), Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), size.y));
+        showVoice(`${designed.name}: its own walkthrough opens from the studio. Here you can walk round it. O comes back.`, 6);
+      } else showVoice(`${designed.name}: opening its walkthrough…`, 4);
+    } else if (hit.point.y > 0.4 && size.y > 3) {
+      // A building still in massing, or one from the map: walk round it from outside.
+      const center = box.getCenter(new THREE.Vector3());
+      viewRound(new THREE.Vector3(center.x, Math.max(0, box.min.y), center.z), Math.max(size.x, size.y, size.z));
+      showVoice('Not designed inside yet, so you walk round it from outside. O comes back.', 5);
+    } else if (hit.point.y <= 0.4 && !outside) {
+      // The ground under the walker's feet: nothing to open.
+      return null;
+    }
+    emit('pick', result);
+    return result;
+  }
+
+  /** F-186: start listening, here or through the page round the walkthrough. */
+  function startVoice(): void {
+    if (!opts.voice || !data) return;
+    showVoice('Listening… say where to go or what to do.', 8);
+    if (opts.voice === 'host') {
+      emit('voice-wanted');
+      return;
+    }
+    listen()
+      .heard.then((text) => say(text))
+      .catch((error: Error) => showVoice(error.message, 4));
+  }
+
+  const voiceRooms = (): VoiceRoom[] => (data?.levels ?? []).flatMap((lvl) => lvl.rooms.map((room) => ({ roomId: room.roomId, label: room.label, type: room.type, levelName: lvl.name })));
+
+  function say(text: string): string {
+    const reply = data ? obey(parseVoice(text, voiceRooms())) : 'The walkthrough is still loading.';
+    showVoice(`“${text.trim()}”: ${reply}`, 5);
+    return reply;
+  }
+
+  function obey(command: VoiceCommand): string {
+    const d = data!;
+    const free = opts.mode === 'free';
+    if (!free && !['photo', 'sound', 'dimensions', 'materials', 'weather', 'clay', 'style', 'unknown'].includes(command.kind)) return 'Choose Walk to move round by voice.';
+    // Anything asked by voice but the showing itself ends a showing, as taking a step would.
+    if (showing && !['showing', 'sound', 'clay', 'style'].includes(command.kind)) stopShowing(false);
+    if (view !== 'walk' && ['go', 'walk', 'door', 'level', 'drive'].includes(command.kind)) landOnFoot();
+    switch (command.kind) {
+      case 'view':
+        return setView(command.view) || (command.view === 'walk' ? 'On foot.' : 'Already.');
+      case 'clay':
+        return setClay(command.on ?? !clay);
+      case 'style':
+        return setStyle(command.style);
+      case 'showing':
+        if (!command.on) {
+          if (!showing) return 'No tour is playing.';
+          stopShowing(false);
+          return 'Tour stopped.';
+        }
+        return startShowing() || 'Starting the tour.';
+      case 'go': {
+        const lvl = d.levels.find((candidate) => candidate.rooms.some((room) => room.roomId === command.roomId))!;
+        const room = lvl.rooms.find((candidate) => candidate.roomId === command.roomId)!;
+        if (life?.driving()) toggleDrive();
+        if (outside) toggleOutside();
+        move = null;
+        level = lvl;
+        const spot = viewpoint(room, lvl, d);
+        position[0] = spot[0];
+        position[1] = spot[1];
+        yaw = Math.atan2(-(room.center[0] - spot[0]), room.center[1] - spot[1]);
+        pitch = 0;
+        autoWalk = false;
+        tracker.current = reachableRooms(level, room.roomId, doors);
+        return `Taking you to the ${room.label.toLowerCase()}${d.levels.length > 1 ? `, ${lvl.name}` : ''}.`;
+      }
+      case 'walk':
+        if (life?.driving()) return 'You are driving: W drives on.';
+        if (outside) toggleOutside();
+        autoWalk = true;
+        return 'Walking on. Say "stop" to stop, or "turn left".';
+      case 'stop':
+        autoWalk = false;
+        return 'Stopped.';
+      case 'turn':
+        yaw += command.angle;
+        return command.angle > 3 ? 'Turned round.' : command.angle > 0 ? 'Turned left.' : 'Turned right.';
+      case 'door': {
+        const near = [...level.links].sort((a, b) => Math.hypot(a.at[0] - position[0], a.at[1] - position[1]) - Math.hypot(b.at[0] - position[0], b.at[1] - position[1]))[0];
+        const id = focus ?? (near && Math.hypot(near.at[0] - position[0], near.at[1] - position[1]) < 4 ? near.doorId : null);
+        if (!id) return 'No door near you.';
+        const open = command.open ?? !doors.isOpen(id);
+        if (doors.isOpen(id) !== open) doors.toggle(id);
+        tracker.notifyChange();
+        return open ? 'Opening the door.' : 'Closing the door.';
+      }
+      case 'outside':
+        if (!outside) toggleOutside();
+        return 'Outside. Say "go inside" to come back.';
+      case 'inside':
+        if (outside) toggleOutside();
+        if (life?.driving()) toggleDrive();
+        return 'Back inside.';
+      case 'level': {
+        const ordered = [...d.levels].sort((a, b) => a.elevation - b.elevation);
+        const target = ordered[ordered.indexOf(level) + command.step];
+        if (!target) return command.step > 0 ? 'This is the top floor.' : 'This is the lowest floor.';
+        const kind = coreHere();
+        if (kind) {
+          travel(target, kind);
+          return kind === 'lift' ? `Taking the lift to ${target.name}.` : `Climbing to ${target.name}.`;
+        }
+        const core = coreOn(target, 'stair') ?? coreOn(target, 'lift');
+        const to = core ? (core.type === 'stair' ? stairLanding(target, core) : core.center) : target.rooms[0]?.center;
+        if (!to) return 'There is nowhere to stand up there.';
+        level = target;
+        position[0] = to[0];
+        position[1] = to[1];
+        tracker.current = reachableRooms(level, roomAt(level, position)?.roomId, doors);
+        return `Up to ${target.name}.`.replace('Up to', command.step > 0 ? 'Up to' : 'Down to');
+      }
+      case 'speed':
+        return `${setSpeed(speedIndex + command.step)}.`;
+      case 'drive':
+        return toggleDrive() || life?.driving() ? 'Driving.' : life ? 'Walk up to a car on the street first.' : 'There are no cars here: this walkthrough has no streets round it.';
+      case 'leave-car':
+        if (!life?.driving()) return 'You are not driving.';
+        toggleDrive();
+        return 'Out of the car.';
+      case 'photo':
+        void shootPhoto();
+        return 'Taking a photo.';
+      case 'sound':
+        if (!sound) return 'This walkthrough has no sound.';
+        setSound(command.on);
+        return command.on ? 'Sound on.' : 'Sound off.';
+      case 'services':
+        return toggleServices(command.show);
+      case 'dimensions':
+        toggleDims();
+        return dimsVisible ? 'Showing room sizes.' : 'Room sizes hidden.';
+      case 'materials':
+        toggleSheet();
+        return 'Materials.';
+      case 'weather':
+        return 'Weather and time of day are set in the chat: ask there, for example "make it a rainy evening".';
+      default:
+        return 'Not understood. Try "go to the kitchen", "walk", "stop", "open the door", "go outside" or "drive".';
+    }
+  }
+
+  /** What hums where: a fridge in each kitchen and each ceiling fan. */
+  function humsOf(d: TourData): Hum[] {
+    const kitchens = d.levels.flatMap((lvl) =>
+      lvl.rooms
+        .filter((room) => room.type === 'kitchen')
+        .map((room): Hum => {
+          const at = toWorld(room.center[0], room.center[1], lvl.elevation + 0.9);
+          return { name: 'fridge', at: [at.x, at.y, at.z], roomId: room.roomId, gain: 0.28 };
+        }),
+    );
+    const fans = fanSpots(d).map(({ at, roomId }): Hum => ({ name: 'ceiling-fan', at: [at.x, at.y, at.z], roomId, gain: 0.16 }));
+    return [...kitchens, ...fans];
+  }
+
+  /** F-182: tell the sound where the walker is, which doors moved and how far they walked. */
+  function hear(dt: number, d: TourData, walking: boolean): void {
+    if (!sound) return;
+    for (const door of doors.doors) {
+      const open = doors.isOpen(door.openingId);
+      const was = heardDoors.get(door.openingId);
+      heardDoors.set(door.openingId, open);
+      if (was === undefined || was === open) continue;
+      const node = doorNodes.get(door.openingId);
+      if (!node) continue;
+      const at = node.object.getWorldPosition(new THREE.Vector3());
+      sound.door(open, [at.x, at.y + 1, at.z]);
+    }
+    const here = walking && !move ? roomAt(level, position) : undefined;
+    const street = !here && !move && Boolean(d.site) && level === groundLevel(d);
+    const walked = walking && opts.mode === 'free' && !life?.driving() && Number.isFinite(lastHeard[0]) ? Math.hypot(position[0] - lastHeard[0], position[1] - lastHeard[1]) : 0;
+    lastHeard[0] = position[0];
+    lastHeard[1] = position[1];
+    const forward = camera.getWorldDirection(new THREE.Vector3());
+    // Inside means in one of the building's rooms, or on its stairs or in its lift.
+    const inside = walking && (Boolean(here) || Boolean(move));
+    sound.update(
+      dt,
+      { position: [camera.position.x, camera.position.y, camera.position.z], forward: [forward.x, forward.y, forward.z], roomId: here?.roomId, inside, street: street && walking },
+      { walked, floor: floorSound(here?.floor, { stairs: here?.type === 'stair', street }), climbing: walking && move?.kind === 'stair' },
+    );
+  }
+
+  function showSound(): void {
+    const on = sound?.on() ?? false;
+    for (const button of soundButtons) {
+      button.setAttribute('aria-pressed', String(on));
+      button.firstChild!.textContent = on ? 'Sound on' : 'Sound off';
+    }
+  }
+  function setSound(on: boolean): void {
+    if (!sound) return;
+    sound.setOn(on);
+    try {
+      localStorage.setItem(SOUND_KEY, on ? 'on' : 'off');
+    } catch {
+      // A browser that keeps nothing still plays sound for this visit.
+    }
+    showSound();
+  }
+  function toggleSound(): void {
+    setSound(!(sound?.on() ?? false));
   }
 
   const mixers: THREE.AnimationMixer[] = [];
@@ -1125,14 +2616,22 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       loader.setDRACOLoader(draco);
     }
     const [gltf, response] = await Promise.all([
-      loader.loadAsync(opts.glbUrl, (event) => {
-        if (event.total > 0) emit('progress', event.loaded / event.total);
-      }),
+      opts.glbUrl
+        ? loader.loadAsync(opts.glbUrl, (event) => {
+            if (event.total > 0) emit('progress', event.loaded / event.total);
+          })
+        : Promise.resolve({ scene: new THREE.Group(), animations: [] } as unknown as GLTF),
       fetch(opts.collidersUrl),
     ]);
     if (disposed) return;
     if (!response.ok) throw new Error(`Could not load tour data: ${response.status}`);
     const d = (await response.json()) as TourData;
+    // F-188: a written scene is built from its code, here, as the server built it to check it.
+    if (d.scene) {
+      if (!opts.sceneBuild) throw new Error('The scene has no code to build it from.');
+      sceneRun = runSceneCode(opts.sceneBuild, d.scene.seed);
+      gltf.scene = sceneRun.root as THREE.Group;
+    }
     data = d;
     level = d.levels.find((l) => l.levelId === d.start.levelId) ?? d.levels[0]!;
     position[0] = d.start.x;
@@ -1165,6 +2664,35 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       });
       scene.add(site.scene);
       siteRoot = site.scene;
+    }
+    // F-196: the designed parts round the buildings: built from their code here, as the server checked them.
+    if (d.dressing && !d.scene && opts.sceneBuild) {
+      try {
+        dressRun = runSceneCode(opts.sceneBuild, d.dressing.seed);
+        // The buildings' own site has the ground; the parts' horizon would only cover it.
+        const horizon = dressRun.root.getObjectByName('horizon');
+        if (horizon) horizon.removeFromParent();
+        dressRun.root.position.copy(toWorld(d.dressing.offset[0], d.dressing.offset[1], 0));
+        dressRun.root.traverse((object) => {
+          if ((object as THREE.Mesh).isMesh) {
+            object.castShadow = true;
+            object.receiveShadow = true;
+          }
+        });
+        scene.add(dressRun.root);
+      } catch (error) {
+        // A part that does not build is left out; the walk goes on.
+        dressRun = null;
+        emit('error', new Error(`The designed parts could not be shown: ${(error as Error)?.message ?? String(error)}`));
+      }
+    }
+    // F-185: cars, people and trains on the streets round the building. A recording keeps them out.
+    if (d.site?.streets && !opts.capture && opts.mode === 'free') {
+      life = createCityLife(scene, d.site.streets, { mobile: quality === 'mobile', seed: opts.seed });
+      if (life.city.cars.length > 0) for (const button of driveButtons) button.style.display = isTouch ? 'block' : '';
+    }
+    // Outside, the streets reach far further than any room.
+    if (d.site) {
       camera.far = 2000;
       camera.updateProjectionMatrix();
     }
@@ -1173,13 +2701,33 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     realism = addRealism(renderer, scene, gltf.scene, {
       quality,
       stills: Boolean(opts.capture) && opts.mode === 'free',
-      fans: fanSpots(d),
+      ...(opts.fullLook ? { full: true } : {}),
+      fans: fanSpots(d).map((fan) => fan.at),
       dust: true,
       lamps: lampSpots(d),
       ...(opts.scans ? { scans: opts.scans } : {}),
       ...(opts.skyUrl ? { skyUrl: opts.skyUrl } : {}),
     });
     if (siteRoot) realism.dress(siteRoot);
+    // Out in an area, streets run hundreds of metres: a room's haze would fade them to the sky's colour.
+    if (d.site) realism.haze(0.0012);
+    // F-176: the weather the project is saved with.
+    if (d.mood && MOODS.some((m) => m.id === d.mood)) realism.setMood(d.mood as Mood);
+    // F-185: after dark the cars' lights are on.
+    life?.setNight(['night', 'evening'].includes(realism.mood()));
+    if (opts.sounds && !opts.capture) {
+      const shown = realism;
+      void Promise.resolve(opts.sounds).then((urls) => {
+        if (disposed) return;
+        if (!urls) {
+          for (const button of soundButtons) button.remove();
+          return;
+        }
+        sound = createSoundscape(urls, humsOf(d), soundWanted);
+        sound.setMood(shown.mood());
+        showSound();
+      });
+    }
     resize();
     buildLabelsAndDims(d);
     if (opts.mode === 'guided') {
@@ -1204,6 +2752,10 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       guidedDuration = start;
       playing = true;
     }
+    // F-190: who to call stays in a corner; a link sent to a buyer opens on the welcome screen.
+    if (d.listing && !opts.capture && contactLine(contactChip)) contactChip.style.display = 'block';
+    if (d.listing && opts.welcome && opts.mode === 'free' && !opts.capture) openWelcome();
+    showViews();
     if (!opts.capture) raf = requestAnimationFrame(frame);
     emit('progress', 1);
     emit('ready');
@@ -1233,7 +2785,91 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
         objects: objectsShown,
         reachable: empty ? [] : [...tracker.current].sort(),
         guided: segments.length > 0 ? { playing, time: guidedTime, duration: guidedDuration } : null,
+        sound: !sound ? 'none' : !sound.on() ? 'off' : sound.running() ? 'playing' : 'waiting',
+        city: life ? { ...life.counts(), driving: Boolean(life.driving()), nearestCar: nearestCarAt() } : null,
+        outside: Boolean(outside),
+        autoWalk,
+        drawn,
+        mood: realism?.mood() ?? '',
+        view,
+        clay,
+        style: styler.current(),
+        showing: showing ? { phase: showing.phase, roomId: showing.roomId } : null,
+        welcome: welcomeOpen,
       };
+    },
+    setSound,
+    say,
+    showVoice: (message) => showVoice(message, 4),
+    toggleDrive,
+    pick,
+    sceneReport() {
+      if (!sceneRun) return null;
+      const { stats, colliders, spawn, bounds, problems } = sceneRun;
+      return { stats, colliders, spawn, bounds, problems };
+    },
+    sceneShots(width = 960, height = 600) {
+      if (!sceneRun || !realism) return [];
+      // Framed on what is built, not on the ground it stands on.
+      const box = new THREE.Box3();
+      const part = new THREE.Box3();
+      sceneRun.root.traverse((object) => {
+        if ((object as THREE.Mesh).isMesh && !object.userData.walkable) box.union(part.setFromObject(object));
+      });
+      if (box.isEmpty()) box.setFromObject(sceneRun.root);
+      const centre = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      const reach = Math.max(size.x, size.z, size.y * 1.5, 10) * 0.62;
+      const before = { width: canvas.width, height: canvas.height, aspect: camera.aspect, near: camera.near, far: camera.far };
+      renderer.setSize(width, height, false);
+      camera.aspect = width / height;
+      camera.near = 0.3;
+      camera.far = Math.max(2000, reach * 10);
+      camera.updateProjectionMatrix();
+      realism.resize(width, height);
+      const shots: string[] = [];
+      const views: [THREE.Vector3, THREE.Vector3][] = [
+        // From the south-east, high, the whole scene; from the south-west, lower; and where a walk starts.
+        [centre.clone().add(new THREE.Vector3(reach * 0.75, reach * 0.55, reach * 0.75)), centre],
+        [centre.clone().add(new THREE.Vector3(-reach * 0.8, reach * 0.22, reach * 0.6)), centre.clone().setY(box.min.y + size.y * 0.3)],
+        [toWorld(sceneRun.spawn.x, sceneRun.spawn.y, EYE_HEIGHT), toWorld(sceneRun.spawn.x - Math.sin(sceneRun.spawn.yaw) * 10, sceneRun.spawn.y + Math.cos(sceneRun.spawn.yaw) * 10, EYE_HEIGHT)],
+      ];
+      for (const [eye, target] of views) {
+        camera.position.copy(eye);
+        camera.lookAt(target);
+        realism.clearView(camera, target);
+        realism.touchShadows();
+        realism.update(0, camera);
+        present();
+        shots.push(canvas.toDataURL('image/jpeg', 0.86));
+      }
+      realism.clearView();
+      renderer.setSize(before.width, before.height, false);
+      camera.aspect = before.aspect;
+      camera.near = before.near;
+      camera.far = before.far;
+      camera.updateProjectionMatrix();
+      resize();
+      return shots;
+    },
+    async exportGlb() {
+      const parts = sceneRun ? [sceneRun.root] : [root, siteRoot].filter((o): o is THREE.Object3D => o !== null);
+      if (parts.length === 0) throw new Error('The walkthrough has not loaded yet.');
+      const result = await new GLTFExporter().parseAsync(parts, { binary: true, onlyVisible: true, maxTextureSize: 2048 });
+      const bytes = new Uint8Array(result as ArrayBuffer);
+      let text = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return btoa(text);
+    },
+    view() {
+      const forward = camera.getWorldDirection(new THREE.Vector3());
+      const target = camera.position.clone().addScaledVector(forward, 5);
+      return { eye: camera.position.toArray() as [number, number, number], target: target.toArray() as [number, number, number], fov: camera.fov };
+    },
+    lookRound(at, size) {
+      const origin = data?.site?.origin ?? [0, 0];
+      if (life?.driving()) toggleDrive();
+      viewRound(toWorld(at[0] - origin[0], at[1] - origin[1], 0), size);
     },
     play() {
       if (segments.length > 0) playing = true;
@@ -1244,6 +2880,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     seek(time) {
       if (segments.length > 0) guidedTime = Math.max(0, Math.min(guidedDuration, time));
     },
+    setSpeed,
     moveTo(x, y, nextYaw, nextPitch) {
       position[0] = x;
       position[1] = y;
@@ -1253,6 +2890,13 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     applySwatch,
     photo,
     shootPhoto,
+    realLook,
+    showRealLook,
+    setView,
+    setClay,
+    setStyle,
+    startShowing,
+    stopShowing: () => stopShowing(),
     capture: {
       canvas,
       async photo(options) {
@@ -1293,7 +2937,15 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       window.removeEventListener('resize', resize);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('pointerdown', unlockSound);
+      window.removeEventListener('keydown', unlockSound);
+      sound?.dispose();
+      music.dispose();
+      life?.dispose();
+      for (const material of clayMade.values()) material.dispose();
+      clearTimeout(voiceTimer);
       document.removeEventListener('mousemove', onMouseMove);
+      canvas.removeEventListener('mousedown', onCanvasDown);
       canvas.removeEventListener('click', onCanvasClick);
       hud.remove();
       realism?.dispose();

@@ -74,6 +74,7 @@ export function buildingSpec(project: ProjectSpec, buildingId?: string): Buildin
     metadata: project.metadata,
     ...(project.render !== undefined ? { render: project.render } : {}),
     ...(building.decor !== undefined ? { decor: building.decor } : {}),
+    ...(building.services !== undefined ? { services: building.services } : {}),
     building: {
       buildingId: building.buildingId,
       name: building.name,
@@ -121,6 +122,7 @@ function toBuilding(spec: BuildingSpec, previous?: Building): Building {
     program: spec.program,
     units: units ? syncUnits(units, before, spec.program.rooms) : soleUnit(spec.program.rooms),
     ...(spec.decor !== undefined ? { decor: spec.decor } : {}),
+    ...(spec.services !== undefined ? { services: spec.services } : {}),
   };
 }
 
@@ -147,6 +149,7 @@ export function withBuilding(project: ProjectSpec, spec: BuildingSpec): ProjectS
     // A building's spec knows nothing of the district round it, so it is kept from the project.
     ...(project.district !== undefined ? { district: project.district } : {}),
     ...(project.catalog !== undefined ? { catalog: project.catalog } : {}),
+    ...(project.design !== undefined ? { design: project.design } : {}),
   };
 }
 

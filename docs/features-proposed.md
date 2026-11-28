@@ -587,3 +587,444 @@ Acceptance
   clearance results, and costs.
 
 Deps: F-170, F-155 (shares roads with the master plan), F-167.
+
+## F-173 · Parts inside parts, and the main integrator (packages/spec, packages/integrator, apps/studio)
+
+Purpose: a project is not "a flat" or "a district". It is parts inside parts, and any kind can be the
+outermost: one flat, one tower, a campus, a city or a country.
+
+1. `partTree(project)` (packages/spec) reads the stored project as a tree. The outer part holds the
+   inner ones: an area holds plots, buildings and objects; a plot holds its building; a building
+   holds floors (and duplex units); a floor holds units and rooms; a unit holds its rooms. The tree is
+   derived, never stored, so it cannot drift from the project.
+2. The outer area has a `scale`: site, campus, neighbourhood, city, region or country. It is still
+   stored under `district` so that earlier projects load unchanged; an area saved before F-173 reads
+   as a neighbourhood.
+3. Each kind of part is a module (packages/integrator): what it is called, how it is summed up, and how
+   it must sit in its outer part. New kinds are added as modules.
+4. The integrator (`integrate`) walks the tree, asks each module, and lists every part outer first
+   with any fit problems: outside its plot or area, on a road or ground railway, on top of another
+   building, or in an area on no plot.
+5. `settle` puts a designed building that is in an area but on no plot onto one: first an undesigned
+   plot it fits, in the zone of its use, nearest the middle; else clear ground nearest the middle (off
+   roads, ground railways, water, platforms, plots and objects), replacing the fewest existing map
+   buildings. It runs on every building save and after every `edit_district`, so a home and its city
+   are one place and the walkthrough goes out onto the street.
+6. Three ways in: the portal's Parts tab lists the parts and problems above the area's plan and 3D;
+   chat is told the parts outer to inner with every message; `edit_district` sets the area and its
+   scale (by patch on `/district/scale`).
+
+Acceptance
+
+- A home alone, a tower, a township with a tower on its plot, and several buildings on a site each
+  give the right tree, outermost first.
+- A home designed into a mapped place gets a plot, passes the area checks, and settles only once.
+
+Not yet: one viewer for every part (the 3D, Tour and Parts tabs still load separate models), areas
+inside areas, and detail levels that load inner parts only as the camera nears them.
+
+Deps: F-154, F-155, F-172.
+
+## F-175 · Area editor (apps/studio, packages/mcp-router)
+
+Purpose: change an outer area of any size, from a site to a city such as Dadar, by hand.
+
+1. The Edit tab opens the area editor for a project that is only an area; a project with an area and
+   a building switches between "Building plan" and "Area".
+2. The map is drawn from above: roads at their width, rail lines by corridor, plots by use, existing
+   map buildings, designed buildings and placed objects. Drag the ground to pan; scroll to zoom.
+3. Choose anything to see and change its details (road name, kind, width and lanes; line level and
+   tracks; plot name, use and planned floors; an existing building's height; the area's name and
+   size), drag it to move it, or remove it. A designed building moves with its plot.
+4. Draw a plot corner by corner, or a road point by point; double-click or Enter finishes.
+5. Every change is JSON Patch on `/district` (and a building's `/origin`), checked by the server as
+   any saved project, then settled; a change that fails a check is not saved and its reason is shown.
+   Undo restores the area as it was.
+
+Not yet: reshaping by dragging single corners, snapping, and drawing rail lines.
+
+## F-177 · Real places up to 100 km, in three tiers (packages/mcp-router, packages/solver, packages/compiler-3d)
+
+Purpose: import anything from a street to a whole region, or the land between two places, without
+overwhelming the map servers or an ordinary laptop.
+
+1. `edit_district` `map` takes a size up to 100 km, or `to`: a second place, for the box round both
+   with 400 m to spare.
+2. Up to 6 km, every building, street and track is asked for; past it, only motorway, trunk and
+   primary roads (and secondary up to 30 km), rail lines, water, stations and place names, with lines
+   simplified to 8 m.
+3. The map is asked for in squares (2 km, or 25 km for a region), one at a time, each kept on disk.
+4. Drawing: up to 2 km and Dadar-like density (at most 600 roads, 80 tracks, 3,000 buildings) gets
+   the full drawing; anything bigger or denser gets the light one: roads and rails as flat strips,
+   existing buildings as plain blocks, no sleepers, markings or street trees, ground a metre down so
+   it never shows through from afar. The reply says which.
+5. Detail squares grow with the area (a thirtieth of it, at least 200 m); a clear plot is looked for
+   within 2 km of the middle; road markings are cut only by roads that reach them.
+
+Measured on an 8 GB laptop with realistic map pieces: a Kalyan-sized 4.5 × 1.5 km strip (2,000 roads,
+a 150-track yard, 8,000 buildings) builds in 0.4 s to a 5.4 MB model at about 420 MB of memory; a
+100 km region (30,000 road pieces, 1,500 rail pieces) in 0.5 s to 4.1 MB. Before, the strip did not
+finish at all.
+
+Not yet: buildings that appear as the camera nears in a region, terrain heights, and a lighter
+master plan drawing for regions (12 MB).
+
+## F-178 · Versions of a project, and going back to one (packages/mcp-router, packages/db, apps/studio)
+
+Purpose: anyone working on a project can see what changed and undo it, however the change was made.
+
+1. Every save of a project that changes something is kept as a version, with when and what changed
+   in a few words ("Area changed", "Furniture changed", "Building added, weather and light changed").
+   A save that changes nothing adds no version. The last 30 are kept.
+2. Going back to a version saves it again as a new version ("Went back to version 4"), so nothing in
+   between is lost and the step back can itself be undone.
+3. Postgres keeps them in `spec_versions`, under the same row-level security as `specs`; the file
+   store keeps them beside the project, with an index.
+4. Reached from the top bar (Versions), the 3D view (Undo) and chat (the `versions` tool: "undo
+   that", "go back to the version before the weather change").
+
+## F-179 · Walking speed in the walkthrough (packages/tour)
+
+Slow (×0.5), Walk, Fast (×2), Faster (×5) and Fastest (×12), from the toolbox's Speed button or the
+- and + keys; Shift still sprints at each. Fastest crosses an area of kilometres in a minute or two.
+The choice is kept on that device. Movement is still checked every 5 cm, so no speed passes through a
+wall. Recordings keep their own pace.
+
+## F-180 · Real look: a realistic picture of any view (apps/studio, packages/tour, packages/mcp-router)
+
+The live 3D draws in a browser, many times a second, on an ordinary laptop, so its furniture and
+light are simple. Real look sends the view on screen to the image model, which redraws it with real
+materials and daylight and is told to keep every wall, opening, building and piece of furniture
+where it is. The picture is kept with the project's pictures.
+
+1. Walkthrough: toolbox Real look (R) and a Real look button under the frame; 3D tab: Real look
+   beside Undo; chat: `create_pictures` for the main rooms.
+2. Rooms use the advert picture instruction; views from outside, of a building or an area, use one
+   that forbids adding or removing buildings, roads and tracks.
+3. At most 40 a day per organization; with no image model connected it says so.
+
+Not live: it takes up to a minute a picture, and as with any AI picture, details can differ a
+little from the design.
+
+## F-181 · Furniture and the area round the building in the 3D editor (packages/scene-bridge, packages/integrator, apps/studio, apps/editor3d)
+
+The 3D editor shows what the 3D tab shows round the walls: the project's furniture, as library models
+scaled to each item, and the area round the building within 400 m (roads, rails, plots, parks, water,
+buildings from the map, and the project's other buildings), placed in the building's own frame. Neither is
+saved into the plan; furniture moved, turned or removed in the editor is saved to the project's furniture.
+
+Acceptance: a home on a township plot opens with its furniture and the township round it; moving a sofa
+and reopening keeps it moved; the plan saved from the editor is unchanged by either.
+
+## F-182 · Sound in the walkthrough (packages/tour, packages/assets, apps/studio)
+
+The walkthrough was silent. Now the outside sounds as the saved weather and time of day are (birds by
+day, crickets at night with an owl now and then, rain with thunder, wind in winter, traffic on a street of
+a district); a fridge hums in each kitchen and the ceiling fans turn; doors are heard opening and closing
+where they are; and the walker's steps sound like the floor under them (wood, tile, carpet, grass, stairs).
+Indoors, the outside and other rooms come through the walls, duller and quieter. The recordings and the
+way they are mixed come from Homescape (packages/assets/sounds/SOURCES.md).
+
+1. Walkthrough: toolbox Sound (N), and a Sound button on touch screens; the choice is kept in the browser.
+2. Portal and share links: the page round the walkthrough hands it the sounds, which the server serves
+   once, cached, at `/tour-sounds/`; the tour page itself carries none, so it loads as fast as before.
+3. A tour file opened on its own (`pnpm tour`, the CLI) carries its sounds after the walkthrough's script.
+4. Chat: none. Sound is how this viewer listens, not part of the design, and the weather it follows is
+   already set from chat.
+
+Browsers start sound only after a click, a tap or a key, so it begins with the first one. Videos and
+pictures stay silent.
+
+# Proposed on 2026-11-18: one world to build, walk, drive and edit
+
+The owner's direction on 2026-11-18: anyone designs on a canvas with chat and tools, from a room to a
+city; walks it with the feeling of an open-world game, by voice too, among traffic, people and trains;
+clicks anything to tour it (inside if it is designed, round it outside if not), changes or removes it;
+and every change is a version. One engine: the walkthrough's (three.js, read from the spec). The
+World and Township prototypes give their ideas, not their engines. Their looks stay original.
+
+## F-183 · One world viewer (apps/studio, packages/tour) · not built
+
+The 3D, Tour and Parts tabs become one scene, from the whole area down to a room, with detail loading
+as the camera nears it (what F-173 and F-177 leave as "not yet"). Everything below is built so that it
+moves into this one viewer unchanged.
+
+## F-184 · Click to tour, and change in place (packages/tour, apps/studio) · built
+
+1. In the walkthrough, with the view held, a click picks what is under the cross; from outside, what is
+   under the mouse.
+2. A building still in massing, or one from the map, is walked round from outside (the outside view
+   centred on it). O comes back.
+3. Another designed building of the project: in the studio, "Walk inside <name>" opens its own
+   walkthrough (`/projects/:id/tour` takes `buildingId`), and "Leave" comes back. A file opened on its
+   own walks round it instead and says its walkthrough opens from the studio.
+4. Whatever was clicked shows the 3D tab's panel beside the walkthrough, to change or remove it with
+   the same checked changes; the walkthrough is built again with the change.
+5. A car says F drives it; a train and a person say what they are.
+
+Chat already removes and changes parts (`edit_district`, `update_spec`), and the 3D tab's click panel
+is unchanged.
+
+## F-185 · Life on the streets: traffic, people, trains and driving (packages/tour) · built
+
+1. `TourSite.streets` carries the roads and rail lines within 1.5 km of the building (3 km for rail; at
+   most 300 roads and 40 lines), with lanes, footpaths and each line's rail height.
+2. `traffic.ts` (no drawing, the same for the same seed): half the lanes each way, kept to the left
+   unless the project is budgeted in a keep-right currency; about a car every 45 m of lane (at most 90,
+   30 on a phone); a gap of 3 m plus 1.5 s; cars stop for the walker and for parked or driven cars;
+   at a road's end they drive into a joining road or turn round. People walk the footpaths. Trains of
+   2 to 6 cars run each track, opposite ways side by side, slow into each end and wait 14 s.
+3. `city.ts` draws each kind of part as one instanced mesh: body, windows, wheels and a soft shadow for
+   cars, body and head for people, body and window band for trains. Cars are solid to the walker.
+4. Drive (F, and a touch button): into the nearest car within 4.5 m; W and S drive and brake, A and D
+   steer, Shift faster, Space handbrake; a chase camera; the tag shows the road and the speed. Walls,
+   fences and other cars stop it. F again parks it and the walker gets out beside it.
+5. Recordings and guided tours have no traffic, so videos stay as they were.
+
+Added on 2026-11-18 for quality: cars, SUVs, vans and buses with shaped bodies, glass, bumpers, rims and
+head and tail lights that glow after dark with pools of headlight on the road; people whose arms and
+legs swing as they walk; trains with rounded cars, a window band and a livery; traffic lights at every
+junction, each road in turn, which cars stop at on red and amber; and an engine and road roar while
+driving, made in the browser. The street stays within about 60 draw calls and 160,000 triangles.
+
+Not yet: turning at junctions in the middle of a road, riding a train, horns.
+
+## F-186 · Walking by voice (packages/tour, apps/studio) · built
+
+1. `parseVoice` turns a phrase into one command: go to a room (by its label, its type's everyday words
+   such as lounge, toilet or pooja room, and a number: "the second bedroom"), walk on, stop, turn,
+   open or close the door, outside, inside, up or down a floor, faster or slower, drive, get out, photo,
+   sound, dimensions, materials. Weather words are answered with "ask in the chat".
+2. Walkthrough: Voice (V, and a touch button) where the browser can hear speech. What was heard and
+   what was done show at the top.
+3. In the studio and on share links the walkthrough is sandboxed, so the page round it listens and
+   sends the words in; the chat has a microphone button that fills the message box.
+
+## F-157 · Infinite canvas · still not built
+
+As proposed above; it becomes the studio's home once F-183 gives it one viewer to hold.
+
+## F-187 · Versions, named and compared (packages/mcp-router, packages/db, apps/studio) · part built
+
+1. Name any version ("Client review"); a named version is never cleared away. The last 50 unnamed
+   are kept (was 30). Postgres keeps the name in `spec_versions.name`.
+2. Tick two versions and compare them: each one's plan drawn side by side (or the area's master plan),
+   a table of buildings, storeys, rooms, roads, plots, objects and furniture before and after, and what
+   changed in plain lines; go back to either from there.
+3. Top bar (Versions), and chat (`versions` with `name` or `compare`).
+
+Not yet: branches, and cards, videos and PDFs that say which version they came from.
+
+## F-188 · Whole scenes written in three.js (packages/tour, packages/mcp-router, packages/media, apps/studio) · built
+
+The owner chose on 2026-11-18 that the assistant may write whole scenes as three.js code, checked and
+saved as a model, and run live in the walkthrough. A project of this kind has no plan, so lint, areas,
+costs and drawings do not apply to it; projects of buildings are unchanged.
+
+1. The model writes `build({ THREE, kit, seed })` returning the scene, an optional `update(dt, t)` and a
+   spawn point. The kit's materials carry the ids the realism layer dresses (scanned asphalt, paving,
+   grass, brick, concrete and plaster; wood, tile and stone textures; glass), and its parts are modelled
+   with care: walls with real openings, frames, sills and glass; buildings with plinths, slabs,
+   parapets, gable roofs, balconies and shopfronts; roads with kerbs, footpaths and lane lines; trees,
+   vehicles, people and lamps. `examples/scenes/high-street.js` is the reference.
+2. Before it runs, the code is checked as text: no network, storage, page, timers, imports or code built
+   at run time. It runs from an inline script with those names hidden, in a block of its own.
+3. It runs in a walkthrough in a headless Chrome with no network (a content policy and blocked URLs)
+   and is stopped after 45 s. The run measures it against the budget (1.5 million triangles, 2,500
+   meshes, 16 lights, 5 km, 15 s), finds parts floating with nothing touching them, takes three
+   pictures and finds any that are blown out or black, works out what stops a walker (one box per solid
+   part, turned with it; moving things and people are not walls) and saves the scene as a GLB.
+4. Problems go back to the model to mend, and a review of the pictures against the request asks for one
+   more pass below 8/10; four rounds at most. Code from the person's own editor is checked, not rewritten.
+5. Only a scene that passes is saved, in the project's `scene`, so each change is a version. Ground runs
+   out to the horizon under every scene.
+6. Portal: the Scene tab (describe, change, see the pictures, edit the code and run it, walk it). Chat:
+   `write_scene`. Walkthrough: the Tour tab builds it from its code, the 3D tab shows its saved model.
+
+`pnpm e2e:scene` writes the reference scene through the real tool, walks it, and checks that code
+reaching the network, code that makes nothing and code that never ends are each refused.
+
+## Photos: a guided denoiser (packages/tour) · built
+
+Path-traced photos were cleaned by a filter that saw only colour, so speckle stayed at low sample
+counts. The view is now also drawn as guides (each surface's colour, normal and distance); the light is
+divided by the colour, smoothed over five widening steps that stop at edges, corners and jumps in
+distance, and the colour put back, so the noise goes and textures stay sharp. The view through windows
+is smoothed among itself. Every photo, picture and advert still goes through it.
+
+## Crucible, looked at on 2026-11-18
+
+[codepawl/crucible](https://github.com/codepawl/crucible) (MIT) is a WebGL2 engine with a path tracer and
+an MCP server. Its CPU path tracer was tried on the same view of 03-2br-90m2 (`scripts/compare-cook.ts`):
+clean, but it traced our glass as opaque and our materials as plain, so the room came out dark. It is not
+adopted; its ideas are: the scene checks (floating parts, blown-out or black pictures) went into F-188,
+and its denoising showed what our photos lacked.
+
+# Proposed on 2026-11-27: one box for anything, an orchestrator behind it, and a new studio
+
+The owner's direction on 2026-11-27. A user comes with text, pictures, or both, and asks for whatever
+they need: one room, a flat, a house, a building, a township, a campus or a whole city map. They choose
+what they are making, or leave it to the app with only the text box. The app works out the scope and
+builds it part by part. A model writes the interior and exterior design, an orchestrator decides the
+parts, and a stitcher joins them. Every project gives the same outputs: a 2D plan, a 3D model, a tour, a
+video and marketing (pictures, flyers and infographics). The look of the studio is rebuilt after
+[drafted.ai](https://www.drafted.ai) (the workflow and its calm, editorial feel), in our own design.
+
+For now: one engine, three.js (as F-183 and F-188 already decided). Any LLM through the LiteLLM gateway
+and the per-account model choice (F-192), with Gemini 4 Neon for testing. Other engines and models stay
+possible because the project is kept as spec plus scene modules plus GLB, not as one engine's file.
+
+What is proven (2026-11-26, `scripts/gemini-poc/stitch`): a host and a written contract, and 13 parts
+written by Gemini 4 Neon in parallel, none truncated, all running together with no errors. Interiors
+are entered from the street, lifts work and walls stop the walker. A three.js path-traced room
+(`scripts/gemini-poc/room`) reached a near-photo look from a single reference picture.
+
+## What drafted.ai does, and what we take
+
+Seen on its landing page on 2026-11-27; the app itself needs an account, so it was not opened.
+
+1. Choose rooms (a stepper per room type), shape (drag a rectangle) and lot size.
+2. Five plan options, A to E, side by side, to compare room sizes, bedroom places and use of the space.
+3. Edit: place doors, openings and windows; select an area and generate it again.
+4. Furnish & Render: the 3D model, then an exterior render and a furnished plan, with materials, colours
+   and finishes chosen.
+5. Export to PDF, CAD and BIM.
+6. The look: warm off-white paper, a large serif for headings, a plain sans for text, watercolour-sketch
+   pictures of houses and plans, black pill buttons, soft beige cards, and short animations that turn a
+   plan into its 3D model.
+
+We take the workflow (guided steps, options to compare, regenerate a part, furnish and render, export)
+and the calm, editorial feel. We do not copy their brand, words, pictures or code. We add what they do
+not have: any scale from a room to a city, pictures as input, the walkthrough, video and marketing.
+
+## F-193 · The start box and the scope picker (apps/studio) · built 2026-11-28
+
+Purpose: one place to start any project.
+
+1. One large box: "Describe what you want to build". It takes text, pictures (references, sketches,
+   photos of a site or a plan) and PDFs.
+2. Above it are optional scope chips: Room, Flat, House, Building, Township, City, and Let the AI decide
+   (the default). A chip only fills in details; typing alone is always enough.
+3. After a chip, a short guided step like drafted.ai's, which can be skipped:
+   - Room, Flat or House: room steppers, a shape and the lot size.
+   - Building: floors, use and flats per floor.
+   - Township or City: area, districts, a share of open space, how many buildings are designed in full,
+     and the real place on the map, if any.
+4. Each scope has its own example prompts and starter pictures. Weather and time of day stay chat-only.
+
+## F-194 · The orchestrator: read the brief, plan the parts, run them (packages/orchestrator, packages/mcp-router) · built 2026-11-28
+
+Purpose: any request, from a room to a city, becomes a plan of small parts that run in parallel and join
+into one project.
+
+1. Router: reads the text and the pictures and decides the scope, the outputs wanted, which buildings
+   are designed in full (their plans and interiors) and which are outside only, and the style. Anything
+   unclear becomes at most three questions before it starts.
+2. Planner: writes a task graph. Each task has a type, its contract, its reference pictures, the tasks it
+   depends on and a budget. Structure comes from our solvers, never from the model's coordinates: rooms
+   from F-017, roads and plots from F-155, and a real place from F-172. The model's tasks are the design.
+   - The exterior: the facade, roof and landscape of each building style.
+   - The interior: each room or interior type.
+   - Street life, the HUD and marketing pieces.
+3. Scale is in the plan, not the code. A flat is about 10 tasks (one per room plus its exterior).
+   A city is a few hundred, because outside-only buildings come from about 30 seeded style kits, not one
+   call each.
+4. Runner: fans the tasks out (4 at a time by default), retries network failures, can be stopped and
+   resumed, and keeps within a model-call budget per project. Progress is shown live (F-197).
+5. Registry: every part is kept as a version with its pictures, its score and the call that made it. A
+   change ("make the kitchen darker", "more brick in the old town") runs only the parts it touches.
+6. Model per role: router, planner, writer, critic. Each comes from F-192's choice or a server default,
+   through LiteLLM, so any provider works.
+7. Chat tools: `plan_project`, `run_plan`, `redo_part`. They are also on the page and in the toolbox.
+
+## F-195 · Parts written from pictures, and checked (packages/orchestrator, packages/tour) · built 2026-11-28, except real models placed by the model (item 4)
+
+Purpose: every part looks like its references and works before it joins.
+
+1. Each task carries a style bible, written by the model from the pictures: palette, materials, window
+   and roof types, era, furniture language and light. It also carries 2–4 of the pictures, sent as
+   images.
+2. Contracts from the prototype: building styles `build(ctx)` / `upper(ctx, info)`, interiors per room
+   type, and systems `init(city)`. There are no imports, no network and no lights. Collisions, doors and
+   lifts come from the host.
+3. Checks, in order:
+   - Text checks: syntax, exports, and what is forbidden (F-188's list).
+   - A run alone in headless Chrome (SwiftShader), against a budget per type.
+   - F-188's picture checks.
+   - A picture critic: the model compares the part's pictures with the references, scores them out of 10
+     and says what to change. Below 7 it gets one more pass, at most twice; after that it keeps the last
+     good version or a plain fallback.
+4. Real models (Poly Haven and licensed sets) are placed where they beat code-built ones: furniture,
+   trees and cars.
+
+## F-196 · The stitcher: one project, every output (packages/orchestrator, packages/tour) · built 2026-11-28, except the city-scale streaming and the fps aim (item 2)
+
+Purpose: the parts become one project that every tab reads.
+
+1. Joins the solver's structure with the written parts: rooms are furnished, facades dressed, and plots
+   built and placed.
+2. Keeps it fast at any size. Still geometry is merged per chunk and material, detail drops with
+   distance, districts load as the walker moves, and an interior is built only when someone goes in. On
+   a GTX 1650 at 1080p the aim is at least 45 fps outdoors.
+3. Saves the project as its spec (plans, areas, costs and drawings still work), the scene modules and a
+   GLB. Every change is a version (F-187).
+4. Each output reads the same project:
+   - 2D plan and exports from the spec.
+   - 3D and the tour from the stitched scene.
+   - Video and pictures from the tour and the path tracer.
+   - Marketing (F-198).
+
+## F-197 · The new studio (apps/studio) · built 2026-11-28
+
+Purpose: a studio people enjoy, after drafted.ai's workflow and feel, in our own design.
+
+1. Look: warm paper background, a serif for headings and a clean sans for text, soft cards, black pill
+   buttons, gentle motion (a plan rising into its 3D model). Light and dark themes are kept.
+2. Home: the start box (F-193), recent projects as cards with their picture, and examples at every
+   scale.
+3. Project page: one flow across the top, Brief → Options → Plan → Design → 3D & Tour → Video →
+   Marketing → Export, with the chat beside it on every step.
+   - Options: two to five versions side by side (A–E) to compare and pick from.
+   - Design: interior and exterior styles from the reference pictures, plus "regenerate this part".
+4. While the orchestrator works, a live board shows every part with its state, its picture as it
+   arrives, its score, and Redo.
+5. Every feature is still reachable from the page, the chat and the walkthrough's toolbox.
+6. `pnpm e2e:studio` walks the new screens. The journey in `docs/user-journey.md` is rewritten to match.
+
+## F-198 · Marketing infographics (packages/media, apps/studio) · built 2026-11-28
+
+Next to the existing pictures, flyers, posts and videos (step 10 of the journey):
+- Infographics drawn from the project's real data: a plan with room sizes, area and price per m²,
+  features and amenities with icons, the location and the distances from the map, and a before-and-after
+  of options.
+- In the studio's styles, with the price and contact never invented.
+
+## Order of work
+
+| Step | Builds | Shows |
+|---|---|---|
+| 1 | F-197 design system and home with F-193 start box (on the current back end) | The new look and the scope picker working |
+| 2 | F-194 router and planner, with the prototype's runner and registry | One flat and one small township planned and built from text |
+| 3 | F-195 style bible, pictures in every task, picture critic | The same flat before and after reference pictures |
+| 4 | F-196 stitcher saving spec + scene + GLB; every tab reads it | Plan, 3D, tour, video and marketing from one orchestrated project |
+| 5 | F-197 project flow with options A–E and the live board; F-198 | The full journey on the new studio |
+| 6 | Scale: style kits, interior pool, detail levels and streaming | A city map at the fps aim |
+
+## To settle with the owner
+
+1. Plans and drawings come from our solver (exact sizes, costs, CAD), and the model designs the look
+   (the skeleton and skin of 2026-11-19). A project written only as three.js (F-188) has no plan, so
+   orchestrated projects keep the spec.
+2. Whether the new studio replaces the current pages in place, keeping the server and its API (the
+   recommendation), or is a separate app.
+3. Options A–E multiply the model calls by the number of options; the default could be 3.
+4. A model-call budget per project and per account, and what a user sees when it runs out.
+5. Reference pictures: what the app ships with for each scope and style, as starter boards.
+
+### Settled on 2026-11-28 (the recommendations, taken when "implement all remaining items" was asked)
+
+1. The solver makes the skeleton (plans, sizes, costs, drawings, IFC) and the model the skin: orchestrated projects keep the spec, and designed parts are stored in `spec.design`.
+2. The new studio replaces the current pages in place, on the same server and API.
+3. Options A–E come from the solver with other seeds, so they cost no model calls; three by default.
+4. 60 model calls per run by default (`OPENARCH3D_BUILD_BUDGET`, at most 400 per run), and 600 per account per day (`OPENARCH3D_BUILD_DAILY_CALLS`): a build sets its budget aside when it starts and gives back what it did not use. When calls run out, the parts not made are listed as skipped, the rest is kept, and Redo makes them later. The daily count is kept in the server's memory, so a restart clears it.
+5. Starter boards are words and a palette, not pictures: eight styles ship. Users add their own pictures.

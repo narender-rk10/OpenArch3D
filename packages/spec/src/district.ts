@@ -147,7 +147,7 @@ export function railCorridor(rail: Rail): number {
 }
 
 /** How far a corridor of the given centre line and width reaches into a polygon, 0 when clear. */
-function corridorIntrusion(centerline: readonly Point[], width: number, polygon: readonly Point[]): number {
+export function corridorIntrusion(centerline: readonly Point[], width: number, polygon: readonly Point[]): number {
   let closest = Infinity;
   for (let i = 0; i + 1 < centerline.length; i++) {
     const s1 = centerline[i]!;

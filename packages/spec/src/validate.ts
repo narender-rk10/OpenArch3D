@@ -462,14 +462,15 @@ function inBuilding(issue: ValidationIssue, b: number): ValidationIssue {
 
 function checkProject(project: ProjectSpec): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
-  // A district may hold only massing, before any building is designed, and a project may hold only objects.
+  // A district may hold only massing, before any building is designed, and a project may hold only
+  // objects, or only a scene written in three.js (F-188).
   const hasContext = Boolean(project.district?.context && (project.district.context.buildings.length > 0 || project.district.roads.length > 0));
-  if (project.buildings.length === 0 && !(project.district && project.district.parcels.length > 0) && !(project.catalog && project.catalog.length > 0) && !hasContext) {
+  if (project.buildings.length === 0 && !(project.district && project.district.parcels.length > 0) && !(project.catalog && project.catalog.length > 0) && !hasContext && !project.scene) {
     issues.push({
       path: 'buildings',
       code: 'SPEC_INCOMPLETE',
       message: 'The project has no buildings.',
-      hint: 'Add at least one entry to buildings, a district with parcels, or an object.',
+      hint: 'Add at least one entry to buildings, a district with parcels, an object or a scene.',
     });
   }
   issues.push(...checkDistrict(project), ...checkCatalog(project));

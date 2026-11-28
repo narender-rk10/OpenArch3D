@@ -11,7 +11,8 @@ import { z } from 'zod';
  */
 /** Images go with a request as data URLs (data:image/jpeg;base64,...). */
 export interface Llm {
-  complete(request: { system: string; user: string; maxTokens?: number; images?: readonly string[] }): Promise<string>;
+  /** `json: false` asks for plain text, such as code, where the gateway would otherwise ask for JSON. */
+  complete(request: { system: string; user: string; maxTokens?: number; images?: readonly string[]; json?: boolean }): Promise<string>;
 }
 
 /** A message in the OpenAI-compatible format that LiteLLM accepts for every provider. */
@@ -47,6 +48,38 @@ export interface ImageLlm {
 
 export const canMakeImages = (llm: unknown): llm is ImageLlm => typeof (llm as { image?: unknown } | null)?.image === 'function';
 
+/**
+ * A model the provider offers. `kind` says what it is for here: `chat` answers and picks tools, `image`
+ * makes pictures, and `other` (speech, embeddings, live audio…) is listed but cannot be chosen.
+ */
+export interface ModelInfo {
+  id: string;
+  name: string;
+  kind: 'chat' | 'image' | 'other';
+  description?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+}
+
+/** A model route that can say which models it offers and answer with another of them. */
+export interface ModelChoice {
+  models(): Promise<ModelInfo[]>;
+  withModels(choice: { chat?: string; image?: string }): GatewayLlm;
+  readonly chatModel: string;
+  readonly imageModelName: string;
+}
+
+export const canChooseModels = (llm: unknown): llm is ModelChoice =>
+  typeof (llm as { models?: unknown } | null)?.models === 'function' && typeof (llm as { withModels?: unknown }).withModels === 'function';
+
+/** Gemini names that are not for chatting or pictures here. */
+const NOT_CHAT = /(tts|embedding|transcribe|native-audio|live|robotics|computer-use|decision|aqa)/;
+const IMAGE_MODEL = /(image|nano-banana)/;
+
+/** Sort newest first: higher version numbers first, then by name. */
+const versionOf = (id: string) => (/(\d+(?:\.\d+)?)/.exec(id)?.[1] ?? '0');
+export const byNewest = (a: ModelInfo, b: ModelInfo) => Number(versionOf(b.id)) - Number(versionOf(a.id)) || a.id.localeCompare(b.id);
+
 export interface GatewayConfig {
   baseUrl: string;
   /** The gateway's name for a model that makes pictures. */
@@ -58,6 +91,26 @@ export interface GatewayConfig {
   jsonMode?: boolean;
 }
 
+/** A streamed text answer (server-sent events), put back together as one message. */
+function readStream(body: string): GatewayMessage {
+  let content = '';
+  let finishReason: string | undefined;
+  for (const line of body.split(/\r?\n/)) {
+    if (!line.startsWith('data:')) continue;
+    const data = line.slice(5).trim();
+    if (!data || data === '[DONE]') continue;
+    try {
+      const event = JSON.parse(data) as { choices?: { delta?: { content?: string | null }; finish_reason?: string | null }[] };
+      const choice = event.choices?.[0];
+      if (choice?.delta?.content) content += choice.delta.content;
+      if (choice?.finish_reason) finishReason = choice.finish_reason;
+    } catch {
+      // A line that is not an event is skipped.
+    }
+  }
+  return { content, ...(finishReason ? { finishReason } : {}) };
+}
+
 interface GatewayMessage {
   content?: string | null;
   tool_calls?: { id: string; function: { name: string; arguments: string }; extra_content?: unknown }[];
@@ -67,21 +120,88 @@ interface GatewayMessage {
 }
 
 const RETRIES = 3;
+
+/**
+ * Google's own address for Gemini. Its OpenAI-style route cannot send pictures back ("Unhandled generated
+ * data mime type"), so pictures go through Gemini's own API there, with the same key.
+ */
+const GOOGLE = /^https:\/\/generativelanguage\.googleapis\.com\//;
+export const GEMINI_IMAGE_MODEL = 'gemini-3.1-flash-lite-image';
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-export class GatewayLlm implements Llm, ChatLlm, ImageLlm {
+export class GatewayLlm implements Llm, ChatLlm, ImageLlm, ModelChoice {
   constructor(
     private readonly config: GatewayConfig,
     private readonly fetchImpl: typeof fetch = fetch,
     private readonly backoffMs = 1000,
   ) {}
 
-  async complete(request: { system: string; user: string; maxTokens?: number; images?: readonly string[] }): Promise<string> {
+  get chatModel(): string {
+    return this.config.model;
+  }
+
+  get imageModelName(): string {
+    const name = this.config.imageModel;
+    return GOOGLE.test(this.config.baseUrl) && (!name || name === 'image') ? GEMINI_IMAGE_MODEL : (name ?? 'image');
+  }
+
+  /** The same route and key, answering with other models. */
+  withModels(choice: { chat?: string; image?: string }): GatewayLlm {
+    return new GatewayLlm({ ...this.config, ...(choice.chat ? { model: choice.chat } : {}), ...(choice.image ? { imageModel: choice.image } : {}) }, this.fetchImpl, this.backoffMs);
+  }
+
+  /**
+   * Every model the provider offers this key. Google's own list says what each model can do; any other
+   * OpenAI-compatible gateway (LiteLLM, a customer's own) only names them, so all of those count as chat.
+   */
+  async models(): Promise<ModelInfo[]> {
+    if (GOOGLE.test(this.config.baseUrl)) {
+      const found: ModelInfo[] = [];
+      let page = '';
+      for (let i = 0; i < 10; i++) {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models?pageSize=200${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`;
+        const response = await this.fetchImpl(url, { headers: this.config.apiKey ? { 'x-goog-api-key': this.config.apiKey } : {}, signal: AbortSignal.timeout(this.config.timeoutMs ?? 30_000) });
+        if (!response.ok) throw new SpecError('INTERNAL', `The model list could not be read (HTTP ${response.status}).`, { hint: 'Check the API key.' });
+        const payload = (await response.json()) as {
+          models?: { name: string; displayName?: string; description?: string; inputTokenLimit?: number; outputTokenLimit?: number; supportedGenerationMethods?: string[] }[];
+          nextPageToken?: string;
+        };
+        for (const model of payload.models ?? []) {
+          const id = model.name.replace(/^models\//, '');
+          if (!id.startsWith('gemini')) continue;
+          const generates = (model.supportedGenerationMethods ?? []).includes('generateContent');
+          const kind = !generates || NOT_CHAT.test(id) ? 'other' : IMAGE_MODEL.test(id) ? 'image' : 'chat';
+          found.push({
+            id,
+            name: model.displayName ?? id,
+            kind,
+            ...(model.description ? { description: model.description } : {}),
+            ...(model.inputTokenLimit ? { inputTokens: model.inputTokenLimit } : {}),
+            ...(model.outputTokenLimit ? { outputTokens: model.outputTokenLimit } : {}),
+          });
+        }
+        if (!payload.nextPageToken) break;
+        page = payload.nextPageToken;
+      }
+      return found.sort(byNewest);
+    }
+    const response = await this.fetchImpl(`${this.config.baseUrl.replace(/\/+$/, '')}/models`, {
+      headers: this.config.apiKey ? { authorization: `Bearer ${this.config.apiKey}` } : {},
+      signal: AbortSignal.timeout(this.config.timeoutMs ?? 30_000),
+    });
+    if (!response.ok) throw new SpecError('INTERNAL', `The model list could not be read (HTTP ${response.status}).`, { hint: 'Check the gateway and its key.' });
+    const payload = (await response.json()) as { data?: { id: string }[] };
+    return (payload.data ?? []).map(({ id }) => ({ id, name: id, kind: IMAGE_MODEL.test(id) || id === 'image' ? ('image' as const) : ('chat' as const) })).sort(byNewest);
+  }
+
+  async complete(request: { system: string; user: string; maxTokens?: number; images?: readonly string[]; json?: boolean }): Promise<string> {
     const images = request.images ?? [];
     const message = await this.post({
       temperature: 0,
       max_tokens: request.maxTokens ?? 4000,
-      ...(this.config.jsonMode === false ? {} : { response_format: { type: 'json_object' } }),
+      // Plain text, such as a scene's code, can take a slow model many minutes; streamed, the reply starts at once, so no wait for its first byte runs out.
+      ...(request.json === false ? { stream: true } : {}),
+      ...(this.config.jsonMode === false || request.json === false ? {} : { response_format: { type: 'json_object' } }),
       messages: [
         { role: 'system', content: request.system },
         { role: 'user', content: images.length === 0 ? request.user : [{ type: 'text', text: request.user }, ...images.map((url) => ({ type: 'image_url', image_url: { url } }))] },
@@ -111,6 +231,7 @@ export class GatewayLlm implements Llm, ChatLlm, ImageLlm {
   }
 
   async image(request: { prompt: string; sourceDataUrl?: string }): Promise<{ bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' }> {
+    if (GOOGLE.test(this.config.baseUrl)) return this.geminiImage(request);
     const message = await this.post({
       model: this.config.imageModel ?? 'image',
       modalities: ['image', 'text'],
@@ -127,19 +248,46 @@ export class GatewayLlm implements Llm, ChatLlm, ImageLlm {
     return { bytes: Buffer.from(match[2]!, 'base64'), mime: match[1] as 'image/png' | 'image/jpeg' };
   }
 
-  private async post(fields: Record<string, unknown>): Promise<GatewayMessage> {
-    const url = `${this.config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
-    const body = JSON.stringify({ model: this.config.model, ...fields });
+  /** A picture from Gemini's own API, for a gateway that is Google's address itself. */
+  private async geminiImage(request: { prompt: string; sourceDataUrl?: string }): Promise<{ bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' }> {
+    // 'image' is the LiteLLM gateway's name for the model; Google knows it by its own name.
+    const model = !this.config.imageModel || this.config.imageModel === 'image' ? GEMINI_IMAGE_MODEL : this.config.imageModel.replace(/^(gemini\/|models\/)/, '');
+    const source = request.sourceDataUrl ? /^data:(image\/[a-z]+);base64,(.+)$/.exec(request.sourceDataUrl) : null;
+    const response = await this.send(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      this.config.apiKey ? { 'x-goog-api-key': this.config.apiKey } : {},
+      JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: request.prompt }, ...(source ? [{ inlineData: { mimeType: source[1], data: source[2] } }] : [])] }],
+        generationConfig: { responseModalities: ['IMAGE', 'TEXT'] },
+      }),
+    );
+    const payload = (await response.json()) as { candidates?: { content?: { parts?: { inlineData?: { mimeType?: string; data?: string } }[] } }[] };
+    const picture = payload.candidates?.[0]?.content?.parts?.find((part) => part.inlineData?.data && /^image\/(png|jpeg)$/.test(part.inlineData.mimeType ?? ''))?.inlineData;
+    if (!picture) throw new SpecError('RENDER_FAILED', 'The image model returned no picture.', { hint: 'Try again, or upload your own pictures.' });
+    return { bytes: Buffer.from(picture.data!, 'base64'), mime: picture.mimeType as 'image/png' | 'image/jpeg' };
+  }
 
+  private async post(fields: Record<string, unknown>): Promise<GatewayMessage> {
+    const response = await this.send(
+      `${this.config.baseUrl.replace(/\/+$/, '')}/chat/completions`,
+      this.config.apiKey ? { authorization: `Bearer ${this.config.apiKey}` } : {},
+      JSON.stringify({ model: this.config.model, ...fields }),
+    );
+    if (fields.stream && (response.headers.get('content-type') ?? '').includes('text/event-stream')) return readStream(await response.text());
+    const payload = (await response.json()) as { choices?: { message?: GatewayMessage; finish_reason?: string }[] };
+    const choice = payload.choices?.[0];
+    if (!choice?.message) throw new SpecError('INTERNAL', 'The LLM returned an empty response.', { hint: 'Try again.' });
+    return { ...choice.message, ...(choice.finish_reason ? { finishReason: choice.finish_reason } : {}) };
+  }
+
+  /** One request, tried again on a dropped connection, rate limit or server error. */
+  private async send(url: string, auth: Record<string, string>, body: string): Promise<Response> {
     for (let attempt = 0; ; attempt++) {
       let response: Response;
       try {
         response = await this.fetchImpl(url, {
           method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            ...(this.config.apiKey ? { authorization: `Bearer ${this.config.apiKey}` } : {}),
-          },
+          headers: { 'content-type': 'application/json', ...auth },
           body,
           signal: AbortSignal.timeout(this.config.timeoutMs ?? 120_000),
         });
@@ -171,10 +319,7 @@ export class GatewayLlm implements Llm, ChatLlm, ImageLlm {
           retryable: !rejected,
         });
       }
-      const payload = (await response.json()) as { choices?: { message?: GatewayMessage; finish_reason?: string }[] };
-      const choice = payload.choices?.[0];
-      if (!choice?.message) throw new SpecError('INTERNAL', 'The LLM returned an empty response.', { hint: 'Try again.' });
-      return { ...choice.message, ...(choice.finish_reason ? { finishReason: choice.finish_reason } : {}) };
+      return response;
     }
   }
 }
@@ -232,7 +377,10 @@ export function llmFromEnv(env: NodeJS.ProcessEnv = process.env): GatewayLlm | N
   const baseUrl = env[`${ENV_PREFIX}LLM_BASE_URL`];
   if (!baseUrl) return new NoLlm();
   const apiKey = env[`${ENV_PREFIX}LLM_API_KEY`];
+  // How long one model call may take. Slower models writing long code (a scene, an object) need more than the default 2 minutes.
+  const timeoutMs = Number(env[`${ENV_PREFIX}LLM_TIMEOUT_MS`]);
   return new GatewayLlm({
+    ...(timeoutMs > 0 ? { timeoutMs } : {}),
     baseUrl,
     model: env[`${ENV_PREFIX}LLM_MODEL`] ?? 'default',
     jsonMode: env[`${ENV_PREFIX}LLM_JSON_MODE`] !== 'false',

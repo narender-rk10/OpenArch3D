@@ -20,6 +20,8 @@ export interface Message {
 export interface Status {
   llmConfigured: boolean;
   regions: { id: string; label: string; currency: string }[];
+  /** The build of this page the server holds now. */
+  version?: string;
 }
 
 export class ApiError extends Error {
@@ -47,7 +49,7 @@ export async function api<T = any>(path: string, body?: unknown, method?: string
 
 export type StreamEvent =
   | { event: 'tool_start'; data: { name: string } }
-  | { event: 'tool_end'; data: { name: string; ok: boolean; error?: string } }
+  | { event: 'tool_end'; data: { name: string; ok: boolean; error?: string; show?: string; jobId?: string } }
   | { event: 'reply'; data: Message }
   | { event: 'fail'; data: { message: string; hint?: string } };
 
@@ -89,6 +91,8 @@ export const TOOL_LABELS: Record<string, string> = {
   furnish_room: 'Placing furniture',
   export_pdf: 'Preparing the PDF',
   create_tour: 'Creating the walkthrough',
+  walkthrough_view: 'Showing it in the walkthrough',
+  ai_model: 'Choosing the AI model',
   queue_render: 'Requesting a render',
   get_render: 'Checking on a job',
   compose_video: 'Starting the video',
@@ -98,4 +102,12 @@ export const TOOL_LABELS: Record<string, string> = {
   update_spec: 'Updating the plan',
   edit_district: 'Planning the district',
   make_object: 'Designing the object',
+  write_scene: 'Writing the scene in 3D',
+  run_plan: 'Starting the build, part by part',
+  redo_part: 'Making that part again',
+  plan_options: 'Laying out other options',
+  export_ifc: 'Preparing the BIM model',
+  design_services: 'Designing the wiring and plumbing',
+  edit_services: 'Changing the wiring and plumbing',
+  get_services: 'Reading the wiring and plumbing',
 };

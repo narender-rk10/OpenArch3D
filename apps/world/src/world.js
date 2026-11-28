@@ -1,5 +1,6 @@
 // Infinite procedural world: terrain, a gridded city, roads, parks, forests, beaches and mountains.
 // Chunks are generated around the player as they move and are never thrown away.
+import { inPlot, inPlotCorner, makePlot, nearPlot, plotLine } from './plot.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Simplex, hash2, smoothstep, lerp, mulberry32 } from './noise.js';
@@ -31,6 +32,11 @@ export class World {
     this.chunks = new Map();
     this.cityCache = new Map();
     this.renderDistance = 6;
+    /**
+     * A plot cleared for a project brought from the studio: chunks i0..i1, j0..j1 (inclusive) are flat
+     * at street level, with no city blocks, nature or roads inside; the city's roads ring it.
+     */
+    this.plot = null;
     this.root = new THREE.Group();
     scene.add(this.root);
     this.night = 0;
@@ -50,7 +56,21 @@ export class World {
     return h;
   }
 
+  /** Clear a square of chunks round a point, `half` metres each way, for a model to stand on. */
+  setPlot(x, z, half) {
+    this.plot = makePlot(x, z, half, CHUNK);
+    this.cityCache.clear();
+    return { x: this.plot.x, z: this.plot.z, half: this.plot.half };
+  }
+
+  inPlot(cx, cz) { return inPlot(this.plot, cx, cz); }
+
+  /** A grid line strictly inside the plot carries no road. Its edges do: the ring road. */
+  plotLine(i, j, di, dj) { return plotLine(this.plot, i, j, di, dj); }
+
   isCity(cx, cz) {
+    // The plot stands at street level, with city all round it.
+    if (nearPlot(this.plot, cx, cz)) return true;
     const k = cx + ',' + cz;
     let v = this.cityCache.get(k);
     if (v !== undefined) return v;
@@ -93,6 +113,7 @@ export class World {
   /** Height you stand on: includes the sidewalk slab inside city blocks. */
   surface(x, z) {
     const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
+    if (this.inPlot(cx, cz)) return CITY_H;
     if (this.isCity(cx, cz)) {
       const lx = x - cx * CHUNK, lz = z - cz * CHUNK;
       if (lx > ROAD && lx < CHUNK - ROAD && lz > ROAD && lz < CHUNK - ROAD) return CITY_H + SLAB;
@@ -108,6 +129,11 @@ export class World {
     // which grid line
     const gx = nearW ? cx : nearE ? cx + 1 : null;
     const gz = nearS ? cz : nearN ? cz + 1 : null;
+    if (this.inPlot(cx, cz)) {
+      // Only the ring road on the plot's own edge.
+      const p = this.plot;
+      if (!((gx === p.i0 || gx === p.i1 + 1) || (gz === p.j0 || gz === p.j1 + 1))) return false;
+    }
     if (gx !== null && (this.isCity(gx, cz) || this.isCity(gx - 1, cz))) return true;
     if (gz !== null && (this.isCity(cx, gz) || this.isCity(cx, gz - 1))) return true;
     return false;
@@ -115,6 +141,7 @@ export class World {
 
   /** Is the road segment along the grid line from intersection (i,j) to (i+di, j+dj) real? */
   hasRoad(i, j, di, dj) {
+    if (this.plotLine(i, j, di, dj)) return false;
     if (di === 1) return this.isCity(i, j) || this.isCity(i, j - 1);
     if (di === -1) return this.isCity(i - 1, j) || this.isCity(i - 1, j - 1);
     if (dj === 1) return this.isCity(i, j) || this.isCity(i - 1, j);
@@ -353,7 +380,9 @@ export class World {
 
     this._terrain(chunk);
     this._roads(chunk);
-    if (chunk.city) this._cityBlock(chunk, rnd);
+    // On the plot only the project's own model stands.
+    if (this.inPlot(cx, cz)) chunk.plot = true;
+    else if (chunk.city) this._cityBlock(chunk, rnd);
     else this._nature(chunk, rnd);
 
     group.traverse((o) => { o.matrixAutoUpdate = false; o.updateMatrix(); });
@@ -435,13 +464,15 @@ export class World {
     const { cx, cz, group } = chunk;
     this._origin = { ox: cx * CHUNK, oz: cz * CHUNK };
     const roads = [], cross = [];
-    const west = this.isCity(cx, cz) || this.isCity(cx - 1, cz);
-    const south = this.isCity(cx, cz) || this.isCity(cx, cz - 1);
+    // Inside a project's plot only its edges are roads.
+    const west = !this.plotLine(cx, cz, 0, 1) && (this.isCity(cx, cz) || this.isCity(cx - 1, cz));
+    const south = !this.plotLine(cx, cz, 1, 0) && (this.isCity(cx, cz) || this.isCity(cx, cz - 1));
+    const inside = inPlotCorner(this.plot, cx, cz);
     if (west) roads.push(this._strip(-ROAD, ROAD, ROAD, CHUNK - ROAD, true));
     if (south) roads.push(this._strip(ROAD, -ROAD, CHUNK - ROAD, ROAD, false));
     const southOfWest = this.isCity(cx, cz - 1) || this.isCity(cx - 1, cz - 1);
     const westOfSouth = this.isCity(cx - 1, cz) || this.isCity(cx - 1, cz - 1);
-    if (west || south || southOfWest || westOfSouth) {
+    if (!inside && (west || south || southOfWest || westOfSouth)) {
       const g = this._strip(-ROAD, -ROAD, ROAD, ROAD, true);
       const uv = g.attributes.uv;
       for (let i = 0; i < uv.count; i++) uv.setY(i, Math.floor(i / 2) / (uv.count / 2 - 1));

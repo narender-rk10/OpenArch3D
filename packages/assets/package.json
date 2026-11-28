@@ -18,11 +18,23 @@
       "workspace-source": "./src/scans.ts",
       "types": "./dist/scans.d.ts",
       "default": "./dist/scans.js"
+    },
+    "./sounds": {
+      "workspace-source": "./src/sounds.ts",
+      "types": "./dist/sounds.d.ts",
+      "default": "./dist/sounds.js"
+    },
+    "./library": {
+      "workspace-source": "./src/library.ts",
+      "types": "./dist/library.d.ts",
+      "default": "./dist/library.js"
     }
   },
   "files": [
     "dist",
-    "scans"
+    "scans",
+    "sounds",
+    "library"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json"

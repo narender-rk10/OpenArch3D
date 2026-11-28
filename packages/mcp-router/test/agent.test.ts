@@ -12,6 +12,7 @@ import {
   createMcpServer,
   LOCAL_ORG,
   describePlan,
+  describeProject,
   FileSpecStore,
   JobQueue,
   MAX_AGENT_STEPS,
@@ -96,7 +97,6 @@ beforeEach(async () => {
     artifacts: new ArtifactStore(join(dir, 'artifacts'), 'http://localhost:9', 'key'),
     jobs: new JobQueue(),
     signingKey: 'key',
-    editorUrl: 'http://localhost:9/editor',
     tourBundle: async () => 'void 0;',
     llmFor: () => nestedLlm,
     log: () => undefined,
@@ -183,7 +183,23 @@ describe('the model picks tools from MCP', () => {
     await run(llm, 'hi');
     expect(llm.seen[0]!.toolNames).toContain('parse_brief');
     expect(llm.seen[0]!.toolNames).toContain('create_tour');
-    expect(llm.seen[0]!.toolNames).not.toContain('open_in_editor');
+  });
+
+  it('F-190: has a tool of its own to play a showing in the open walkthrough, and checks what it is asked', async () => {
+    const llm = new ScriptedChat([() => call('walkthrough_view', { show: 'start-tour' }, 'a'), () => call('walkthrough_view', { show: 'dance' }, 'b'), () => say('Playing.')]);
+    const result = await run(llm, 'give me a tour', context({ specId: 'x' }));
+    expect(llm.seen[0]!.toolNames).toContain('walkthrough_view');
+    expect(result.tools).toEqual([
+      { name: 'walkthrough_view', ok: true },
+      { name: 'walkthrough_view', ok: false },
+    ]);
+    const ends = events.filter((event) => event.type === 'tool_end');
+    expect(ends[0]).toMatchObject({ ok: true, result: { show: 'start-tour' } });
+    expect(JSON.stringify(ends[1])).toContain('start-tour, stop-tour, walk, fly, top, clay, colour');
+    // Before there is a plan there is nothing to show.
+    events = [];
+    const early = await run(new ScriptedChat([() => call('walkthrough_view', { show: 'top' }), () => say('First a plan.')]), 'top view');
+    expect(early.tools).toEqual([{ name: 'walkthrough_view', ok: false }]);
   });
 
   it('can answer with no tools at all', async () => {
@@ -366,8 +382,11 @@ describe('what providers receive', () => {
 
   it('the tool list stays small enough to send every turn', async () => {
     const { tools } = await mcp.listTools();
-    // About 2,300 tokens. Raised from 8,000 for edit_district (F-155) and make_object (F-170).
-    expect(JSON.stringify(toChatTools(tools)).length).toBeLessThan(9000);
+    // About 2,600 tokens. Raised from 8,000 for edit_district (F-155) and make_object (F-170), to
+    // 9,500 for versions (F-178), to 10,500 for write_scene (F-188) and naming and comparing versions (F-187),
+    // to 12,000 for run_plan, redo_part, plan_options (F-194, F-197) and export_ifc, and to 13,500 for
+    // design_services and edit_services (F-199), whose edits are loose in the list and checked in the tool.
+    expect(JSON.stringify(toChatTools(tools)).length).toBeLessThan(13500);
   });
 
   it('a failed tool summary keeps the hint', () => {
@@ -398,6 +417,21 @@ describe('plan facts for follow-up questions', () => {
       b: { placed: [{ itemId: 'desk.standard' }] },
     });
     expect(note).toContain('2 × desk.standard, 1 × shelf.storage');
+  });
+
+  it('describes a project that is only a district, as a map import leaves it, without failing', () => {
+    const township = parseSpec(JSON.parse(readFileSync(join(EXAMPLES, '07-township', 'spec.json'), 'utf8')));
+    const districtOnly = {
+      ...township,
+      buildings: [],
+      district: { ...township.district!, context: { source: '© OpenStreetMap contributors (ODbL)', origin: { lat: 19, lng: 72.8 }, buildings: [{ outline: [[0, 0], [10, 0], [10, 10], [0, 10]] as [number, number][], height: 12 }], areas: [], labels: [] } },
+    };
+    const note = describeProject({ spec: districtOnly, furniture: {} })!;
+    expect(note).toContain('"Riverside Township"');
+    expect(note).toContain('1 existing building. Existing buildings come from © OpenStreetMap');
+    expect(note).toContain('No building has been designed in it yet.');
+    // A home still reads as before.
+    expect(describeProject({ spec: parseSpec(JSON.parse(readFileSync(join(EXAMPLES, '05-small-office-120m2', 'spec.json'), 'utf8'))), furniture: {} })).toMatch(/^Its rooms are/);
   });
 
   it('tells the model the facts and the furniture limit before it answers', async () => {

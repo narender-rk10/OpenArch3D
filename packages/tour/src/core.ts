@@ -6,6 +6,7 @@ import type { Material } from '@openarch3d/assets';
 import { pointInPolygon } from '@openarch3d/compiler-2d';
 import { doorBox, type ColliderBox, type Colliders, type DoorCollider } from '@openarch3d/compiler-3d/colliders';
 import type { JsonPatchOp, Point, RoomType } from '@openarch3d/spec';
+import type { ServicesView } from '@openarch3d/services/three';
 
 export interface TourRoom {
   roomId: string;
@@ -54,6 +55,27 @@ export interface TourData {
   objects?: TourObject[];
   /** The district round the building (F-155): its model travels beside this data. */
   site?: TourSite;
+  /** F-176: the weather and time of day to start in. */
+  mood?: string;
+  /** F-188: a scene written in three.js, which the walkthrough builds from its code. */
+  scene?: { animated: boolean; seed: number };
+  /** F-196: designed parts (a garden, a park) built from their stitched code and shown round the buildings. `offset` moves their plan metres into this tour's. */
+  dressing?: { animated: boolean; seed: number; offset: [number, number] };
+  /** F-190: what a buyer is told first: the welcome screen, and who to call. From the Marketing tab. */
+  listing?: TourListing;
+  /** F-199: the wiring and plumbing, cable by cable and pipe by pipe, shown through the walls by the toolbox's Services. */
+  services?: ServicesView;
+}
+
+/** F-190: the home as it is offered: its name, where it is, its price, and who sells it. All plain text. */
+export interface TourListing {
+  title: string;
+  tagline?: string;
+  address?: string;
+  price?: string;
+  contactName?: string;
+  phone?: string;
+  email?: string;
 }
 
 /** A district round the building, in the building's own plan coordinates. */
@@ -68,6 +90,19 @@ export interface TourSite {
   boxes: ColliderBox[];
   /** Named roads and plots, for saying where the walker is. */
   places: { name: string; polygon: Point[] }[];
+  /** F-185: where traffic, people and trains go. Left out of tours made before it. */
+  streets?: TourStreets;
+  /** F-184: the project's other designed buildings, which a click can open the walkthrough of. */
+  designed?: { buildingId: string; name: string; outline: Point[] }[];
+}
+
+/** F-185: the roads and rail lines near the walker, in the building's plan, for the life on them. */
+export interface TourStreets {
+  /** Which side of the road traffic keeps to. */
+  driveOn: 'left' | 'right';
+  roads: { name: string; kind: 'highway' | 'avenue' | 'street' | 'lane'; line: Point[]; width: number; footpath: number; lanes: number }[];
+  /** `height` is the top of the rails above the ground. */
+  rails: { name: string; kind: 'rail' | 'metro' | 'tram'; line: Point[]; tracks: number; height: number }[];
 }
 
 export interface TourObject {
@@ -84,6 +119,18 @@ export const EYE_HEIGHT = 1.65;
 export const CROUCH_EYE_HEIGHT = 1.1;
 export const WALK_SPEED = 1.6;
 export const SPRINT_SPEED = 3;
+/**
+ * F-179: how fast the walker goes, as a multiple of a walk: slow for looking at a room closely,
+ * fast for crossing an area of streets kilometres long. Shift still sprints at each.
+ */
+export const SPEEDS = [
+  { factor: 0.5, label: 'Slow' },
+  { factor: 1, label: 'Walk' },
+  { factor: 2, label: 'Fast' },
+  { factor: 5, label: 'Faster' },
+  { factor: 12, label: 'Fastest' },
+] as const;
+export const NORMAL_SPEED = 1;
 export const DOOR_REACH = 2;
 export const DOOR_SWING_SECONDS = 0.4;
 export const REACHABLE_DELAY_SECONDS = 0.5;
@@ -496,7 +543,9 @@ export function sampleSpline(spline: CameraSpline, t: number): CameraPose | null
     const still = Math.hypot(ahead[0] - position[0], ahead[1] - position[1]) < 0.3;
     return { position, lookAt: still ? leg.focal : ahead, roomId: leg.roomId };
   }
-  return { position: leg.points.at(-1)!, lookAt: leg.focal, roomId: leg.roomId, dwell: (local - TRAVEL_SHARE) / (1 - TRAVEL_SHARE) };
+  // A leg with no way to go, such as the room the route starts in, is all standing still.
+  const still = total > 0 ? (local - TRAVEL_SHARE) / (1 - TRAVEL_SHARE) : local;
+  return { position: leg.points.at(-1)!, lookAt: leg.focal, roomId: leg.roomId, dwell: Math.max(0, Math.min(1, still)) };
 }
 
 /** Visit every room, nearest door first. The seed only breaks ties between rooms at equal depth. */

@@ -43,7 +43,7 @@ export const SlugSchema = z
   .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'must be a lowercase slug such as "wall-living-north"');
 
 /** §0.1 Job Envelope. Every async operation returns this shape. */
-export const JobTypeSchema = z.enum(['render', 'video', 'export', 'publish']);
+export const JobTypeSchema = z.enum(['render', 'video', 'export', 'publish', 'design']);
 export const JobStatusSchema = z.enum(['queued', 'running', 'succeeded', 'failed', 'cancelled']);
 
 export function jobSchema<T extends z.ZodType>(result: T) {
@@ -64,7 +64,7 @@ export function jobSchema<T extends z.ZodType>(result: T) {
 
 export interface Job<T> {
   jobId: string;
-  type: 'render' | 'video' | 'export' | 'publish';
+  type: 'render' | 'video' | 'export' | 'publish' | 'design';
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
   progress: number;
   createdAt: string;

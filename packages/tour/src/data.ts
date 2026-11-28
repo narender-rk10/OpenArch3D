@@ -1,3 +1,5 @@
+import { computeServices } from '@openarch3d/services';
+import type { ServicesView } from '@openarch3d/services/three';
 import { materialFor, SWATCHES, type Material } from '@openarch3d/assets';
 import { centroid, dimension, openingSides, pointInPolygon, resolveRef, specIdOf, type Layout2D } from '@openarch3d/compiler-2d';
 import { extractColliders } from '@openarch3d/compiler-3d/colliders';
@@ -95,8 +97,22 @@ export function buildTourData(spec: BuildingSpec, scene: SceneGraph): TourData {
     colliders: extractColliders(scene),
     materials,
     swatches: { floor: SWATCHES.floor, ceiling: SWATCHES.ceiling },
+    ...servicesOf(spec, scene),
     ...(spec.decor?.objects?.length
       ? { objects: spec.decor.objects.map(({ src, levelId, position, rotation, scale, model }) => ({ src, levelId, position, rotation, scale, model })) }
       : {}),
+  };
+}
+
+/** F-199: the wiring and plumbing, only what the walkthrough draws. */
+function servicesOf(spec: BuildingSpec, scene: SceneGraph): { services?: ServicesView } {
+  if (!spec.services) return {};
+  const calc = computeServices(spec.services, scene.layouts);
+  if (!calc.runs.length && !calc.marks.length) return {};
+  return {
+    services: {
+      runs: calc.runs.map(({ system, color, size, path3, levelId, circuitId }) => ({ system, color, size, path3, levelId, ...(circuitId ? { circuitId } : {}) })),
+      marks: calc.marks.map(({ system, kind, at, z, color, levelId, label }) => ({ system, kind, at, z, color, levelId, label })),
+    },
   };
 }

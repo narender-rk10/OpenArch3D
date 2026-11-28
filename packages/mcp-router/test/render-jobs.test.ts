@@ -50,7 +50,6 @@ function context(overrides: Partial<ToolContext> = {}): ToolContext {
     artifacts: new ArtifactStore(join(dir, 'artifacts'), 'http://local', 'k'.repeat(32)),
     jobs: new JobQueue(),
     signingKey: 'k'.repeat(32),
-    editorUrl: '',
     tourBundle: async () => '',
     now: () => new Date(),
     log: () => undefined,

@@ -140,10 +140,9 @@ F-017, F-140 and F-141 are in `features-proposed.md`.
 
 ## Editor
 
-Pascal Editor (github.com/pascalorg/editor) is MIT licensed. It uses React Three Fiber and WebGPU, is
-built with Bun and Turborepo, publishes `@pascal-app/*` packages, and has its own MCP service and local
-database. The owner supplied the link on 2026-11-05. F-080 calls for a fork; its published packages may
-make that unnecessary, which should be decided when the editor work starts.
+The owner chose an open-source 3D editor (MIT; React Three Fiber and WebGPU) on 2026-11-05. F-080 calls
+for a fork. It was first used from its published packages, then copied into this repository and renamed
+on 2026-11-16, and removed on 2026-11-27; see "One editor" below.
 
 ## Validate
 
@@ -177,17 +176,41 @@ Areas and room counts are computed from the plan and cannot be overridden by cop
 to invent a price, contact details or a registration number, and the "artist's impression" line cannot be
 turned off. That line, and the reminder about RERA numbers, are not legal advice for any market.
 
-## Two editors: the plan editor and Pascal
+## One editor: the plan editor (the 3D editor was removed on 2026-11-27)
 
-The plan editor moves walls and openings in the spec itself. It stays, because it works on any browser and needs no WebGPU.
+The plan editor moves walls and openings in the spec itself. It stays, because it is quick and works anywhere.
 
-Pascal (F-080, F-082) is a full 3D editor with its own data model. F-080 calls for a fork, but its published packages are enough, so nothing is forked and updates are a version change. It is a separate page at `/editor` with its own build, because it needs three.js 0.186 while the rest of the app uses 0.187, and it adds 15 MB that nobody else should download. Next.js is replaced by two small stand-ins, for `next/image` and `next/link`.
+The 3D editor (F-080, F-082, F-101, F-181) was a full editor with its own scene model, copied in from
+open-source code (MIT) on 2026-11-16. The owner removed it on 2026-11-27, with the Babylon.js township
+app and the unused openhouse package, because the product is now AI-first (describe, compare options,
+regenerate a part, change by chat, after drafted.ai) on one engine, three.js:
 
-- The spec stays the source of truth. Walls, doors and windows travel back as the building, and rooms come from the walls when the plan compiles. Paint and placed objects travel back as `decor` (see Decor below).
-- F-082 mentions SQLite for the editor's working copy. There is no separate copy: the scene is rebuilt from the spec on open.
-- Merging is by wall and opening id rather than by array position, so a change elsewhere cannot shift an edit onto the wrong wall. Where both sides changed one field the save wins, but only after the person confirms it, which is F-082's merge UI.
-- Pascal's icons and sounds are copied into `apps/pascal-editor/public` under its MIT licence. Decoders come from our three.js. **Material textures still load from editor.pascal.app, furniture models and their pictures from Pascal's Supabase storage, and some icons from Iconify, so those companies see that someone asked for them, and the editor loses them if those sites go down. The licence of Pascal's furniture models is not stated in what we checked, and some are named after brands, so check before commercial launch.** Hosting them ourselves adds about 23 MB, and their licence should be checked first.
-- That page's security rules allow `unsafe-eval`, which the Basis texture decoder needs. No outside script is allowed to load there.
+- It was 13 times the size of the rest of the code (about 650,000 lines in `scene-core`, `scene-viewer`,
+  `scene-nodes`, `scene-editor`, `geometry-script`, `ifc-converter`, `units`, plus `scene-bridge` and
+  `apps/editor3d`), with its own scene model kept in step with the spec by a two-way merge.
+- It used another stack (React Three Fiber, WebGPU, Radix, Tailwind) beside the walkthrough's three.js,
+  needed about 6 GB to type-check, so it sat outside `pnpm lint`, and took upstream changes by hand.
+- Its interface was its own, not the studio's.
+
+What stays from it:
+- The furniture library: 144 models and thumbnails, now in `packages/assets/library/items` and served
+  at `/items/<name>/…` as before, so saved projects that name `/items/<name>/model.glb` still work. The
+  MIT notice is in `LICENSES/scene-packages.txt` and `packages/assets/library/LICENSE.txt`.
+- `spec.decor` (wall colours and placed objects) is unchanged, and still drawn by the 3D tab and the tour.
+- IFC (BIM) export is planned from the spec itself, using the removed converter's writer as a starting
+  point.
+
+What went:
+- The 3D editor tab and the `/editor` page.
+- The `/api/projects/:id/scene3d` and `/api/editor3d/open` routes.
+- The `open_in_editor` MCP tool and `OPENARCH3D_EDITOR_URL`.
+- The integrator's `editorArea`.
+- `/township` and its link on the home page.
+- `pnpm e2e:editor3d`, `demo:editor3d`, `build:scene-sandbox`, `e2e:township`, `township:models`,
+  `setup:openhouse` and `video:openhouse`.
+
+The removed code is kept outside the repository, in `../OpenArch3D-removed-2026-11-27`, and was never
+part of a commit in this branch.
 
 ## Hand edits replace furniture
 
@@ -252,11 +275,11 @@ A verdict reads the picture: mean brightness for lighting, share of pure black o
 
 ## Decor
 
-`spec.decor` holds how the home looks: wall colours per wall face, objects placed in it, and the editor's own layer so it reopens as it was left. It changes no check or drawing. Saves are last-write-wins, because looks cannot make a plan invalid. Rooms that Pascal works out from walls (`zone` nodes) are not saved, as they would go stale.
+`spec.decor` holds how the home looks: wall colours per wall face, objects placed in it, and the editor's own layer so it reopens as it was left. It changes no check or drawing. Saves are last-write-wins, because looks cannot make a plan invalid. Rooms that the 3D editor works out from walls (`zone` nodes) are not saved, as they would go stale.
 
 The walkthrough and videos show wall colours and objects, and each tour page carries its object files so it still makes no outside requests. Textured finishes show there as their nearest flat colour, and you can walk through objects, because they have no collision. The GLB export, CLI tour, PDFs and photo-real renders do not show objects yet.
 
-Uploaded models are GLB files of up to 40 MB, kept per organization. The server downloads only from Pascal's library address, so a spec cannot make it fetch anything else.
+Uploaded models are GLB files of up to 40 MB, kept per organization. Library models are read from this repository. The server downloads only from the upstream library's storage, and only for an older project whose model is not kept here, so a spec cannot make it fetch anything else.
 
 ## AI 3D models
 
@@ -270,23 +293,11 @@ A walkthrough at walking pace suits a website, but an advert has to say what it 
 
 The call to action is the user's, or a plain suggestion for the audience (builder: "Book a site visit"). The Hindi and Marathi suggestions should be checked by a native speaker before a real campaign. In the app's chat the model cannot write one, because it is a promise from the business, so it comes from the Marketing tab.
 
-## Photo-real films through openhouse-3d
+## Photo-real films through openhouse-3d (removed on 2026-11-27)
 
-The owner chose [openhouse-3d](https://github.com/yunfanye/openhouse-3d) (MIT) on 2026-11-09 for photo-real walkthrough films. It is a Python library on Blender 5.2 and Cycles. It normally rebuilds a house from listing photos. Here, `@openarch3d/openhouse` gives it the house straight from the spec instead.
-
-| Topic | Decision |
-| --- | --- |
-| Not vendored | `pnpm setup:openhouse` clones it into `.tools/openhouse-3d` (ignored by git) at the pinned commit `OPENHOUSE_COMMIT`, with its own venv. Its house contract has no version, so update the pin deliberately and re-render a fixture. |
-| No user text in Python | The house package is a fixed set of Python files in `packages/openhouse/python`. They read `house.json`. Room labels and titles exist only in that JSON, as F-061 already requires for Blender. |
-| Geometry | Walls are compiler-2d's trimmed wall polygons, cut into pieces around each opening and extruded, so the joints match the plan and 3D exactly. openhouse-3d's own `wall()` only handles walls along x or y. |
-| Doors | Modelled standing open, so the camera can see and pass through them. |
-| Furniture | Placed by `placeFurniture`, as in the tour, then drawn with openhouse-3d's sofa, bed, table and cabinet models. Decor objects (GLB models) are not imported yet. |
-| Camera | Outside approach, then up to 6 rooms (largest first, filmed in viewing order: living, kitchen, bedrooms, bathrooms, level by level), then outside pull-away. Each room's camera stands clear of furniture and dollies toward the room's middle. |
-| Sun | 35 degrees up from the south-west of true north, using `site.orientation`. `render.sunIntensity` scales it. |
-| Captions | openhouse-3d's title cards use a system Latin font. **Hindi room labels print as boxes until `ARCHVIZ_FONT` points at a Devanagari font.** |
-| Wall colours | One colour per wall: face a, else face b. Two-tone walls show one colour. |
-
-A 30 s film is about 720 frames. Rendering time depends on the GPU, so the `draft` quality (960×540, 24 samples, every second frame) is the default.
+Chosen on 2026-11-09 for photo-real walkthrough films through Blender and Cycles, it was never called
+by the studio or the router, so `packages/openhouse` and its scripts were removed with the 3D editor.
+Still images and fly-overs from Blender stay possible later, as another engine choice.
 
 ## Spec v2: projects, buildings and repeated levels (F-154)
 
@@ -365,3 +376,25 @@ A 30 s film is about 720 frames. Rendering time depends on the GPU, so the `draf
 | From words | The model never writes coordinates. It reads a brief as a program: a name, the land if stated, each use with a count and any floors, a metro and a railway if asked, and an FSI limit if stated. `solveDistrict` turns that into a layout that always passes the district checks: the grid with the fewest spare blocks and the squarest blocks; a 30 m avenue between the middle rows; 18 m streets between the rest; parks chosen first and toward the middle, shops, offices and civic uses on the avenue; spare blocks left green. With no land given it allows a typical plot a use plus 22 % for roads. A metro on the ground is raised onto a viaduct rather than cut the district in two. |
 | Not yet | No district page in the studio, no drawing tools for roads or plots in the toolbox, no master-plan PDF, no stations, no level crossings, no traffic. |
 
+
+## Parts inside parts (F-173)
+
+| Topic | Decision |
+| --- | --- |
+| Words | The outer part holds the inner parts. The outermost area is called by its size (site, campus, neighbourhood, city, region, country), never "district" in what users read. The stored key stays `district` so earlier projects load unchanged. |
+| Derived, not stored | The tree is read from the project each time. Storing it beside the buildings would let the two disagree. |
+| Placing a building | A building in an area on no plot is put on one when it is saved: a planned, undesigned plot first, else the clearest ground nearest the middle. In a city with no empty land, the fewest existing map buildings give way, and the reply says how many. A building already on a plot is never moved. |
+| No new tool | The chat tool list is near its size limit, so the scale is set with a patch on `/district/scale` and the parts reach chat through the project notes. |
+
+## One box, an orchestrator, and parts stitched into the spec (F-193 to F-198, 2026-11-28)
+
+| Question | Decision | Why |
+|---|---|---|
+| Who makes the structure | The solvers: rooms from the plan solver, roads and plots from the district planner. The model never places walls. | Plans, areas, costs, drawings and IFC stay exact and checkable. |
+| What the model designs | Choices (finishes, paint, facade colours, marketing words) as checked JSON, and built parts (a garden, a park) as three.js code under F-188's contract. | Choices land in the spec, so every tab shows them; code is only for what the spec cannot say. |
+| Where parts live | `spec.design`: the route, the style bible, the stored references and one record per part with its key, version, score and the model that made it. | Every change is a project version (F-187), and a part whose key has not changed is never made again. |
+| How parts join | The stitcher writes finishes into the program and paint onto the walls round each room type and the outside faces; built parts are wrapped, each in its own scope, into one scene shown round the buildings in the walkthrough. A part that throws is left out. | One broken part never breaks the project. |
+| How quality is held | The style bible and 2–4 reference pictures go with every task. Built parts run alone in headless Chrome, then a critic scores their pictures against the references; under 7 they are made again with its fixes, at most twice; the best is kept, or a plain stand-in. | Text alone makes scenes that look like old games. |
+| Cost | A budget of model calls per run, 60 by default. A spent budget skips what is left; nothing half-made is saved. Options A–E come from the solver, so they cost nothing. | Predictable cost at any scope. |
+| When the solver finds no layout | The brief is loosened one step at a time, each written into the assumptions: a roomier site (only an assumed one), "must be next to" read as "best next to", the entrance taken into the hallway, small storage left out, open plans as wide doors, then no adjacency at all. | Seen live with Gemini 4 Neon: its room lists often had an entrance beside a hallway, which the solver cannot place. |
+| The look | Warm paper, a serif for headings from the system's own fonts (the page's security policy loads none from outside), black pill buttons, one numbered flow across the top. | After drafted.ai's workflow and calm feel, in our own design. |

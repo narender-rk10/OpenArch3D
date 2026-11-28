@@ -1,5 +1,7 @@
 import type { ScanPack } from '@openarch3d/assets/scans';
+import type { SoundPack } from '@openarch3d/assets/sounds';
 import type { TourData } from './core.js';
+import { wrapSceneCode } from './scene-code/contract.js';
 
 const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 /** Inline JSON and scripts must not be able to close their own script tag. */
@@ -21,6 +23,12 @@ export function standaloneHtml(opts: {
   siteGlb?: Uint8Array;
   /** Photo-scanned surfaces and a captured sky. */
   scans?: ScanPack;
+  /** F-174: squares of detail, read only when the walker comes near. */
+  detail?: { center: [number, number]; half: number; site?: boolean; glb: Uint8Array }[];
+  /** F-182: recorded sounds, by name. */
+  sounds?: SoundPack;
+  /** F-188: a written scene's code, which the walkthrough runs in place of a model. */
+  sceneCode?: string;
 }): string {
   const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
   const scans = opts.scans
@@ -49,8 +57,13 @@ export function standaloneHtml(opts: {
     `<script id="tour-glb" type="text/plain">${glb}</script>`,
     ...(opts.siteGlb ? [`<script id="tour-site-glb" type="text/plain">${Buffer.from(opts.siteGlb).toString('base64')}</script>`] : []),
     ...(scans ? [`<script id="tour-scans" type="application/json">${JSON.stringify(scans)}</script>`] : []),
+    ...(opts.detail?.length ? [`<script id="tour-detail" type="application/json">${JSON.stringify(opts.detail.map(({ glb: bytes, ...tile }) => ({ ...tile, glb: Buffer.from(bytes).toString('base64') })))}</script>`] : []),
     ...(Object.keys(objects).length > 0 ? [`<script id="tour-objects" type="application/json">${JSON.stringify(objects).replace(/</g, '\\u003c')}</script>`] : []),
+    // F-188: the scene's code, wrapped so it reaches nothing outside its own build.
+    ...(opts.sceneCode ? [`<script>${wrapSceneCode(opts.sceneCode)}</script>`] : []),
     `<script>${safeInline(opts.bundleJs)}</script>`,
+    // F-182: last, so the walkthrough starts while the sounds are still arriving.
+    ...(opts.sounds ? [`<script id="tour-sounds" type="application/json">${JSON.stringify(Object.fromEntries(Object.entries(opts.sounds).map(([name, takes]) => [name, takes.map(b64)])))}</script>`] : []),
     '</body>',
     '</html>',
     '',

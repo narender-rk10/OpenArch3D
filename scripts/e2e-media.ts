@@ -39,7 +39,6 @@ const ctx: ToolContext = {
   artifacts,
   jobs,
   signingKey: 'k'.repeat(32),
-  editorUrl: '',
   tourBundle: () => (tourBundle ??= buildBundle()),
   media,
   onOutput: async (output) => {

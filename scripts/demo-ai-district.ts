@@ -27,7 +27,6 @@ const server = createMcpServer({
   artifacts: new ArtifactStore(join(work, 'artifacts'), 'http://localhost:9', 'demo-key'),
   jobs: new JobQueue(),
   signingKey: 'demo-key',
-  editorUrl: 'http://localhost:9/editor',
   tourBundle: async () => 'void 0;',
   llmFor: () => llm,
   log: () => undefined,

@@ -11,7 +11,7 @@
   "scripts": {
     "build": "turbo run build",
     "test": "vitest run",
-    "lint": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/studio/web/tsconfig.json && tsc --noEmit -p apps/pascal-editor/tsconfig.json && eslint .",
+    "lint": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p apps/studio/web/tsconfig.json && eslint .",
     "build:fixtures": "tsx --conditions=workspace-source scripts/build-fixtures.ts --check",
     "update:fixtures": "tsx --conditions=workspace-source scripts/build-fixtures.ts --write",
     "rename": "tsx scripts/rename.ts",
@@ -23,10 +23,8 @@
     "studio": "tsx --env-file-if-exists=.env --conditions=workspace-source scripts/studio.ts",
     "e2e:studio": "tsx --conditions=workspace-source scripts/e2e-studio.ts",
     "e2e:media": "tsx --conditions=workspace-source scripts/e2e-media.ts",
-    "cli": "tsx --env-file-if-exists=.env --conditions=workspace-source packages/cli/src/main.ts",
-    "e2e:pascal": "tsx --conditions=workspace-source scripts/e2e-pascal.ts",
-    "setup:openhouse": "tsx --conditions=workspace-source scripts/setup-openhouse.ts",
-    "video:openhouse": "tsx --conditions=workspace-source scripts/openhouse-video.ts"
+    "e2e:scene": "tsx --conditions=workspace-source scripts/e2e-scene.ts",
+    "cli": "tsx --env-file-if-exists=.env --conditions=workspace-source packages/cli/src/main.ts"
   },
   "devDependencies": {
     "@hono/node-server": "2.1.6",
@@ -34,9 +32,11 @@
     "@openarch3d/assets": "workspace:*",
     "@openarch3d/compiler-2d": "workspace:*",
     "@openarch3d/compiler-3d": "workspace:*",
+    "@openarch3d/compiler-ifc": "workspace:*",
     "@openarch3d/compiler-pdf": "workspace:*",
     "@openarch3d/db": "workspace:*",
     "@openarch3d/media": "workspace:*",
+    "@openarch3d/orchestrator": "workspace:*",
     "@openarch3d/render-client": "workspace:*",
     "@openarch3d/cli": "workspace:*",
     "@openarch3d/mcp-router": "workspace:*",
@@ -52,8 +52,6 @@
     "turbo": "2.11.10",
     "typescript": "6.0.3",
     "typescript-eslint": "8.72.1",
-    "vitest": "5.1.0",
-    "@openarch3d/pascal-bridge": "workspace:*",
-    "@openarch3d/openhouse": "workspace:*"
+    "vitest": "5.1.0"
   }
 }
