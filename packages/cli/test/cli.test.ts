@@ -23,7 +23,7 @@ function harness() {
 /** A fixture with one door made far too narrow, which is a lint error. */
 function brokenSpec(): string {
   const spec = JSON.parse(readFileSync(FIXTURE, 'utf8'));
-  const door = spec.levels[0].openings.find((opening: { kind: string }) => opening.kind === 'door');
+  const door = spec.buildings[0].levels[0].openings.find((opening: { kind: string }) => opening.kind === 'door');
   door.width = 0.4;
   const path = join(dir, 'broken.json');
   writeFileSync(path, JSON.stringify(spec));
@@ -104,7 +104,7 @@ describe('F-110 command line', () => {
 
   it('solves a spec that has rooms but no walls yet', async () => {
     const spec = JSON.parse(readFileSync(FIXTURE, 'utf8'));
-    for (const level of spec.levels) Object.assign(level, { walls: [], rooms: [], openings: [] });
+    for (const level of spec.buildings[0].levels) Object.assign(level, { walls: [], rooms: [], openings: [] });
     const path = join(dir, 'draft.json');
     writeFileSync(path, JSON.stringify(spec));
     const { io } = harness();

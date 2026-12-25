@@ -1,6 +1,6 @@
 import { FONT_FAMILY, fontFaces } from './fonts.js';
 
-export type MarketingFormat = 'flyer' | 'brochure' | 'social-square' | 'social-story';
+export type MarketingFormat = 'flyer' | 'brochure' | 'social-square' | 'social-story' | 'infographic';
 export type MarketingLanguage = 'en' | 'hi' | 'mr';
 export type MarketingAudience = 'builder' | 'architect' | 'homeowner';
 export type MarketingStyle = 'modern' | 'warm' | 'luxury' | 'minimal';
@@ -41,6 +41,10 @@ export interface MarketingFacts {
   netAreaM2: number;
   rooms: { label: string; areaM2: number }[];
   plans: { name: string; svg: string }[];
+  /** F-198: real places from the imported map and how far they are, in metres. Only from map data. */
+  places?: { name: string; metres: number }[];
+  /** F-198: layouts of the same rooms that were compared, the chosen one first. */
+  options?: { label: string; svg: string; areaM2: number; chosen: boolean }[];
 }
 
 export interface MarketingImages {
@@ -431,15 +435,96 @@ export function copyProblems(copy: MarketingCopy, facts: MarketingFacts): string
   return [...new Set(problems)];
 }
 
+/**
+ * A price the user wrote, as a number in its own currency, or null when it cannot be read for sure:
+ * "₹1.2 Cr", "85 lakh", "EUR 450,000", "$1.5M". @deterministic
+ */
+export function parsePrice(text: string | undefined): { amount: number; currency: string } | null {
+  if (!text) return null;
+  const match = /^\s*([^\d\s.,]{0,4})\s*(\d[\d,]*(?:\.\d+)?)\s*(k|m|mn|million|l|lac|lakh|lakhs|cr|crore|crores)?\s*([A-Za-z]{3})?\s*$/i.exec(text.replace(/\s+/g, ' '));
+  if (!match) return null;
+  const scale: Record<string, number> = { k: 1e3, m: 1e6, mn: 1e6, million: 1e6, l: 1e5, lac: 1e5, lakh: 1e5, lakhs: 1e5, cr: 1e7, crore: 1e7, crores: 1e7 };
+  const amount = Number(match[2]!.replace(/,/g, '')) * (match[3] ? scale[match[3].toLowerCase()]! : 1);
+  const currency = (match[1] || match[4] || '').trim();
+  return Number.isFinite(amount) && amount > 0 && currency ? { amount, currency } : null;
+}
+
+/** Icons for features, by what the words name. Plain line shapes in the text colour. */
+const ICONS: [RegExp, string][] = [
+  [/pool|swim/i, '<path d="M2 15c2 0 2-1.5 4-1.5S8 15 10 15s2-1.5 4-1.5 2 1.5 4 1.5M2 19c2 0 2-1.5 4-1.5S8 19 10 19s2-1.5 4-1.5 2 1.5 4 1.5M7 12V4h6v8"/>'],
+  [/garden|lawn|green|tree/i, '<path d="M11 21v-7M11 14c-4 0-6-3-6-6a6 6 0 0 1 12 0c0 3-2 6-6 6Z"/>'],
+  [/parking|garage|\bcar/i, '<path d="M4 15l2-6h10l2 6M4 15h14v3H4zM7 18v2M15 18v2"/>'],
+  [/gym|fitness/i, '<path d="M3 11h16M5 8v6M17 8v6M7 9v4M15 9v4"/>'],
+  [/balcon|terrace|deck/i, '<path d="M3 12h16M5 12v7M9 12v7M13 12v7M17 12v7M3 19h16M6 4h10v8H6z"/>'],
+  [/lift|elevator/i, '<path d="M5 3h12v18H5zM9 9l2-2 2 2M9 15l2 2 2-2"/>'],
+  [/secur|cctv|gated|guard/i, '<path d="M11 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/>'],
+  [/light|sun|bright|window/i, '<circle cx="11" cy="11" r="4"/><path d="M11 2v2M11 18v2M2 11h2M18 11h2"/>'],
+];
+const iconFor = (text: string) => `<svg class="icon" viewBox="0 0 22 22" aria-hidden="true">${ICONS.find(([pattern]) => pattern.test(text))?.[1] ?? '<path d="M5 11.5l4 4 8-9"/>'}</svg>`;
+const PIN = '<svg class="icon" viewBox="0 0 22 22" aria-hidden="true"><path d="M11 20s6-5.5 6-10a6 6 0 0 0-12 0c0 4.5 6 10 6 10Z"/><circle cx="11" cy="10" r="2"/></svg>';
+
+/** F-198: one portrait infographic (1080 x 1350) from the plan's own numbers, never an invented one. */
+function infographic(copy: MarketingCopy, facts: MarketingFacts, words: Words): string {
+  const headline = copy.headline || facts.title;
+  const plan = facts.plans[0];
+  const rooms = [...facts.rooms].sort((a, b) => b.areaM2 - a.areaM2).slice(0, 8);
+  const most = Math.max(1, ...rooms.map((r) => r.areaM2));
+  const price = parsePrice(copy.price);
+  const perM2 = price && facts.netAreaM2 > 0 ? `${price.currency} ${Math.round(price.amount / facts.netAreaM2).toLocaleString('en-US')} / m²` : '';
+  const features = (copy.highlights ?? []).slice(0, 6);
+  const places = (facts.places ?? []).slice(0, 5);
+  const options = (facts.options ?? []).slice(0, 3);
+  const distance = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`);
+  // One series, so one colour and no legend: each bar carries its own name and value.
+  const bars = rooms
+    .map((room) => `<div class="bar-row"><span class="bar-name">${esc(room.label)}</span><span class="bar-track"><span class="bar" style="width:${Math.max(3, (room.areaM2 / most) * 100).toFixed(1)}%"></span></span><span class="bar-value">${esc(Math.round(room.areaM2 * 10) / 10)} m²</span></div>`)
+    .join('');
+  const tiles: [string | number, string][] = [
+    [formatArea(facts.netAreaM2).split(' · ')[0]!, words.area],
+    ...(facts.bedrooms > 0 ? [[facts.bedrooms, facts.bedrooms === 1 ? words.bedroom : words.bedrooms] as [number, string]] : []),
+    ...(facts.bathrooms > 0 ? [[facts.bathrooms, facts.bathrooms === 1 ? words.bathroom : words.bathrooms] as [number, string]] : []),
+    ...(perM2 ? [[perM2, `${words.price} / m²`] as [string, string]] : copy.price ? [[copy.price, words.price] as [string, string]] : [[facts.levels, words.floors] as [number, string]]),
+  ];
+  return page(
+    copy,
+    `html,body{width:1080px;height:1350px;overflow:hidden}
+.sheet{width:1080px;height:1350px;background:var(--paper);color:var(--ink);padding:56px 60px 36px;display:flex;flex-direction:column;gap:28px}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:30px}.place{font-size:24px;font-weight:600;color:var(--accent)}h1{font-size:58px;line-height:1.08;font-weight:700;margin-top:6px}.tag{font-size:26px;color:var(--muted);margin-top:8px}
+.brand{font-size:24px}.brand-logo{max-height:60px;max-width:220px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}.tile{border:2px solid var(--line);border-radius:14px;padding:18px 20px}.tile b{display:block;font-size:36px;line-height:1.15;white-space:nowrap}.tile b.long{font-size:26px}.tile span{font-size:20px;color:var(--muted)}
+.main{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;gap:34px}
+h2{font-size:20px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:14px}.gap{margin-top:24px}
+.plan{height:430px;background:#fff;border:2px solid var(--line);border-radius:14px;padding:12px}
+.bar-row{display:grid;grid-template-columns:190px 1fr 110px;align-items:center;gap:14px;margin:0 0 14px}.bar-name{font-size:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bar-track{height:14px;border-left:2px solid var(--line)}.bar{display:block;height:14px;background:var(--accent);border-radius:0 4px 4px 0}.bar-value{font-size:21px;text-align:right}
+.list{margin:0;padding:0;list-style:none}.list li{display:flex;align-items:center;gap:14px;font-size:23px;padding:9px 0;border-bottom:1.5px solid var(--line)}.list li:last-child{border-bottom:0}.far{margin-left:auto;color:var(--muted)}
+.icon{width:30px;height:30px;flex:none;fill:none;stroke:var(--ink);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.options{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.option{border:2px solid var(--line);border-radius:12px;padding:8px;font-size:19px}.option.chosen{border-color:var(--accent)}.mini{height:130px}.mini svg{width:100%;height:100%}
+.who{display:flex;gap:28px;font-size:22px}.legal{font-size:15px;line-height:1.35;color:var(--muted)}`,
+    `<div class="sheet">
+      <div class="head"><div>${place(copy)}<h1>${esc(headline)}</h1>${copy.tagline ? `<p class="tag">${esc(copy.tagline)}</p>` : ''}</div>${brand(copy)}</div>
+      <div class="tiles">${tiles.slice(0, 4).map(([value, label]) => `<div class="tile"><b${String(value).length > 9 ? ' class="long"' : ''}>${esc(value)}</b><span>${esc(label)}</span></div>`).join('')}</div>
+      <div class="main">
+        <div>${plan ? `<h2>${esc(words.plan)}</h2><div class="plan">${plan.svg}</div>` : ''}${options.length > 1 ? `<h2 class="gap">Layouts compared</h2><div class="options">${options.map((o) => `<div class="option${o.chosen ? ' chosen' : ''}"><div class="mini">${o.svg}</div><b>${esc(o.label)}</b>${o.chosen ? ' · chosen' : ''} · ${esc(Math.round(o.areaM2))} m²</div>`).join('')}</div>` : ''}</div>
+        <div><h2>${esc(words.rooms)}</h2>${bars}${features.length ? `<h2 class="gap">Features</h2><ul class="list">${features.map((f) => `<li>${iconFor(f)}<span>${esc(f)}</span></li>`).join('')}</ul>` : ''}${places.length ? `<h2 class="gap">Nearby</h2><ul class="list">${places.map((p) => `<li>${PIN}<span>${esc(p.name)}</span><span class="far">${esc(distance(p.metres))}</span></li>`).join('')}</ul>` : ''}</div>
+      </div>
+      ${contactLines(copy).length ? `<div class="who">${contactLines(copy).map((line) => `<span>${esc(line)}</span>`).join('')}</div>` : ''}
+      <p class="legal">${copy.registrationNo ? `<b>${esc(words.registration)}: ${esc(copy.registrationNo)}.</b> ` : ''}${esc(words.planNotice)}${places.length ? ' Distances are in a straight line, from OpenStreetMap.' : ''}</p>
+    </div>`,
+    headline,
+  );
+}
+
 /** Build one marketing piece as a self-contained page, with every user string escaped. @deterministic */
 export function marketingHtml(format: MarketingFormat, copy: MarketingCopy, facts: MarketingFacts, images: MarketingImages): string {
   const words = WORDS[copy.language ?? 'en'];
   if (format === 'flyer') return flyer(copy, facts, images, words);
   if (format === 'brochure') return brochure(copy, facts, images, words);
+  if (format === 'infographic') return infographic(copy, facts, words);
   return social(copy, facts, images, words, format === 'social-story');
 }
 
-export const SOCIAL_SIZE: Record<'social-square' | 'social-story', [number, number]> = {
+export const SOCIAL_SIZE: Record<'social-square' | 'social-story' | 'infographic', [number, number]> = {
+  infographic: [1080, 1350],
   'social-square': [1080, 1080],
   'social-story': [1080, 1920],
 };

@@ -1,0 +1,195 @@
+/* F-211: the engineering steps. Tokens only, so both themes work. */
+.eng {
+  display: grid;
+  gap: 16px;
+}
+.eng h3 {
+  margin: 0 0 8px;
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: 1.1rem;
+}
+.eng-settings {
+  padding: 4px 16px;
+}
+.eng-settings > summary,
+.eng-rates > summary {
+  cursor: pointer;
+  font-weight: 600;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.eng-form {
+  display: grid;
+  gap: 14px;
+  padding-top: 8px;
+}
+.eng-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr));
+  gap: 12px 16px;
+  margin: 0;
+}
+.eng-values dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.eng-values dd {
+  margin: 0;
+}
+.eng-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+.eng-rates {
+  padding: 8px 14px;
+  background: var(--sunken);
+}
+.eng-frame .me-props .eng-summary {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0;
+  margin: 12px 0;
+}
+.eng-frame .eng-summary > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.eng-frame .eng-summary dt {
+  color: var(--muted);
+}
+.eng-frame .eng-summary dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.eng-section {
+  display: grid;
+  gap: 4px;
+}
+.eng-count {
+  margin-left: 6px;
+  padding: 1px 10px;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.eng-count.bad {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.eng-count.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.eng-count.good {
+  background: var(--good-soft);
+  color: var(--good);
+}
+.eng-findings {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.eng-finding {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.eng-tag {
+  flex: none;
+  min-width: 52px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--sunken);
+  color: var(--muted);
+}
+.eng-finding.fail .eng-tag {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+.eng-finding.warn .eng-tag {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.eng-finding.pass .eng-tag {
+  background: var(--good-soft);
+  color: var(--good);
+}
+.eng td.verdict {
+  font-weight: 600;
+}
+.eng td.verdict.fail {
+  color: var(--bad);
+}
+.eng td.verdict.pass {
+  color: var(--good);
+}
+.eng td.verdict.check {
+  color: var(--warn);
+}
+.eng-assume {
+  margin: 0;
+  padding-left: 1.2em;
+  color: var(--muted);
+  font-size: 14px;
+  display: grid;
+  gap: 4px;
+}
+/* F-254: the reports in the frame of Pipes & wiring. */
+.eng .eng-opening {
+  height: max(540px, calc(100dvh - 230px));
+}
+.eng-frame .me-body {
+  grid-template-columns: 224px minmax(0, 1fr) 280px;
+}
+.eng-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+  border-radius: 50%;
+}
+.eng-frame .me-plan {
+  padding: 12px;
+  /* The drawing is on white paper in both themes. */
+  background: #fff;
+}
+.eng-plan,
+.eng-plan svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* The key stands beside the drawing; a downloaded one carries its own. */
+.eng-plan [data-key] {
+  display: none;
+}
+.eng-plan .picked {
+  stroke: #c2571a;
+  stroke-width: 0.1;
+}
+@container (max-width: 860px) {
+  .eng-frame .me-body {
+    display: flex;
+  }
+}

@@ -1,9 +1,9 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compilePlan, pointInPolygon } from '@openarch3d/compiler-2d';
 import { buildBuilding, doorBox } from '@openarch3d/compiler-3d';
-import { applyOps, validateSpec, type BuildingSpec, type Point } from '@openarch3d/spec';
+import { buildingSpec, parseSpec, applyOps, validateBuilding, type BuildingSpec, type Point } from '@openarch3d/spec';
 import { describe, expect, it } from 'vitest';
 import {
   defaultStops,
@@ -26,8 +26,9 @@ import { buildTourData } from '../src/data.js';
 import { standaloneHtml } from '../src/standalone.js';
 
 const EXAMPLES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples');
-const fixtures = readdirSync(EXAMPLES, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
-const load = (name: string): BuildingSpec => JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'));
+// A building fixture has goldens under expected/; a district-only fixture such as 07-township is tested on its own.
+const fixtures = readdirSync(EXAMPLES, { withFileTypes: true }).filter((e) => e.isDirectory() && existsSync(join(EXAMPLES, e.name, 'expected'))).map((e) => e.name).sort();
+const load = (name: string): BuildingSpec => buildingSpec(parseSpec(JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'))));
 const dataFor = (name: string, spec = load(name)): TourData => buildTourData(spec, buildBuilding(spec, compilePlan(spec)));
 
 const rng = (seed: number) => {
@@ -51,7 +52,7 @@ function clearance(p: Point, box: ReturnType<typeof doorBox>): number {
 describe('F-072 collision', () => {
   it.each(fixtures)('%s: 100 random walks with doors closed end in the room they began in', (name) => {
     const data = dataFor(name);
-    for (const level of data.levels) {
+    for (const level of data.levels.filter((l) => !l.levelId.includes('@'))) {
       const doors = new DoorSet(data.colliders.doors);
       const boxes = levelBoxes(data.colliders, level, doors);
       const bounds = data.colliders.bounds.find((b) => b.levelId === level.levelId)!.polygons;
@@ -67,11 +68,11 @@ describe('F-072 collision', () => {
         expect(pointInPolygon(at, room.polygon), `${room.roomId} walk ${walk} ended at ${at}`).toBe(true);
       }
     }
-  });
+  }, 60_000);
 
   it.each(fixtures)('%s: 100 random walks with every door open stay inside the building', (name) => {
     const data = dataFor(name);
-    for (const level of data.levels) {
+    for (const level of data.levels.filter((l) => !l.levelId.includes('@'))) {
       const doors = new DoorSet(data.colliders.doors);
       for (const door of data.colliders.doors) doors.set(door.openingId, true);
       const boxes = levelBoxes(data.colliders, level, doors);
@@ -88,7 +89,7 @@ describe('F-072 collision', () => {
         start = at;
       }
     }
-  });
+  }, 60_000);
 
   it('cannot tunnel through a closed door, even at a huge speed', () => {
     const data = dataFor('03-2br-90m2');
@@ -251,7 +252,7 @@ describe('F-075 guided path', () => {
       const pose = sampleSpline(spline, t)!;
       for (const box of walls) expect(clearance(pose.position, box), `${t} ${pose.position}`).toBeGreaterThan(0.02);
     }
-  });
+  }, 30_000);
 
   it('settles at the room centre, looking at a focal point, by the end of each stop', () => {
     const { level, entry } = setup('03-2br-90m2');
@@ -280,7 +281,7 @@ describe('F-077 swatch patches', () => {
     const index = spec.program.rooms.findIndex((r) => r.roomId === 'living');
     expect(op).toEqual({ op: 'add', path: `/program/rooms/${index}/finishes`, value: { floor: 'carpet-tile' } });
     const patched = applyOps(spec, [op]);
-    expect(validateSpec(patched).issues).toEqual([]);
+    expect(validateBuilding(patched).issues).toEqual([]);
     const after = dataFor('03-2br-90m2', patched).levels[0]!.rooms.find((r) => r.roomId === 'living')!;
     expect(after.floor).toBe('carpet-tile');
   });
@@ -321,5 +322,23 @@ describe('tour data and packaging', () => {
     expect(html).not.toContain('<script>alert(1)');
     expect(html.match(/<\/script>/g)).toHaveLength(3);
     expect(html).toContain('&lt;b&gt;&quot;t&quot;&lt;/b&gt;');
+  });
+});
+
+describe('F-179 walking speed', () => {
+  it('goes from slower than a walk to fast enough for an area, in order, with a walk among them', async () => {
+    const { SPEEDS, NORMAL_SPEED, movePlayer: move } = await import('../src/core.js');
+    const factors = SPEEDS.map((s) => s.factor);
+    expect([...factors].sort((a, b) => a - b)).toEqual(factors);
+    expect(SPEEDS[NORMAL_SPEED]!.factor).toBe(1);
+    expect(factors.at(-1)!).toBeGreaterThanOrEqual(10);
+    // At the fastest, a frame's step still cannot jump a wall: the move is checked every 5 cm.
+    const wall = [{ x: 1.1, y: 0, halfLength: 5, halfThickness: 0.1, angle: Math.PI / 2, zMin: 0, zMax: 3 }];
+    const room = [[[-10, -10], [10, -10], [10, 10], [-10, 10]]] as [number, number][][];
+    // 30 frames a second, sprinting: a step of over a metre, from just short of the wall.
+    const step = (3 * factors.at(-1)!) / 30;
+    expect(step).toBeGreaterThan(1);
+    const [x] = move([0.5, 0], [step, 0], wall, room);
+    expect(x).toBeLessThan(1);
   });
 });

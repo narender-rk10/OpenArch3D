@@ -1,12 +1,14 @@
 import { finishesFor, materialFor, type Material } from '@openarch3d/assets';
 import type { Layout2D } from '@openarch3d/compiler-2d';
-import { SpecError, segmentLength, type BuildingSpec, type Opening, type Point, type Wall } from '@openarch3d/spec';
+import { SpecError, segmentLength, storeyCount, type BuildingSpec, type Opening, type Point, type Wall } from '@openarch3d/spec';
 import Module from 'manifold-3d';
-import { doorGeometry } from '@openarch3d/compiler-2d';
+import { doorGeometry, openingSides, pointInPolygon, storeyLayouts } from '@openarch3d/compiler-2d';
+import { balconyModel, doorFrame, openedSlab, opensInto, outsideFace, stairGuard, stairModel, windowFrame } from './details.js';
+import { stairClimbs, type StairClimb, type StairStorey } from './stair.js';
 
 const wasm = await Module();
 wasm.setup();
-const { Manifold } = wasm;
+const { Manifold, CrossSection } = wasm;
 
 export type SceneGroup = 'walls' | 'openings' | 'floors' | 'ceilings' | 'furniture' | 'fixtures';
 
@@ -41,6 +43,8 @@ export interface SceneGraph {
   layouts: Layout2D[];
   /** Footprints of solid furniture, for walkthrough collisions. */
   furniture?: FurnitureBox[];
+  /** F-255: the stairs that can be walked from one storey to the next. */
+  climbs?: StairClimb[];
 }
 
 export interface FurnitureBox {
@@ -57,6 +61,36 @@ export interface FurnitureBox {
 const DOOR_THICKNESS = 0.04;
 const GLASS_THICKNESS = 0.012;
 const SLAB = 0.05;
+/** The slab edge that shows on the facade at each floor, and how far it stands proud. */
+const BAND = 0.2;
+const BAND_PROUD = 0.04;
+const BAND_INSET = 0.08;
+const ROOF = 0.2;
+const PARAPET = 0.9;
+const PARAPET_THICKNESS = 0.15;
+const PLINTH = 0.45;
+const PLINTH_PROUD = 0.1;
+
+/** A ring following the outside of a footprint, from `outward` past it to `inward` inside it. */
+function ring(footprint: Point[][], outward: number, inward: number, height: number): InstanceType<typeof Manifold> | null {
+  const shape = new CrossSection(footprint as [number, number][][], 'NonZero');
+  const outer = shape.offset(outward, 'Miter');
+  const inner = shape.offset(-inward, 'Miter');
+  const band = outer.subtract(inner);
+  const solid = band.isEmpty() ? null : Manifold.extrude(band, height);
+  for (const item of [shape, outer, inner, band]) item.delete();
+  return solid;
+}
+
+/** A slab over a whole footprint, standing `outward` past it. */
+function slab(footprint: Point[][], outward: number, height: number): InstanceType<typeof Manifold> | null {
+  const shape = new CrossSection(footprint as [number, number][][], 'NonZero');
+  const outer = shape.offset(outward, 'Miter');
+  const solid = outer.isEmpty() ? null : Manifold.extrude(outer, height);
+  shape.delete();
+  outer.delete();
+  return solid;
+}
 
 const snap = (value: number) => {
   const rounded = Math.round(value * 1e5) / 1e5;
@@ -201,13 +235,16 @@ export function buildScene(spec: BuildingSpec, layout: Layout2D): SceneGraph {
       throw new SpecError('EXPORT_FAILED', `Wall "${wallId}" is not manifold: ${check.badEdges} bad edges.`, { retryable: false });
     }
     const colors = spec.decor?.wallColors?.[wallId];
-    const paintOf = (color: string | undefined) => (color ? `paint-${color.toLowerCase()}` : 'paint-white');
-    if ((colors?.a ?? '').toLowerCase() === (colors?.b ?? '').toLowerCase()) {
-      add({ id: `wall:${wallId}`, group: 'walls', material: paintOf(colors?.a), mesh, specRef: `wall:${wallId}`, stats });
+    // The outside face of an exterior wall is rendered, unless someone has painted it.
+    const outside = outsideFace(wall, layout.footprint);
+    const finishOf = (color: string | undefined, face: 'a' | 'b') => (color ? `paint-${color.toLowerCase()}` : outside === face ? 'plaster-facade' : 'paint-white');
+    const [faceA, faceB] = [finishOf(colors?.a, 'a'), finishOf(colors?.b, 'b')];
+    if (faceA === faceB) {
+      add({ id: `wall:${wallId}`, group: 'walls', material: faceA, mesh, specRef: `wall:${wallId}`, stats });
     } else {
       const parts = splitWallFaces(mesh, wall);
-      add({ id: `wall:${wallId}`, group: 'walls', material: paintOf(colors?.a), mesh: parts.a, specRef: `wall:${wallId}`, stats });
-      add({ id: `wall:${wallId}:b`, group: 'walls', material: paintOf(colors?.b), mesh: parts.b, specRef: `wall:${wallId}` });
+      add({ id: `wall:${wallId}`, group: 'walls', material: faceA, mesh: parts.a, specRef: `wall:${wallId}`, stats });
+      add({ id: `wall:${wallId}:b`, group: 'walls', material: faceB, mesh: parts.b, specRef: `wall:${wallId}` });
     }
   }
 
@@ -221,10 +258,22 @@ export function buildScene(spec: BuildingSpec, layout: Layout2D): SceneGraph {
       const closed = [door.closedEnd[0] - door.hinge[0], door.closedEnd[1] - door.hinge[1]] as const;
       const open = [door.openEnd[0] - door.hinge[0], door.openEnd[1] - door.hinge[1]] as const;
       const turnsCounterClockwise = closed[0] * open[1] - closed[1] * open[0] > 0;
+      const lift = opensInto(opening, wall, layout, 'lift');
+      const length = segmentLength(wall.start, wall.end);
+      const [ux, uy] = [(wall.end[0] - wall.start[0]) / length, (wall.end[1] - wall.start[1]) / length];
+      add({
+        id: `frame:${opening.openingId}`,
+        group: 'openings',
+        material: lift ? 'steel-lift' : 'door-frame',
+        mesh: doorFrame(opening, wall),
+        translation: toWorld(wall.start[0] + ux * opening.offset, wall.start[1] + uy * opening.offset, elevation),
+        rotationY: Math.atan2(uy, ux),
+        specRef,
+      });
       add({
         id: `door:${opening.openingId}`,
         group: 'openings',
-        material: 'door-timber',
+        material: lift ? 'steel-lift' : 'door-timber',
         mesh: boxMesh([0, 0, -DOOR_THICKNESS / 2], [opening.width, opening.height, DOOR_THICKNESS / 2]),
         translation: toWorld(door.hinge[0], door.hinge[1], elevation),
         rotationY: Math.atan2(closed[1], closed[0]),
@@ -236,18 +285,20 @@ export function buildScene(spec: BuildingSpec, layout: Layout2D): SceneGraph {
       const ux = (wall.end[0] - wall.start[0]) / length;
       const uy = (wall.end[1] - wall.start[1]) / length;
       const sill = opening.sillHeight ?? 0;
+      const place = { translation: toWorld(wall.start[0] + ux * opening.offset, wall.start[1] + uy * opening.offset, elevation + sill), rotationY: Math.atan2(uy, ux), specRef };
       add({
         id: `window:${opening.openingId}`,
         group: 'openings',
         material: 'glass',
         mesh: boxMesh([0, 0, -GLASS_THICKNESS / 2], [opening.width, opening.height, GLASS_THICKNESS / 2]),
-        translation: toWorld(wall.start[0] + ux * opening.offset, wall.start[1] + uy * opening.offset, elevation + sill),
-        rotationY: Math.atan2(uy, ux),
-        specRef,
+        ...place,
       });
+      add({ id: `frame:${opening.openingId}`, group: 'openings', material: 'aluminium-frame', mesh: windowFrame(opening), ...place });
     }
   }
 
+  // A stair climbs only to a floor above.
+  const levelAbove = storeyCount(level) > 1 || spec.levels.some((other) => Math.abs(other.elevation - (level.elevation + level.height)) < 0.05);
   for (const room of layout.rooms) {
     const finish = finishesFor(room.type, spec.program.rooms.find((p) => p.roomId === room.roomId)?.finishes);
     const polygons = [room.polygon as [number, number][]];
@@ -260,9 +311,8 @@ export function buildScene(spec: BuildingSpec, layout: Layout2D): SceneGraph {
       specRef: `room:${room.roomId}`,
     });
     floor.delete();
-    // With a level above, stay under its floor slab, or that slab shows through as the ceiling.
-    const hasLevelAbove = spec.levels.some((other) => other.elevation > level.elevation + 1e-6);
-    const ceiling = Manifold.extrude(polygons, SLAB).translate([0, 0, hasLevelAbove ? level.height - SLAB * 2 - 0.005 : level.height]);
+    // Every storey has a floor slab or a roof above. Stay under it, or it shows through as the ceiling.
+    const ceiling = Manifold.extrude(polygons, SLAB).translate([0, 0, level.height - SLAB * 2 - 0.005]);
     add({
       id: `ceiling:${room.roomId}`,
       group: 'ceilings',
@@ -271,44 +321,160 @@ export function buildScene(spec: BuildingSpec, layout: Layout2D): SceneGraph {
       specRef: `room:${room.roomId}`,
     });
     ceiling.delete();
+
+    // A stair you could climb, up to the floor above.
+    if (room.type === 'stair' && levelAbove) {
+      const doors = layout.openings.flatMap((opening) => {
+        const wall = walls.get(opening.wallId);
+        if (!wall || opening.kind !== 'door' || !opensInto(opening, wall, layout, 'stair')) return [];
+        return [openingSides(opening, wall).center];
+      });
+      const model = stairModel(room, level.height, doors, elevation);
+      if (model) {
+        add({ id: `stair:${room.roomId}`, group: 'fixtures', material: 'granite-tread', mesh: model.treads, specRef: `room:${room.roomId}` });
+        add({ id: `stair:${room.roomId}:rail`, group: 'fixtures', material: 'steel-rail', mesh: model.rails, specRef: `room:${room.roomId}` });
+      }
+    }
+  }
+
+  for (const balcony of layout.balconies ?? []) {
+    const model = balconyModel(balcony.polygon, elevation);
+    const specRef = `balcony:${balcony.balconyId}`;
+    add({ id: `balcony:${balcony.balconyId}`, group: 'walls', material: 'concrete-band', mesh: model.slab, specRef });
+    add({ id: `balcony:${balcony.balconyId}:deck`, group: 'floors', material: 'porcelain-tile', mesh: model.deck, specRef });
+    add({ id: `balcony:${balcony.balconyId}:glass`, group: 'fixtures', material: 'glass-balustrade', mesh: model.glass, specRef });
+    add({ id: `balcony:${balcony.balconyId}:rail`, group: 'fixtures', material: 'steel-rail', mesh: model.rail, specRef });
+  }
+
+  // The slab edge between this storey and the one below shows as a band on the facade.
+  const ground = Math.min(...spec.levels.map((other) => other.elevation));
+  const band = level.elevation > ground + 1e-6 ? ring(layout.footprint, BAND_PROUD, BAND_INSET, BAND) : null;
+  if (band) {
+    const lowered = band.translate([0, 0, -BAND]);
+    add({ id: `band:${levelId}`, group: 'walls', material: 'concrete-band', mesh: extractMesh(lowered, elevation), specRef: `level:${levelId}` });
+    lowered.delete();
+    band.delete();
   }
   return scene;
 }
 
-/** Build every level into one scene. @deterministic */
-export function buildBuilding(spec: BuildingSpec, layouts: Layout2D[]): SceneGraph {
-  const scene: SceneGraph = { specId: spec.specId, nodes: [], materials: {}, layouts };
-  for (const layout of layouts) {
-    const level = buildScene(spec, layout);
-    scene.nodes.push(...level.nodes);
-    Object.assign(scene.materials, level.materials);
-  }
-  return scene;
+/** The roof and parapet over the top storey, and the plinth under the lowest. */
+function envelope(scene: SceneGraph, bottom: Layout2D, top: Layout2D): void {
+  const add = (id: string, material: string, solid: InstanceType<typeof Manifold> | null, levelId: string, z: number) => {
+    if (!solid) return;
+    requireMaterial(scene, material);
+    scene.nodes.push({ id, group: 'walls', levelId, material, mesh: extractMesh(solid, z), translation: [0, 0, 0], rotationY: 0, specRef: `level:${levelId}` });
+    solid.delete();
+  };
+  const roofAt = top.level.elevation + top.level.height - SLAB;
+  add(`roof:${top.level.levelId}`, 'concrete-band', slab(top.footprint, BAND_PROUD, ROOF + SLAB), top.level.levelId, roofAt);
+  add(`parapet:${top.level.levelId}`, 'plaster-facade', ring(top.footprint, BAND_PROUD, PARAPET_THICKNESS, PARAPET), top.level.levelId, roofAt + ROOF + SLAB);
+  add(`plinth:${bottom.level.levelId}`, 'stone-plinth', ring(bottom.footprint, PLINTH_PROUD, BAND_INSET, PLINTH), bottom.level.levelId, bottom.level.elevation - PLINTH);
+}
+
+/** A storey's stair rooms, with the doors into them. */
+function stairStorey(layout: Layout2D): StairStorey {
+  const walls = new Map(layout.level.walls.map((wall) => [wall.wallId, wall]));
+  return {
+    levelId: layout.level.levelId,
+    elevation: layout.level.elevation,
+    height: layout.level.height,
+    stairs: layout.rooms
+      .filter((room) => room.type === 'stair')
+      .map((room) => ({
+        roomId: room.roomId,
+        polygon: room.polygon as Point[],
+        doors: layout.openings.flatMap((opening) => {
+          const wall = walls.get(opening.wallId);
+          if (!wall || opening.kind !== 'door') return [];
+          const { left, right, center } = openingSides(opening, wall);
+          const inner = [left, right].find((p) => pointInPolygon(p, room.polygon));
+          if (!inner) return [];
+          const away = Math.hypot(inner[0] - center[0], inner[1] - center[1]);
+          const step = wall.thickness / 2 + 0.3;
+          return [{ at: center as Point, inside: [center[0] + ((inner[0] - center[0]) / away) * step, center[1] + ((inner[1] - center[1]) / away) * step] as Point }];
+        }),
+      })),
+  };
 }
 
 /**
- * Apply material picks, keyed `<roomId>.floor`, `<roomId>.ceiling` or `<wallId>.wall`. Each key
- * changes exactly one node. Returns a new scene.
- * @throws SpecError ASSET_NOT_FOUND for an unknown material, SPEC_INVALID for an unknown key
+ * F-255: make the stairs ones a person can walk. Each keeps one facing up the building, the floor and ceiling over it
+ * are cut open, and a rail guards the opening on the top floor. Storeys of a repeated level still share their meshes.
+ */
+function openStairs(scene: SceneGraph, all: readonly Layout2D[]): void {
+  const { climbs, frames } = stairClimbs(all.map(stairStorey));
+  if (climbs.length === 0) return;
+  scene.climbs = climbs;
+  const nodes = new Map(scene.nodes.map((node) => [`${node.levelId}|${node.id}`, node]));
+  const layouts = new Map(all.map((layout) => [layout.level.levelId, layout]));
+  const made = new Map<string, MeshData>();
+  /** A new mesh in place of a node's, made once for each shape and height it is drawn at. */
+  const swap = (levelId: string, id: string, shape: string, build: (elevation: number) => MeshData) => {
+    const node = nodes.get(`${levelId}|${id}`);
+    if (!node) return;
+    const elevation = Math.round((layouts.get(levelId)!.level.elevation - node.translation[1]) * 1e6) / 1e6;
+    const key = `${id.split('@')[0]}|${shape}|${elevation}`;
+    if (!made.has(key)) made.set(key, build(elevation));
+    node.mesh = made.get(key)!;
+  };
+  for (const [key, frame] of frames) {
+    const [levelId, roomId] = key.split('|') as [string, string];
+    const layout = layouts.get(levelId)!;
+    const facing = { startLow: frame.startLow, sideLow: frame.sideLow };
+    const model = (elevation: number) => stairModel({ polygon: layout.rooms.find((room) => room.roomId === roomId)!.polygon as Point[] }, layout.level.height, [], elevation, facing)!;
+    const shape = `${facing.startLow}${facing.sideLow}`;
+    const [bare, suffix] = [roomId.split('@')[0]!, roomId.includes('@') ? `@${roomId.split('@')[1]}` : ''];
+    swap(levelId, `stair:${roomId}`, shape, (elevation) => model(elevation).treads);
+    swap(levelId, `stair:${bare}:rail${suffix}`, shape, (elevation) => model(elevation).rails);
+  }
+  for (const climb of climbs) {
+    const below = layouts.get(climb.lowerLevelId)!.level;
+    const shape = `open${climb.over}`;
+    swap(climb.upperLevelId, `floor:${climb.upperRoomId}`, shape, (elevation) => openedSlab(climb, elevation - SLAB, elevation));
+    swap(climb.lowerLevelId, `ceiling:${climb.lowerRoomId}`, shape, (elevation) => openedSlab(climb, elevation + below.height - SLAB * 2 - 0.005, elevation + below.height - SLAB - 0.005));
+    if (climb.goesOn) continue;
+    requireMaterial(scene, 'steel-rail');
+    scene.nodes.push({ id: `guard:${climb.upperRoomId}`, group: 'fixtures', levelId: climb.upperLevelId, material: 'steel-rail', mesh: stairGuard(climb, climb.base + climb.frame.height), translation: [0, 0, 0], rotationY: 0, specRef: `room:${climb.upperRoomId}` });
+  }
+}
+
+/**
+ * Build every storey into one scene. A repeated level is built once (F-154); each copy above it
+ * reuses the same meshes, raised, so a GLB stores the geometry once and places it per storey.
  * @deterministic
  */
-export function assignMaterials(scene: SceneGraph, picks: Record<string, string>): SceneGraph {
-  const prefix = { floor: 'floor', ceiling: 'ceiling', wall: 'wall' } as const;
-  const next: SceneGraph = { ...scene, nodes: scene.nodes.map((node) => ({ ...node })), materials: { ...scene.materials } };
-  for (const key of Object.keys(picks).sort()) {
-    const split = key.lastIndexOf('.');
-    const surface = key.slice(split + 1) as keyof typeof prefix;
-    const nodeId = `${prefix[surface]}:${key.slice(0, split)}`;
-    const node = next.nodes.find((candidate) => candidate.id === nodeId);
-    if (!prefix[surface] || !node) {
-      throw new SpecError('SPEC_INVALID', `No surface "${key}" in this scene.`, {
-        hint: 'Keys look like "living.floor", "living.ceiling" or "wall-south.wall".',
-      });
+export function buildBuilding(spec: BuildingSpec, layouts: Layout2D[]): SceneGraph {
+  const all = storeyLayouts(layouts);
+  const scene: SceneGraph = { specId: spec.specId, nodes: [], materials: {}, layouts: all };
+  const built = new Map<string, SceneNode[]>();
+  const topElevation = Math.max(...all.map((layout) => layout.level.elevation));
+  for (const layout of all) {
+    const copy = layout.copyOf;
+    if (copy) {
+      const suffix = `@${copy.storey}`;
+      // The top storey has no floor above to climb to.
+      const last = layout.level.elevation >= topElevation - 1e-6;
+      for (const node of built.get(copy.levelId)!) {
+        if (last && node.id.startsWith('stair:')) continue;
+        scene.nodes.push({
+          ...node,
+          id: `${node.id}${suffix}`,
+          specRef: `${node.specRef}${suffix}`,
+          levelId: layout.level.levelId,
+          translation: [node.translation[0], Math.round((node.translation[1] + copy.rise) * 1e6) / 1e6, node.translation[2]],
+        });
+      }
+      continue;
     }
-    next.materials[picks[key]!] ??= materialFor(picks[key]!);
-    node.material = picks[key]!;
+    const level = buildScene(spec, layout);
+    built.set(layout.level.levelId, level.nodes);
+    scene.nodes.push(...level.nodes);
+    Object.assign(scene.materials, level.materials);
   }
-  return next;
+  if (all.length > 1) openStairs(scene, all);
+  if (all.length > 0) envelope(scene, all[0]!, all.reduce((high, layout) => (layout.level.elevation > high.level.elevation ? layout : high)));
+  return scene;
 }
 
 export interface SceneStats {

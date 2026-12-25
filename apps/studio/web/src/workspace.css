@@ -1,0 +1,565 @@
+/* F-208: the project workspace: a top bar, a ribbon of disciplines and their tools, the assistant in a
+   side panel that folds away, and the step filling the rest. */
+
+.project.project {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.project.project > .topbar {
+  min-height: 48px;
+  padding: 6px 12px;
+  gap: 10px;
+}
+
+.topbar .back {
+  padding-inline: 10px;
+}
+
+.topbar-title {
+  min-width: 0;
+  max-width: 46ch;
+  overflow: hidden;
+  font-weight: 600;
+  /* F-216: the page heading of every project tab, styled as the bar text it was. */
+  margin: 0;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The "⋯" menu. */
+.menu {
+  position: relative;
+}
+
+.menu > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.menu-list {
+  position: absolute;
+  z-index: 30;
+  right: 0;
+  top: calc(100% + 6px);
+  display: grid;
+  min-width: 180px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.menu-list > a,
+.menu-list > button {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+/* F-223: icon buttons in the top bar, 40 px square for touch. */
+.top-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 8px;
+}
+.top-icon svg,
+.icon-label svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.icon-label {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+}
+.topbar .danger-text {
+  color: var(--bad);
+}
+
+.menu-list > a:hover,
+.menu-list > button:hover {
+  background: var(--sunken);
+}
+
+.danger-text {
+  color: var(--bad) !important;
+}
+
+/* The ribbon. */
+.ribbon {
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.ribbon-tabs {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  padding: 0 10px;
+  scrollbar-width: thin;
+}
+
+.ribbon-tab {
+  min-height: 38px;
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ribbon-tab:hover {
+  color: var(--ink);
+}
+
+.ribbon-tab[aria-selected='true'] {
+  border-bottom-color: var(--accent);
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.ribbon-commands {
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  padding: 6px 6px 4px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  scrollbar-width: thin;
+}
+
+.ribbon-group {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px;
+  border-right: 1px solid var(--line);
+}
+
+.ribbon-group:last-child {
+  border-right: 0;
+}
+
+.ribbon-group-tools {
+  display: flex;
+  gap: 4px;
+}
+
+.ribbon-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ribbon-tool:hover {
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+.ribbon-tool[aria-pressed='true'] {
+  border-color: var(--line);
+  background: var(--accent-soft);
+  font-weight: 650;
+}
+
+.ribbon-tool:focus-visible,
+.ribbon-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ribbon-caption {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+/* The workspace: the assistant beside the step. */
+.project.project > .workspace {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+  min-height: 0;
+}
+
+.project.project > .workspace.chat-closed {
+  grid-template-columns: 36px minmax(0, 1fr);
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.side > .chat {
+  flex: 1;
+  min-height: 0;
+  border-right: 0;
+}
+
+.side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px 6px 14px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.icon-button {
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.icon-button:hover {
+  border-color: var(--line);
+  background: var(--sunken);
+}
+
+.side-rail {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.side-rail:hover {
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.side-rail-label {
+  writing-mode: vertical-rl;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+/* The step fills what is left, and never scrolls sideways as a whole: wide things scroll inside themselves. */
+.project.project .panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.project.project .tab-body {
+  flex: 1;
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 16px 20px;
+}
+
+.project.project .tab-body.full {
+  padding: 0;
+  overflow: hidden;
+}
+
+.project.project .tab-body > .stack,
+.project.project .tab-body .stack {
+  max-width: 1280px;
+  min-width: 0;
+}
+
+.project.project .tab-body .card {
+  min-width: 0;
+}
+
+.svc-bar {
+  flex-wrap: wrap;
+}
+
+.svc-editor {
+  min-width: 0;
+}
+
+.svc-editor > svg {
+  max-width: 100%;
+  height: auto;
+}
+
+@media (max-width: 900px) {
+  .project.project > .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Folded, the rail stays: it is how the assistant is opened. Open, it covers the step. */
+  .project.project > .workspace:not(.chat-closed) .side {
+    position: fixed;
+    z-index: 40;
+    inset: 96px 0 0 0;
+    display: flex;
+  }
+}
+
+/* The assistant in its narrower panel: the model picker on its own line, the conversation filling the
+   panel, and the message box shrinking so the buttons stay inside. */
+.side > .chat {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.side > .chat > .messages {
+  flex: 1;
+  min-height: 0;
+}
+
+.side .model-picker.compact {
+  display: block;
+  padding: 8px 12px 0;
+}
+
+.side .model-chip {
+  display: flex;
+  width: 100%;
+  max-width: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  text-align: left;
+}
+
+.side .model-chip:hover {
+  background: var(--sunken);
+}
+
+/* The model list opens inside the panel, as wide as the panel, and scrolls on its own. */
+.side .model-picker.compact .model-card {
+  position: static;
+  width: auto;
+  max-height: min(52vh, 340px);
+  margin-top: 8px;
+  padding: 12px;
+}
+
+.side .model-picker {
+  flex: none;
+}
+
+.side .model-card h2 {
+  margin: 0 0 6px;
+  font-size: 1rem;
+}
+
+.side .model-row {
+  grid-template-columns: 1fr;
+  gap: 4px;
+}
+
+/* The message on its own full-width line, the buttons on the line under it. */
+.side .chat-form {
+  display: grid;
+  grid-template-columns: 36px 36px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  padding: 10px 12px 12px;
+}
+
+.side .chat-form > textarea {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 76px;
+  resize: none;
+  overflow-y: auto;
+}
+
+.side .chat-form > button:not([type="submit"]) {
+  width: 36px;
+  height: 36px;
+  padding-inline: 0;
+}
+
+.side .chat-form > button[type="submit"],
+.side .chat-form > button:not([type]) {
+  grid-column: 4;
+  min-width: 72px;
+  height: 36px;
+  border-radius: 999px;
+}
+
+/* F-209: repairs found by looking at every step at 1360 px and 390 px. */
+
+/* The services designer: its rows sit close together and wrap, and the buttons keep their shape. */
+.services .section-row {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 14px 0 0;
+}
+
+.services .section-row .button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.services .section-row .spacer {
+  flex: 1 1 24px;
+}
+
+/* A phone: nothing wider than the screen. The brand shows its mark only, the back button its arrow,
+   and the top bar's pieces shrink instead of pushing each other off the edge. */
+@media (max-width: 640px) {
+  .topbar {
+    min-width: 0;
+    padding-inline: 10px;
+    gap: 6px;
+  }
+
+  .brand-name,
+  .back-label,
+  .icon-label-text,
+  .topbar-email {
+    display: none;
+  }
+
+  .topbar .model-picker {
+    min-width: 0;
+  }
+
+  .topbar .model-chip {
+    max-width: 150px;
+    padding-inline: 10px;
+  }
+
+  .project.project > .topbar .theme-switch {
+    display: none;
+  }
+
+  .topbar-title {
+    flex: 1 1 0;
+    max-width: none;
+  }
+
+  .topbar .menu-list {
+    right: 0;
+    max-width: calc(100vw - 20px);
+  }
+
+  .ribbon,
+  .ribbon-tabs,
+  .ribbon-commands {
+    max-width: 100vw;
+  }
+
+  .ribbon-tabs {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .project.project > .workspace:not(.chat-closed) .side {
+    inset: 48px 0 0 0;
+  }
+}
+
+/* A section title that opens a card does not need the page-section gap above it. */
+.card > .section-title:first-child {
+  margin-top: 0;
+}
+
+/* The model chip gives way to its neighbours and shortens its name with an ellipsis. */
+.model-chip {
+  min-width: 0;
+}
+
+.model-chip > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar .model-picker {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  /* The home bar wraps: the model chip takes a line of its own under the brand and the buttons. */
+  .topbar:not(.project > .topbar) {
+    flex-wrap: wrap;
+  }
+
+  .topbar:not(.project > .topbar) .model-picker {
+    order: 9;
+    flex: 1 0 100%;
+  }
+
+  .topbar .model-chip {
+    max-width: 100%;
+  }
+
+  .topbar .theme-switch button {
+    padding-inline: 8px;
+  }
+}

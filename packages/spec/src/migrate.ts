@@ -1,11 +1,12 @@
 import { SPEC_VERSION } from './constants.js';
 import { SpecError } from './contracts.js';
+import { migrateV1 } from './project.js';
 
 export type Migration = (spec: any) => any;
 export type MigrationTable = Record<string, Migration>;
 
-/** One entry per schema step, keyed `from->to`. Empty until the schema first evolves past 1.0. */
-export const MIGRATIONS: MigrationTable = {};
+/** One entry per schema step, keyed `from->to`. */
+export const MIGRATIONS: MigrationTable = { '1.0->2.0': migrateV1 };
 
 function parseVersion(version: unknown): [number, number] {
   const match = typeof version === 'string' ? /^(\d+)\.(\d+)$/.exec(version) : null;

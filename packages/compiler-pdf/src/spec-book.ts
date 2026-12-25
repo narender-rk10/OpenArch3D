@@ -1,5 +1,5 @@
 import type { Layout2D } from '@openarch3d/compiler-2d';
-import type { BuildingSpec } from '@openarch3d/spec';
+import { levelTitle, type BuildingSpec } from '@openarch3d/spec';
 import { Doc, drawTable, MUTED, needsDevanagari, RULE, type Column, type Sheet } from './draw.js';
 import {
   doorSchedule,
@@ -55,7 +55,7 @@ export async function buildSpecBook(spec: BuildingSpec, layouts: Layout2D[], opt
     return { sheet: end.sheet, y: end.y + 5 };
   };
   const levelHeading = (at: { sheet: Sheet; y: number }, layout: Layout2D) =>
-    layouts.length > 1 ? heading(at, layout.level.name, 3.8) : at;
+    layouts.length > 1 ? heading(at, levelTitle(layout.level), 3.8) : at;
 
   let at = heading(page(), 'Door schedule');
   for (const layout of layouts) {

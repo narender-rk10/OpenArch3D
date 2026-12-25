@@ -1,0 +1,1 @@
+{"name":"@openarch3d/compiler-cad","version":"0.0.0","private":true,"type":"module","exports":{".":{"workspace-source":"./src/index.ts","types":"./dist/index.d.ts","default":"./dist/index.js"}},"files":["dist"],"scripts":{"build":"tsc -p tsconfig.build.json"},"dependencies":{"@openarch3d/compiler-2d":"workspace:*","@openarch3d/spec":"workspace:*","tsdraft":"0.9.0"}}

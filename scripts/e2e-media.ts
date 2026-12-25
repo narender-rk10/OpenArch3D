@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createMediaEngine } from '@openarch3d/media';
 import { ArtifactStore, callTool, FileSpecStore, JobQueue, NoLlm, type ToolContext } from '@openarch3d/mcp-router';
-import { parseSpec } from '@openarch3d/spec';
+import { buildingSpec, parseSpec } from '@openarch3d/spec';
 import { buildBundle, buildRecorderBundle } from './build-tour.js';
 
 const outDir = process.argv[2] ?? mkdtempSync(join(tmpdir(), 'media-out-'));
@@ -39,7 +39,6 @@ const ctx: ToolContext = {
   artifacts,
   jobs,
   signingKey: 'k'.repeat(32),
-  editorUrl: '',
   tourBundle: () => (tourBundle ??= buildBundle()),
   media,
   onOutput: async (output) => {
@@ -49,7 +48,7 @@ const ctx: ToolContext = {
   log: () => undefined,
 };
 
-const fixture = (name: string) => parseSpec(JSON.parse(readFileSync(join('examples', name, 'spec.json'), 'utf8')));
+const fixture = (name: string) => buildingSpec(parseSpec(JSON.parse(readFileSync(join('examples', name, 'spec.json'), 'utf8'))));
 
 let lastResult: { manifestUrl?: string } = {};
 

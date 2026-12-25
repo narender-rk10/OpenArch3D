@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { areaSchedule, compilePlan, dimension, renderLevelSVG, toDXF } from '@openarch3d/compiler-2d';
 import { buildBuilding, exportGLB, extractColliders, sceneStats } from '@openarch3d/compiler-3d';
 import { buildDrawingSet } from '@openarch3d/compiler-pdf';
-import { canonicalJson, serializeSpec, validateSpec, type BuildingSpec } from '@openarch3d/spec';
+import { buildingSpecs, canonicalJson, serializeSpec, validateSpec, type BuildingSpec } from '@openarch3d/spec';
 import { lintPlan } from '@openarch3d/validate';
 
 const EXAMPLES = join(dirname(fileURLToPath(import.meta.url)), '..', 'examples');
@@ -76,7 +76,8 @@ const fail = (message: string) => {
   console.error(`  ✗ ${message}`);
 };
 
-for (const name of readdirSync(EXAMPLES, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
+// Building fixtures only: a district-only fixture such as 07-township has no building goldens yet.
+for (const name of readdirSync(EXAMPLES, { withFileTypes: true }).filter((e) => e.isDirectory() && existsSync(join(EXAMPLES, e.name, 'expected'))).map((e) => e.name).sort()) {
   console.log(name);
   const specText = readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8');
   const result = validateSpec(JSON.parse(specText));
@@ -86,7 +87,13 @@ for (const name of readdirSync(EXAMPLES, { withFileTypes: true }).filter((e) => 
   }
   if (serializeSpec(result.spec) !== specText) fail('spec.json is not in canonical form');
 
-  const artifacts = await compile(result.spec);
+  // One building keeps the plain names; with more, each building's files go in its own folder.
+  const views = buildingSpecs(result.spec);
+  const artifacts: Record<string, string | Uint8Array> = {};
+  for (const view of views) {
+    const prefix = views.length === 1 ? '' : `${view.building!.buildingId}/`;
+    for (const [file, content] of Object.entries(await compile(view))) artifacts[`${prefix}${file}`] = content;
+  }
   const expectedDir = join(EXAMPLES, name, 'expected');
   if (mode === '--write') {
     rmSync(expectedDir, { recursive: true, force: true });

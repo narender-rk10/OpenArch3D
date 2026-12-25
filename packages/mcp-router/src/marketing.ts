@@ -3,8 +3,7 @@ import { area, areaSchedule, compilePlan, PAPER_MM, planFrame, renderSVG, type L
 import { placeFurniture } from '@openarch3d/compiler-3d';
 import { accentOf, copyProblems, cropPlanSvg, factLines, isSafeImage, marketingHtml, SOCIAL_SIZE, WORDS, type AdLevel, type AdOptions, type MarketingCopy, type MarketingFacts, type MarketingFormat, type MarketingImages, type MarketingLanguage, type MediaEngine, type PhotoRequest } from '@openarch3d/media';
 import { SpecError, type BuildingSpec } from '@openarch3d/spec';
-import { z } from 'zod';
-import { completeJson, type ImageLlm, type Llm } from './llm.js';
+import { type ImageLlm } from './llm.js';
 import type { SpecRecord } from './store.js';
 
 /** The part of an A3 sheet a level's drawing fills, with room for its dimension chains. */
@@ -70,12 +69,17 @@ const dataUrl = (jpeg: Uint8Array) => `data:image/jpeg;base64,${Buffer.from(jpeg
 /** Build one marketing file, in a format ready to download. */
 export async function renderMarketing(
   media: MediaEngine,
-  opts: { format: MarketingFormat; copy: MarketingCopy; spec: BuildingSpec; layouts: Layout2D[]; title: string; tourHtml: string; pictures?: StoredPicture[] },
+  opts: { format: MarketingFormat; copy: MarketingCopy; spec: BuildingSpec; layouts: Layout2D[]; title: string; tourHtml: string; pictures?: StoredPicture[]; extra?: Pick<MarketingFacts, 'places' | 'options'> },
 ): Promise<{ name: string; bytes: Uint8Array }> {
   const { format, copy, spec, layouts, title, tourHtml, pictures = [] } = opts;
-  const facts = marketingFacts(spec, layouts, title);
+  const facts = { ...marketingFacts(spec, layouts, title), ...opts.extra };
   const problems = copyProblems(copy, facts);
   if (problems.length > 0) throw new SpecError('SPEC_INVALID', problems.join(' '), { hint: 'Correct the wording in the Marketing tab, so the advert matches the plan.' });
+  // F-198: an infographic is drawn from the plan's numbers alone, so it needs no pictures.
+  if (format === 'infographic') {
+    const [width, height] = SOCIAL_SIZE.infographic;
+    return { name: 'infographic.png', bytes: await media.png(marketingHtml(format, copy, facts, { rooms: [] }), width, height) };
+  }
   const portrait = format === 'social-story';
   const size = portrait ? { width: 1080, height: 1920 } : { width: 1600, height: 1000 };
   const chosen = pictures.map((picture) => ({ label: picture.label, dataUrl: picture.dataUrl }));
@@ -141,9 +145,9 @@ export function adText(copy: MarketingCopy, facts: MarketingFacts, title: string
 export const adLevels = (layouts: Layout2D[]): AdLevel[] =>
   layouts.map((layout) => ({ levelId: layout.level.levelId, rooms: layout.rooms.map((room) => ({ roomId: room.roomId, type: room.type, label: room.label, areaM2: area(room.polygon) })) }));
 
-/** A picture the user kept for adverts: made by AI from this plan, or uploaded and used as it is. */
+/** A picture the user kept for adverts: made by AI from this plan, a path-traced photo of the model, or uploaded and used as it is. */
 export interface StoredPicture {
-  source: 'ai' | 'upload';
+  source: 'ai' | 'upload' | 'photo';
   label: string;
   dataUrl: string;
 }
@@ -170,7 +174,7 @@ export function picturePrompt(label: string, copy: Pick<MarketingCopy, 'style' |
   ].join(' ');
 }
 
-const ROOM_TYPES_FOR_PICTURES = new Set(['living', 'kitchen', 'bedroom', 'dining', 'study', 'office', 'reception', 'meeting', 'bathroom']);
+const ROOM_TYPES_FOR_PICTURES =new Set(['living', 'kitchen', 'bedroom', 'dining', 'study', 'office', 'reception', 'meeting', 'bathroom']);
 
 /** Make realistic pictures of the main rooms, each with the 3D view it came from, so they can be compared. */
 export async function makePictures(
@@ -194,45 +198,4 @@ export async function makePictures(
   }
   if (made.length === 0) throw new SpecError('RENDER_FAILED', 'The image model could not make any pictures.', { hint: 'Try again shortly, or upload your own pictures.', retryable: true });
   return { made, failed };
-}
-
-const DraftSchema = z.object({
-  headline: z.string().max(120),
-  tagline: z.string().max(200),
-  description: z.string().max(800),
-  highlights: z.array(z.string().max(120)).max(6),
-});
-
-const LANGUAGE_NAMES = { en: 'English', hi: 'Hindi', mr: 'Marathi' } as const;
-const AUDIENCE_NOTES: Record<NonNullable<MarketingCopy['audience']>, string> = {
-  builder: 'A builder or seller advertising this home to buyers.',
-  architect: 'An architect presenting this design to clients and for their portfolio. Measured, professional, no sales language.',
-  homeowner: 'A homeowner sharing the design of their own future home with family. Warm and personal, no sales language.',
-};
-
-/** Write advert words from the business brief and the plan's facts, and refuse any that contradict the plan. */
-export async function draftCopy(llm: Llm, brief: MarketingCopy, spec: BuildingSpec, layouts: Layout2D[], title: string): Promise<z.infer<typeof DraftSchema>> {
-  const facts = marketingFacts(spec, layouts, title);
-  const known = {
-    bedrooms: facts.bedrooms,
-    bathrooms: facts.bathrooms,
-    floors: facts.levels,
-    totalAreaM2: Math.round(facts.netAreaM2),
-    rooms: facts.rooms.map((room) => ({ name: room.label, areaM2: Math.round(room.areaM2 * 10) / 10 })),
-  };
-  const system = `You write short, honest property advertising in ${LANGUAGE_NAMES[brief.language ?? 'en']}. ${AUDIENCE_NOTES[brief.audience ?? 'builder']}
-Use only the facts given. Never invent a price, view, school, transport link, return on investment or award. Do not claim a Vastu or code compliance. Mention the location only as given. Keep numbers exactly as given.`;
-  const user = JSON.stringify({
-    plan: known,
-    business: { name: brief.businessName, location: brief.location, buyer: brief.targetBuyer, goal: brief.goal, mood: brief.style },
-    write: 'A headline of at most 8 words, a tagline of at most 12 words, a description of at most 2 sentences, and 3 to 5 highlights of at most 8 words each.',
-  });
-  let request = user;
-  for (let attempt = 0; ; attempt++) {
-    const draft = await completeJson(llm, DraftSchema, { system, user: request });
-    const problems = copyProblems(draft, facts);
-    if (problems.length === 0) return draft;
-    if (attempt >= 1) throw new SpecError('SPEC_INVALID', 'The words written did not match the plan.', { hint: 'Try again, or write them yourself.', retryable: true });
-    request = `${user}\nYour last answer was wrong: ${problems.join(' ')} Correct it.`;
-  }
 }

@@ -23,9 +23,9 @@ pnpm build:fixtures   # recompile examples/ and fail on drift from the goldens
 pnpm update:fixtures  # regenerate goldens after an intended output change
 pnpm tour <fixture>   # write dist/tours/<fixture>.html, a walkthrough you can open directly
 pnpm e2e:tour         # drive tours in headless Chrome (set CHROME_PATH if it is not found)
-pnpm e2e:studio [dir] # use the built web app in Chrome, with screenshots in dir
+pnpm e2e:studio [dir] # use the built web app in Chrome, with screenshots in dir (E2E_SKIP_WORLD=1 for a quicker run)
 pnpm e2e:media [dir]  # make real videos and marketing files, kept in dir
-pnpm e2e:pascal [dir] # open a plan in the Pascal editor in Chrome and save an edit
+pnpm e2e:scene [dir]  # write, check and walk a three.js scene in software-rendered Chrome
 pnpm cli <command>    # the command line: init, build, export, tour, serve, lint
 ```
 
@@ -39,15 +39,17 @@ pnpm studio              # http://127.0.0.1:3200
 
 This keeps data in `.data/` and needs no database server. Viewing and exporting work right away.
 
-Reading a new requirement needs a model. With Docker running, copy `.env.example` to `.env`, add a
-`GEMINI_API_KEY`, and run `docker compose up -d litellm`. Then set these in your shell before `pnpm studio`,
-because it does not read `.env` itself:
+Reading a new requirement needs an AI model. Every provider is reached through one program on your own
+machine, [LiteLLM](https://docs.litellm.ai):
 
 ```
-OPENARCH3D_LLM_BASE_URL=http://localhost:4000/v1
-OPENARCH3D_LLM_API_KEY=<your LITELLM_MASTER_KEY>
-OPENARCH3D_SIGNING_KEY=<any long random string, so file links survive a restart>
+cp .env.example .env     # add a signing key; the AI providers' keys are set in the studio, under Settings
+pnpm litellm:install     # once; needs uv (https://docs.astral.sh/uv), and about 700 MB of disk
+pnpm studio              # starts LiteLLM too; the models appear within a minute
 ```
+
+Each key you add turns on that provider, and the studio lists its models live, so new ones appear by
+themselves. No model is named in the code.
 
 To use a Postgres server, run `docker compose up -d postgres` and set `OPENARCH3D_DATABASE_URL`.
 
@@ -57,12 +59,10 @@ rest of the app still works, and those features say what is missing.
 
 ## Run the MCP server
 
-The router reaches a model through a [LiteLLM](https://docs.litellm.ai) proxy. Gemini is the default,
-and `deploy/litellm.config.yaml` is the only place that names it.
+The router reaches a model through the same LiteLLM. `pnpm studio` starts it; without the studio, run
+`pnpm litellm` in another window.
 
 ```
-cp .env.example .env     # add GEMINI_API_KEY, and a master key used for both key settings
-docker compose up -d     # start LiteLLM on localhost:4000
 pnpm mcp:smoke           # run a whole conversation against the real router
 pnpm mcp                 # serve MCP over stdio, for a local client
 pnpm mcp --http          # serve MCP at /mcp, which requires OPENARCH3D_API_TOKEN
@@ -73,21 +73,6 @@ pnpm mcp --http          # serve MCP at /mcp, which requires OPENARCH3D_API_TOKE
 To connect a local MCP client, run `pnpm mcp` from this folder as its command. Tools that need no model
 (`compile_plan`, `build_3d`, `export_pdf`, `create_tour` and others) work with no LLM set up.
 
-## Photo-real films (openhouse-3d)
-
-[openhouse-3d](https://github.com/yunfanye/openhouse-3d) renders a walkthrough film in Blender with Cycles. It needs
-[Blender 5.2](https://www.blender.org/download/) and Python 3.9 or later.
-
-```
-pnpm setup:openhouse                                   # clone it into .tools/openhouse-3d and install its venv
-pnpm video:openhouse 03-2br-90m2 --quality preview     # a fast Workbench check of the camera path
-pnpm video:openhouse 03-2br-90m2                       # draft: 960x540 with Cycles (the default)
-pnpm video:openhouse 03-2br-90m2 --quality final --device OPTIX
-```
-
-The film is written to `dist/videos/`. Set `BLENDER_PATH` if Blender is not in its usual place. See
-`docs/decisions.md` for how a spec becomes an openhouse-3d house.
-
 ## Layout
 
 - `packages/spec`: the IR, validation, migration and diffing (F-001 to F-004), and the shared job and error contracts
@@ -95,18 +80,17 @@ The film is written to `dist/videos/`. Set `BLENDER_PATH` if Blender is not in i
 - `packages/validate`: the lint engine, rules and code profiles (F-020 to F-026)
 - `packages/compiler-pdf`: schedules, costs, and the drawing set, deck and spec book (F-030 to F-034)
 - `packages/solver`: turns a room program into walls and openings, and checks hand edits (F-017, F-147, F-148)
-- `packages/assets`: the catalog, finish data and asset cache (F-050, F-051)
+- `packages/assets`: the catalog, finish data, asset cache and the furniture library at `/items` (F-050, F-051; the library is MIT, see `LICENSES/scene-packages.txt`)
 - `packages/compiler-3d`: scene, CSG cutouts, GLB, materials, colliders and furniture models (F-040 to F-045, F-146)
 - `packages/tour`: the first-person walkthrough (F-070 to F-077)
 - `apps/studio`: the web app: React UI in `web/`, Hono backend in `server/` (F-120, F-140)
-- `apps/pascal-editor`: the Pascal 3D editor as its own page at `/editor` (F-080)
-- `packages/pascal-bridge`: translates and merges between specs and Pascal scenes (F-080, F-082)
 - `packages/render-client`: render jobs, the Blender provider and preview verdicts (F-060, F-061, F-063)
 - `packages/cli`: the command line (F-110)
 - `packages/db`: Postgres schema, row-level security, accounts, projects and chat (F-141)
 - `packages/media`: headless Chrome for MP4 videos and templates, pictures, marketing PDFs and images (F-062, F-144, F-145)
-- `packages/mcp-router`: the 16 MCP tools, the agent loop, the LLM layer, signed links (F-081, F-090 to F-101, F-133, F-142, F-143)
-- `deploy/`: the LiteLLM gateway config
+- `packages/mcp-router`: the MCP tools, the agent loop, the LLM layer, signed links (F-090 to F-101, F-133, F-142, F-143), and the orchestrator's server side (F-194 to F-196)
+- `packages/orchestrator`: one brief of any scope, from a room to a city, built part by part: router, planner, runner with a model-call budget, style bible, picture critic and stitcher (F-194 to F-196)
+- `packages/compiler-ifc`: the plan as an IFC4 BIM model for Revit, ArchiCAD and BlenderBIM
 - `examples/`: the five fixtures every compiler is tested against (F-005)
 - `scripts/`: the fixture harness and the rename codemod (F-130)
 - `docs/decisions.md`: calls made where the build sheet was silent or contradictory
@@ -114,8 +98,8 @@ The film is written to `dist/videos/`. Set `BLENDER_PATH` if Blender is not in i
 
 ## Status
 
-Done: the spec, the 2D compiler, lint, the PDFs, the layout solver, the catalog, the 3D compiler, the
-tour, the MCP router, the agent loop, the database, the web app, the plan editor, the Pascal editor, MP4 videos, marketing
+Done: the spec (v2: projects of several buildings, units and repeated levels), the 2D compiler, lint, the PDFs, the layout solver, the catalog, the 3D compiler, the
+tour, the MCP router, the agent loop, the database, the web app, the plan editor, MP4 videos, marketing
 files, share links, the command line and metrics. Realistic pictures are made by an image model through the gateway. Photo-real renders need Blender on the server (`OPENARCH3D_BLENDER_PATH`), and have not been run against real Blender. Not built: photo-real video, and S3 storage. Tool choice, writing and pictures have run through real LiteLLM against real Gemini. The product is planned for remote hosting on Postgres and
 S3-compatible storage; see `docs/decisions.md`.
 

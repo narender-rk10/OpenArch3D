@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
-import type { JobStore, SpecRecord, SpecStore } from '@openarch3d/mcp-router';
+import { KEEP_VERSIONS, ProjectSpecStore, projectHash, storedProject, versionLabel, versionName, type JobStore, type StoredProject, type VersionInfo } from '@openarch3d/mcp-router';
 import { newId, type Job } from '@openarch3d/spec';
 import pg from 'pg';
 
@@ -129,7 +129,60 @@ const MIGRATIONS: string[] = [
   CREATE POLICY org_isolation ON jobs USING (org_id = current_setting('app.org_id', true)) WITH CHECK (org_id = current_setting('app.org_id', true));
   GRANT SELECT, INSERT, UPDATE, DELETE ON jobs TO ${APP_ROLE};
   `,
+  `
+  -- F-178: earlier saves of each project, so any of the last few can be gone back to.
+  CREATE TABLE spec_versions (
+    org_id text NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+    spec_id text NOT NULL,
+    version int NOT NULL,
+    label text NOT NULL,
+    hash text NOT NULL,
+    spec jsonb NOT NULL,
+    furniture jsonb NOT NULL DEFAULT '{}',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (org_id, spec_id, version)
+  );
+  ALTER TABLE spec_versions ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE spec_versions FORCE ROW LEVEL SECURITY;
+  CREATE POLICY org_isolation ON spec_versions USING (org_id = current_setting('app.org_id', true)) WITH CHECK (org_id = current_setting('app.org_id', true));
+  GRANT SELECT, INSERT, UPDATE, DELETE ON spec_versions TO ${APP_ROLE};
+  `,
+  `
+  -- F-187: a version can be named, and a named one is kept for good.
+  ALTER TABLE spec_versions ADD COLUMN name text;
+  `,
+  `
+  -- F-191: a project has a link for a professional to review it, and another for buyers to walk it.
+  ALTER TABLE shares ADD COLUMN kind text NOT NULL DEFAULT 'review';
+  `,
+  `
+  -- F-192: what an account has chosen, such as which AI models answer it.
+  ALTER TABLE orgs ADD COLUMN settings jsonb NOT NULL DEFAULT '{}';
+  `,
+  `
+  -- F-209: what a project is made of, chosen by the person at the start: [{ type, name?, count? }].
+  ALTER TABLE projects ADD COLUMN types jsonb NOT NULL DEFAULT '[]';
+  `,
+  `
+  -- F-211: the settings of each engineering report of a project, by kind: { cost: {...}, solar: {...} }.
+  ALTER TABLE projects ADD COLUMN engineering jsonb NOT NULL DEFAULT '{}';
+  `,
+  `
+  -- F-226: the project's own wording of the AI's prompts, by prompt id: { interior: "...", chat: "..." }.
+  ALTER TABLE projects ADD COLUMN prompts jsonb NOT NULL DEFAULT '{}';
+  `,
 ];
+
+/** F-192: an account's choices. Every field is optional: unset means the server's default. */
+export interface OrgSettings {
+  /** The model that chats and picks tools. */
+  chatModel?: string;
+  /** The model that makes pictures. */
+  imageModel?: string;
+}
+
+/** F-191: who a share link is for: a professional reviewing the design, or buyers walking the home. */
+export type ShareKind = 'review' | 'buyers';
 
 interface Driver {
   transaction<T>(work: (query: Query) => Promise<T>): Promise<T>;
@@ -220,23 +273,69 @@ export class Database {
   }
 }
 
-/** Specs and their furniture, kept per organization. */
-export class PgSpecStore implements SpecStore {
-  constructor(private readonly db: Database) {}
-
-  async get(orgId: string, specId: string): Promise<SpecRecord | undefined> {
-    const rows = await this.db.asOrg(orgId, (query) => query<{ spec: SpecRecord['spec']; furniture: SpecRecord['furniture'] }>('SELECT spec, furniture FROM specs WHERE spec_id = $1', [specId]));
-    return rows[0];
+/** Specs and their furniture, kept per organization. A row holds a whole project (F-154). */
+export class PgSpecStore extends ProjectSpecStore {
+  constructor(private readonly db: Database) {
+    super();
   }
 
-  async put(orgId: string, record: SpecRecord): Promise<void> {
-    await this.db.asOrg(orgId, (query) =>
-      query(
+  async getProject(orgId: string, specId: string): Promise<StoredProject | undefined> {
+    const rows = await this.db.asOrg(orgId, (query) => query<{ spec: unknown; furniture: StoredProject['furniture'] }>('SELECT spec, furniture FROM specs WHERE spec_id = $1', [specId]));
+    return rows[0] ? storedProject(rows[0]) : undefined;
+  }
+
+  async putProject(orgId: string, record: StoredProject, note?: string): Promise<void> {
+    const specId = record.spec.specId;
+    const hash = projectHash(record);
+    await this.db.asOrg(orgId, async (query) => {
+      const previous = await query<{ spec: unknown; furniture: StoredProject['furniture'] }>('SELECT spec, furniture FROM specs WHERE spec_id = $1', [specId]);
+      await query(
         `INSERT INTO specs (org_id, spec_id, spec, furniture) VALUES ($1, $2, $3::jsonb, $4::jsonb)
          ON CONFLICT (org_id, spec_id) DO UPDATE SET spec = EXCLUDED.spec, furniture = EXCLUDED.furniture, updated_at = now()`,
-        [orgId, record.spec.specId, JSON.stringify(record.spec), JSON.stringify(record.furniture)],
-      ),
+        [orgId, specId, JSON.stringify(record.spec), JSON.stringify(record.furniture)],
+      );
+      // F-178: keep each save that changes something.
+      const latest = await query<{ version: number; hash: string }>('SELECT version, hash FROM spec_versions WHERE spec_id = $1 ORDER BY version DESC LIMIT 1', [specId]);
+      if (latest[0]?.hash === hash) return;
+      const version = (latest[0]?.version ?? 0) + 1;
+      const label = note ?? versionLabel(previous[0] ? storedProject(previous[0]) : undefined, record);
+      await query('INSERT INTO spec_versions (org_id, spec_id, version, label, hash, spec, furniture) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb)', [
+        orgId,
+        specId,
+        version,
+        label,
+        hash,
+        JSON.stringify(record.spec),
+        JSON.stringify(record.furniture),
+      ]);
+      // F-187: the newest unnamed versions are kept, and every named one.
+      await query(
+        `DELETE FROM spec_versions WHERE spec_id = $1 AND name IS NULL AND version NOT IN (
+           SELECT version FROM spec_versions WHERE spec_id = $1 AND name IS NULL ORDER BY version DESC LIMIT $2)`,
+        [specId, KEEP_VERSIONS],
+      );
+    });
+  }
+
+  async versions(orgId: string, specId: string): Promise<VersionInfo[]> {
+    const rows = await this.db.asOrg(orgId, (query) =>
+      query<{ version: number; label: string; name: string | null; created_at: Date | string }>('SELECT version, label, name, created_at FROM spec_versions WHERE spec_id = $1 ORDER BY version DESC', [specId]),
     );
+    return rows.map((row) => ({ version: row.version, label: row.label, at: new Date(row.created_at).toISOString(), ...(row.name ? { name: row.name } : {}) }));
+  }
+
+  async nameVersion(orgId: string, specId: string, version: number, name: string | null): Promise<boolean> {
+    if (!Number.isInteger(version) || version < 1) return false;
+    const rows = await this.db.asOrg(orgId, (query) => query<{ version: number }>('UPDATE spec_versions SET name = $3 WHERE spec_id = $1 AND version = $2 RETURNING version', [specId, version, versionName(name)]));
+    return rows.length > 0;
+  }
+
+  async readVersion(orgId: string, specId: string, version: number): Promise<StoredProject | undefined> {
+    if (!Number.isInteger(version) || version < 1) return undefined;
+    const rows = await this.db.asOrg(orgId, (query) =>
+      query<{ spec: unknown; furniture: StoredProject['furniture'] }>('SELECT spec, furniture FROM spec_versions WHERE spec_id = $1 AND version = $2', [specId, version]),
+    );
+    return rows[0] ? storedProject(rows[0]) : undefined;
   }
 }
 
@@ -260,10 +359,20 @@ export class PgJobStore implements JobStore {
   }
 }
 
+/** F-209: one part of a project, by catalogue type. A township can hold ten buildings and a power network. */
+export interface ProjectPart {
+  type: string;
+  name?: string;
+  count: number;
+}
+
 export interface Project {
   id: string;
   title: string;
   region: string;
+  types: ProjectPart[];
+  /** F-211: settings of each engineering report, by kind. */
+  engineering: Record<string, Record<string, unknown>>;
   specId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -272,14 +381,16 @@ export interface Project {
 export interface StoredMessage {
   id: string;
   role: 'user' | 'assistant';
-  content: { text: string; tools?: { name: string; ok: boolean; note?: string }[] };
+  /** `attachments` counts the pictures sent with a message; the pictures themselves are not kept. */
+  content: { text: string; tools?: { name: string; ok: boolean; note?: string }[]; attachments?: number };
   createdAt: string;
 }
 
 export interface StoredOutput {
   id: string;
   specId: string;
-  kind: 'video' | 'marketing' | 'picture';
+  /** A tour is a list of 360° pictures and the links between them (F-225), kept as one JSON file. */
+  kind: 'video' | 'marketing' | 'picture' | 'tour';
   format: string;
   relative: string;
   createdAt: string;
@@ -289,6 +400,8 @@ const toProject = (row: Record<string, any>): Project => ({
   id: row.id,
   title: row.title,
   region: row.region,
+  types: Array.isArray(row.types) ? row.types : [],
+  engineering: row.engineering && typeof row.engineering === 'object' && !Array.isArray(row.engineering) ? row.engineering : {},
   specId: row.spec_id ?? null,
   createdAt: new Date(row.created_at).toISOString(),
   updatedAt: new Date(row.updated_at).toISOString(),
@@ -311,10 +424,23 @@ export class Projects {
     return this.db.asOrg(orgId, async (query) => (await query('SELECT * FROM projects WHERE id = $1', [id])).map(toProject)[0]);
   }
 
-  create(orgId: string, title: string, region: string): Promise<Project> {
+  create(orgId: string, title: string, region: string, types: ProjectPart[] = []): Promise<Project> {
     return this.db.asOrg(orgId, async (query) =>
-      toProject((await query('INSERT INTO projects (id, org_id, title, region) VALUES ($1, $2, $3, $4) RETURNING *', [newId(), orgId, title, region]))[0]!),
+      toProject((await query('INSERT INTO projects (id, org_id, title, region, types) VALUES ($1, $2, $3, $4, $5::jsonb) RETURNING *', [newId(), orgId, title, region, JSON.stringify(types)]))[0]!),
     );
+  }
+
+  setTypes(orgId: string, id: string, types: ProjectPart[]): Promise<void> {
+    return this.db.asOrg(orgId, async (query) => {
+      await query('UPDATE projects SET types = $1::jsonb, updated_at = now() WHERE id = $2', [JSON.stringify(types), id]);
+    });
+  }
+
+  /** F-211: keep the settings of one engineering report. An empty object clears them. */
+  setEngineering(orgId: string, id: string, kind: string, options: Record<string, unknown>): Promise<void> {
+    return this.db.asOrg(orgId, async (query) => {
+      await query('UPDATE projects SET engineering = jsonb_set(engineering, ARRAY[$1::text], $2::jsonb, true), updated_at = now() WHERE id = $3', [kind, JSON.stringify(options), id]);
+    });
   }
 
   setSpec(orgId: string, id: string, specId: string): Promise<void> {
@@ -343,9 +469,13 @@ export class Projects {
     });
   }
 
-  messages(orgId: string, projectId: string): Promise<StoredMessage[]> {
+  /** A project's messages, oldest first. With `latest`, only that many of the newest. */
+  messages(orgId: string, projectId: string, latest?: number): Promise<StoredMessage[]> {
+    const sql = latest === undefined
+      ? ['SELECT * FROM messages WHERE project_id = $1 ORDER BY id', [projectId]] as const
+      : ['SELECT * FROM (SELECT * FROM messages WHERE project_id = $1 ORDER BY id DESC LIMIT $2) newest ORDER BY id', [projectId, Math.max(0, Math.floor(latest))]] as const;
     return this.db.asOrg(orgId, async (query) =>
-      (await query('SELECT * FROM messages WHERE project_id = $1 ORDER BY id', [projectId])).map((row) => ({
+      (await query(sql[0], [...sql[1]])).map((row) => ({
         id: row.id,
         role: row.role,
         content: row.content,
@@ -394,31 +524,31 @@ export class Projects {
   }
 
   /** Replaces any earlier link for this project, so the old one stops working. */
-  createShare(orgId: string, projectId: string, tokenHash: string, ttlSeconds: number): Promise<string> {
+  createShare(orgId: string, projectId: string, tokenHash: string, ttlSeconds: number, kind: ShareKind = 'review'): Promise<string> {
     return this.db.system(async (query) => {
-      await query('DELETE FROM shares WHERE project_id = $1 AND org_id = $2', [projectId, orgId]);
+      await query('DELETE FROM shares WHERE project_id = $1 AND org_id = $2 AND kind = $3', [projectId, orgId, kind]);
       const [row] = await query<{ expires_at: string }>(
-        'INSERT INTO shares (token_hash, org_id, project_id, expires_at) VALUES ($1, $2, $3, now() + make_interval(secs => $4::int)) RETURNING expires_at',
-        [tokenHash, orgId, projectId, ttlSeconds],
+        'INSERT INTO shares (token_hash, org_id, project_id, expires_at, kind) VALUES ($1, $2, $3, now() + make_interval(secs => $4::int), $5) RETURNING expires_at',
+        [tokenHash, orgId, projectId, ttlSeconds, kind],
       );
       return new Date(row!.expires_at).toISOString();
     });
   }
 
-  async shareOf(orgId: string, projectId: string): Promise<{ expiresAt: string } | undefined> {
-    const rows = await this.db.system((query) => query<{ expires_at: string }>('SELECT expires_at FROM shares WHERE project_id = $1 AND org_id = $2 AND expires_at > now()', [projectId, orgId]));
+  async shareOf(orgId: string, projectId: string, kind: ShareKind = 'review'): Promise<{ expiresAt: string } | undefined> {
+    const rows = await this.db.system((query) => query<{ expires_at: string }>('SELECT expires_at FROM shares WHERE project_id = $1 AND org_id = $2 AND kind = $3 AND expires_at > now()', [projectId, orgId, kind]));
     return rows[0] ? { expiresAt: new Date(rows[0].expires_at).toISOString() } : undefined;
   }
 
-  revokeShare(orgId: string, projectId: string): Promise<void> {
+  revokeShare(orgId: string, projectId: string, kind: ShareKind = 'review'): Promise<void> {
     return this.db.system(async (query) => {
-      await query('DELETE FROM shares WHERE project_id = $1 AND org_id = $2', [projectId, orgId]);
+      await query('DELETE FROM shares WHERE project_id = $1 AND org_id = $2 AND kind = $3', [projectId, orgId, kind]);
     });
   }
 
   /** What a share link opens, or nothing if it is unknown, revoked or expired. */
-  async findShare(tokenHash: string): Promise<{ orgId: string; projectId: string; expiresAt: string } | undefined> {
-    const rows = await this.db.system((query) => query<{ org_id: string; project_id: string; expires_at: string }>('SELECT org_id, project_id, expires_at FROM shares WHERE token_hash = $1 AND expires_at > now()', [tokenHash]));
+  async findShare(tokenHash: string, kind: ShareKind = 'review'): Promise<{ orgId: string; projectId: string; expiresAt: string } | undefined> {
+    const rows = await this.db.system((query) => query<{ org_id: string; project_id: string; expires_at: string }>('SELECT org_id, project_id, expires_at FROM shares WHERE token_hash = $1 AND kind = $2 AND expires_at > now()', [tokenHash, kind]));
     const row = rows[0];
     return row ? { orgId: row.org_id, projectId: row.project_id, expiresAt: new Date(row.expires_at).toISOString() } : undefined;
   }
@@ -481,6 +611,23 @@ export class Accounts {
     );
     const row = rows[0];
     return row ? { userId: row.user_id, orgId: row.org_id, email: row.email } : undefined;
+  }
+
+  async settings(orgId: string): Promise<OrgSettings> {
+    const rows = await this.db.system((query) => query<{ settings: OrgSettings | string }>('SELECT settings FROM orgs WHERE id = $1', [orgId]));
+    const value = rows[0]?.settings;
+    return (typeof value === 'string' ? (JSON.parse(value) as OrgSettings) : value) ?? {};
+  }
+
+  /** Merge choices into the account's; a field set to null goes back to the default. */
+  async updateSettings(orgId: string, patch: { [K in keyof OrgSettings]?: OrgSettings[K] | null }): Promise<OrgSettings> {
+    const next: Record<string, unknown> = { ...(await this.settings(orgId)) };
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete next[key];
+      else if (value !== undefined) next[key] = value;
+    }
+    await this.db.system((query) => query('UPDATE orgs SET settings = $2::jsonb WHERE id = $1', [orgId, JSON.stringify(next)]));
+    return next as OrgSettings;
   }
 
   async deleteSession(tokenHash: string): Promise<void> {

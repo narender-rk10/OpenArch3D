@@ -36,4 +36,4 @@ export const BASE_PARAMS: RuleParams = {
 export const HABITABLE_TYPES = new Set(['living', 'dining', 'kitchen', 'bedroom', 'study', 'office', 'meeting', 'reception']);
 
 /** Spaces where a 2.1 m width is not expected. They have their own width rules or none. */
-export const WIDTH_EXEMPT_TYPES = new Set(['corridor', 'entry', 'stair', 'storage', 'utility']);
+export const WIDTH_EXEMPT_TYPES = new Set(['corridor', 'entry', 'stair', 'storage', 'utility', 'lobby', 'lift', 'shaft']);

@@ -1,28 +1,52 @@
 {
-    "name":  "@openarch3d/assets",
-    "version":  "0.0.0",
-    "private":  true,
-    "type":  "module",
-    "exports":  {
-                    ".":  {
-                              "workspace-source":  "./src/index.ts",
-                              "types":  "./dist/index.d.ts",
-                              "default":  "./dist/index.js"
-                          },
-                    "./cache":  {
-                              "workspace-source":  "./src/cache.ts",
-                              "types":  "./dist/cache.d.ts",
-                              "default":  "./dist/cache.js"
-                          }
-                },
-    "files":  [
-                  "dist"
-              ],
-    "scripts":  {
-                    "build":  "tsc -p tsconfig.build.json"
-                },
-    "dependencies":  {
-                         "@openarch3d/spec":  "workspace:*"
-                     },
-    "sideEffects":  false
+  "name": "@openarch3d/assets",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "workspace-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./cache": {
+      "workspace-source": "./src/cache.ts",
+      "types": "./dist/cache.d.ts",
+      "default": "./dist/cache.js"
+    },
+    "./scans": {
+      "workspace-source": "./src/scans.ts",
+      "types": "./dist/scans.d.ts",
+      "default": "./dist/scans.js"
+    },
+    "./sounds": {
+      "workspace-source": "./src/sounds.ts",
+      "types": "./dist/sounds.d.ts",
+      "default": "./dist/sounds.js"
+    },
+    "./real": {
+      "workspace-source": "./src/real.ts",
+      "types": "./dist/real.d.ts",
+      "default": "./dist/real.js"
+    },
+    "./library": {
+      "workspace-source": "./src/library.ts",
+      "types": "./dist/library.d.ts",
+      "default": "./dist/library.js"
+    }
+  },
+  "files": [
+    "dist",
+    "scans",
+    "sounds",
+    "library",
+    "real"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@openarch3d/spec": "workspace:*"
+  },
+  "sideEffects": false
 }

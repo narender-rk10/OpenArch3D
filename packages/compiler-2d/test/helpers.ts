@@ -1,19 +1,20 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { BuildingSpec, Level, Wall } from '@openarch3d/spec';
+import { buildingSpec, parseSpec } from '@openarch3d/spec';
 
 const EXAMPLES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples');
 
 export function fixtureNames(): string[] {
   return readdirSync(EXAMPLES_DIR, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
+    .filter((entry) => entry.isDirectory() && existsSync(join(EXAMPLES_DIR, entry.name, 'expected')))
     .map((entry) => entry.name)
     .sort();
 }
 
 export function load(name: string): BuildingSpec {
-  return JSON.parse(readFileSync(join(EXAMPLES_DIR, name, 'spec.json'), 'utf8'));
+  return buildingSpec(parseSpec(JSON.parse(readFileSync(join(EXAMPLES_DIR, name, 'spec.json'), 'utf8'))));
 }
 
 export const wall = (

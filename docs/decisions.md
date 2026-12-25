@@ -105,14 +105,14 @@ F-017, F-140 and F-141 are in `features-proposed.md`.
 
 | Topic | Gap in the build sheet | Decision |
 | --- | --- | --- |
-| LLM provider | Not named | The owner chose LiteLLM, with Gemini for now, and a bring-your-own option. See F-142 in `features-proposed.md`. |
-| Default model | Not named | `gemini/gemini-3.6-flash`, which Google labels stable, in `deploy/litellm.config.yaml`. Editing that file changes it. |
+| LLM provider | Not named | The owner chose LiteLLM as the one address for every provider (F-247), and a bring-your-own option. See F-142 in `features-proposed.md`. |
+| Default model | Not named | `gemini/gemini-3.6-flash`, which Google labels stable, in `.env`. Each account can choose another in the studio. |
 | Structured output | Providers differ | The router sends plain `json_object` with the schema in the prompt, then validates locally. LiteLLM's `response_schema` extension would tie it to LiteLLM. |
 | Tool count | The PRD says 12, and the table lists 14 | 14: the 12 plus `get_spec` and `update_spec`, as the PRD's text says. |
 | Spec input | Contracts pass the whole spec each time | Tools also accept `specId`, so a chat does not resend the spec on every turn. |
 | Solving | Who calls F-017 is not stated | Tools that need geometry run it once when a spec has no walls, and save the result. |
 | `compile_plan` output | `layout` is singular | An array, one per level. `svgUrl` and `dxfUrl` are the first level, and `levels` lists them all. |
-| Furniture | The schema has no field for it | Stored beside the spec. It is not in the handoff link or the spec's diff. |
+| Furniture | The schema has no field for it | Stored beside the spec. It is not in the spec's diff. |
 | Tour link | F-098 encodes state in the URL | The studio that would read it is not built, so the tour page is generated and served from a signed link. |
 | Render and video | No provider exists yet | `queue_render` and `compose_video` return a failed job saying so, rather than pretending. |
 | Storage | Postgres and S3 are decided, but not built | Local files behind `SpecStore` and `ArtifactStore`, and an in-process `JobQueue`. **Jobs do not survive a restart.** |
@@ -140,10 +140,9 @@ F-017, F-140 and F-141 are in `features-proposed.md`.
 
 ## Editor
 
-Pascal Editor (github.com/pascalorg/editor) is MIT licensed. It uses React Three Fiber and WebGPU, is
-built with Bun and Turborepo, publishes `@pascal-app/*` packages, and has its own MCP service and local
-database. The owner supplied the link on 2026-11-05. F-080 calls for a fork; its published packages may
-make that unnecessary, which should be decided when the editor work starts.
+The owner chose an open-source 3D editor (MIT; React Three Fiber and WebGPU) on 2026-11-05. F-080 calls
+for a fork. It was first used from its published packages, then copied into this repository and renamed
+on 2026-11-16, and removed on 2026-11-27; see "One editor" below.
 
 ## Validate
 
@@ -177,17 +176,41 @@ Areas and room counts are computed from the plan and cannot be overridden by cop
 to invent a price, contact details or a registration number, and the "artist's impression" line cannot be
 turned off. That line, and the reminder about RERA numbers, are not legal advice for any market.
 
-## Two editors: the plan editor and Pascal
+## One editor: the plan editor (the 3D editor was removed on 2026-11-27)
 
-The plan editor moves walls and openings in the spec itself. It stays, because it works on any browser and needs no WebGPU.
+The plan editor moves walls and openings in the spec itself. It stays, because it is quick and works anywhere.
 
-Pascal (F-080, F-082) is a full 3D editor with its own data model. F-080 calls for a fork, but its published packages are enough, so nothing is forked and updates are a version change. It is a separate page at `/editor` with its own build, because it needs three.js 0.186 while the rest of the app uses 0.187, and it adds 15 MB that nobody else should download. Next.js is replaced by two small stand-ins, for `next/image` and `next/link`.
+The 3D editor (F-080, F-082, F-101, F-181) was a full editor with its own scene model, copied in from
+open-source code (MIT) on 2026-11-16. The owner removed it on 2026-11-27, with the Babylon.js township
+app and the unused openhouse package, because the product is now AI-first (describe, compare options,
+regenerate a part, change by chat, after drafted.ai) on one engine, three.js:
 
-- The spec stays the source of truth. Walls, doors and windows travel back as the building, and rooms come from the walls when the plan compiles. Paint and placed objects travel back as `decor` (see Decor below).
-- F-082 mentions SQLite for the editor's working copy. There is no separate copy: the scene is rebuilt from the spec on open.
-- Merging is by wall and opening id rather than by array position, so a change elsewhere cannot shift an edit onto the wrong wall. Where both sides changed one field the save wins, but only after the person confirms it, which is F-082's merge UI.
-- Pascal's icons and sounds are copied into `apps/pascal-editor/public` under its MIT licence. Decoders come from our three.js. **Material textures still load from editor.pascal.app, furniture models and their pictures from Pascal's Supabase storage, and some icons from Iconify, so those companies see that someone asked for them, and the editor loses them if those sites go down. The licence of Pascal's furniture models is not stated in what we checked, and some are named after brands, so check before commercial launch.** Hosting them ourselves adds about 23 MB, and their licence should be checked first.
-- That page's security rules allow `unsafe-eval`, which the Basis texture decoder needs. No outside script is allowed to load there.
+- It was 13 times the size of the rest of the code (about 650,000 lines in `scene-core`, `scene-viewer`,
+  `scene-nodes`, `scene-editor`, `geometry-script`, `ifc-converter`, `units`, plus `scene-bridge` and
+  `apps/editor3d`), with its own scene model kept in step with the spec by a two-way merge.
+- It used another stack (React Three Fiber, WebGPU, Radix, Tailwind) beside the walkthrough's three.js,
+  needed about 6 GB to type-check, so it sat outside `pnpm lint`, and took upstream changes by hand.
+- Its interface was its own, not the studio's.
+
+What stays from it:
+- The furniture library: 144 models and thumbnails, now in `packages/assets/library/items` and served
+  at `/items/<name>/…` as before, so saved projects that name `/items/<name>/model.glb` still work. The
+  MIT notice is in `LICENSES/scene-packages.txt` and `packages/assets/library/LICENSE.txt`.
+- `spec.decor` (wall colours and placed objects) is unchanged, and still drawn by the 3D tab and the tour.
+- IFC (BIM) export is planned from the spec itself, using the removed converter's writer as a starting
+  point.
+
+What went:
+- The 3D editor tab and the `/editor` page.
+- The `/api/projects/:id/scene3d` and `/api/editor3d/open` routes.
+- The `open_in_editor` MCP tool and `OPENARCH3D_EDITOR_URL`.
+- The integrator's `editorArea`.
+- `/township` and its link on the home page.
+- `pnpm e2e:editor3d`, `demo:editor3d`, `build:scene-sandbox`, `e2e:township`, `township:models`,
+  `setup:openhouse` and `video:openhouse`.
+
+The removed code is kept outside the repository, in `../OpenArch3D-removed-2026-11-27`, and was never
+part of a commit in this branch.
 
 ## Hand edits replace furniture
 
@@ -252,15 +275,17 @@ A verdict reads the picture: mean brightness for lighting, share of pure black o
 
 ## Decor
 
-`spec.decor` holds how the home looks: wall colours per wall face, objects placed in it, and the editor's own layer so it reopens as it was left. It changes no check or drawing. Saves are last-write-wins, because looks cannot make a plan invalid. Rooms that Pascal works out from walls (`zone` nodes) are not saved, as they would go stale.
+`spec.decor` holds how the home looks: wall colours per wall face, objects placed in it, and the editor's own layer so it reopens as it was left. It changes no check or drawing. Saves are last-write-wins, because looks cannot make a plan invalid. Rooms that the 3D editor works out from walls (`zone` nodes) are not saved, as they would go stale.
 
 The walkthrough and videos show wall colours and objects, and each tour page carries its object files so it still makes no outside requests. Textured finishes show there as their nearest flat colour, and you can walk through objects, because they have no collision. The GLB export, CLI tour, PDFs and photo-real renders do not show objects yet.
 
-Uploaded models are GLB files of up to 40 MB, kept per organization. The server downloads only from Pascal's library address, so a spec cannot make it fetch anything else.
+Uploaded models are GLB files of up to 40 MB, kept per organization. Library models are read from this repository. The server downloads only from the upstream library's storage, and only for an older project whose model is not kept here, so a spec cannot make it fetch anything else.
 
 ## AI 3D models
 
-The editor can make a model from a sentence through Tripo, chosen because it charges per model from a $1 top-up, with no monthly plan, and does not charge for failures. `ModelGenerator` keeps the service swappable. Set `OPENARCH3D_MODEL_GEN_API_KEY` to turn it on. Each organization is limited to 20 models a day by default, counted in memory, so a restart resets the count.
+**Taken out on 2026-12-23 (F-246): no page offered it. The assistant designs objects itself (`make_object`).** The notes below are kept in case it returns.
+
+The editor could make a model from a sentence through Tripo, chosen because it charges per model from a $1 top-up, with no monthly plan, and does not charge for failures. `ModelGenerator` keeps the service swappable. Set `OPENARCH3D_MODEL_GEN_API_KEY` to turn it on. Each organization is limited to 20 models a day by default, counted in memory, so a restart resets the count.
 
 **Before offering this to customers, get Tripo's written consent or check it with them.** Its terms (updated 11 July 2025, section 3.2) bar making its model service available to third parties, including end users, without it. Those terms give ownership of outputs to paid users, but do not define "paid user", so it is unclear whether buying API credits counts. Result: fine for the owner's own testing; not cleared for sale.
 
@@ -270,20 +295,120 @@ A walkthrough at walking pace suits a website, but an advert has to say what it 
 
 The call to action is the user's, or a plain suggestion for the audience (builder: "Book a site visit"). The Hindi and Marathi suggestions should be checked by a native speaker before a real campaign. In the app's chat the model cannot write one, because it is a promise from the business, so it comes from the Marketing tab.
 
-## Photo-real films through openhouse-3d
+## Photo-real films through openhouse-3d (removed on 2026-11-27)
 
-The owner chose [openhouse-3d](https://github.com/yunfanye/openhouse-3d) (MIT) on 2026-11-09 for photo-real walkthrough films. It is a Python library on Blender 5.2 and Cycles. It normally rebuilds a house from listing photos. Here, `@openarch3d/openhouse` gives it the house straight from the spec instead.
+Chosen on 2026-11-09 for photo-real walkthrough films through Blender and Cycles, it was never called
+by the studio or the router, so `packages/openhouse` and its scripts were removed with the 3D editor.
+Still images and fly-overs from Blender stay possible later, as another engine choice.
+
+## Spec v2: projects, buildings and repeated levels (F-154)
 
 | Topic | Decision |
 | --- | --- |
-| Not vendored | `pnpm setup:openhouse` clones it into `.tools/openhouse-3d` (ignored by git) at the pinned commit `OPENHOUSE_COMMIT`, with its own venv. Its house contract has no version, so update the pin deliberately and re-render a fixture. |
-| No user text in Python | The house package is a fixed set of Python files in `packages/openhouse/python`. They read `house.json`. Room labels and titles exist only in that JSON, as F-061 already requires for Blender. |
-| Geometry | Walls are compiler-2d's trimmed wall polygons, cut into pieces around each opening and extruded, so the joints match the plan and 3D exactly. openhouse-3d's own `wall()` only handles walls along x or y. |
-| Doors | Modelled standing open, so the camera can see and pass through them. |
-| Furniture | Placed by `placeFurniture`, as in the tour, then drawn with openhouse-3d's sofa, bed, table and cabinet models. Decor objects (GLB models) are not imported yet. |
-| Camera | Outside approach, then up to 6 rooms (largest first, filmed in viewing order: living, kitchen, bedrooms, bathrooms, level by level), then outside pull-away. Each room's camera stands clear of furniture and dollies toward the room's middle. |
-| Sun | 35 degrees up from the south-west of true north, using `site.orientation`. `render.sunIntensity` scales it. |
-| Captions | openhouse-3d's title cards use a system Latin font. **Hindi room labels print as boxes until `ARCHVIZ_FONT` points at a Devanagari font.** |
-| Wall colours | One colour per wall: face a, else face b. Two-tone walls show one colour. |
+| Two shapes | The stored document is a `ProjectSpec` (version 2.0): site, constraints, brief and render settings, plus `buildings[]`. Compilers still take a `BuildingSpec`: one building with the project fields it shares, from `buildingSpec(project, buildingId?)`. `withBuilding` writes one back. So no compiler had to learn about projects, and v1 outputs stay byte-identical. |
+| Migration | `1.0->2.0` makes one building, `main`, holding one unit with every room. Its use is `office` when it has office rooms and no bedroom, else `residential`. Old rows in Postgres and old files are migrated when read, not rewritten. |
+| Building fields | `buildingId`, `name`, `use`, `origin` (where its [0, 0] sits on the site), `levels`, `program`, `units` and `decor`. The footprint is not stored, because the exterior walls already define it. |
+| Units | `{ unitId, name, kind, roomIds }`. A room in no unit is a shared part of the building: the stair and lift core, a lobby, shafts, parking. New room types `lift`, `shaft`, `lobby` and `parking` say what they are. `lobby`, `lift` and `shaft` are exempt from the 2.1 m room width, as corridors and stairs are. |
+| Units after edits | Editing a building can drop a room a unit names, such as the solver merging an open-plan kitchen. A building view is allowed to name it; the stored project is not. Saving tidies the units: a building whose one unit held every room keeps every room, new ones too; otherwise a missing room leaves its unit, an empty unit goes, and a new room is shared until someone places it. |
+| Repeat | `repeat: { from, to }` on a level, in storeys counted from 0. `from` must equal the number of storeys below, so it cannot overlap or skip. The level's `elevation` is storey `from`'s, and each copy is one `height` higher. A level above must start above the top copy. |
+| What repeats where | Plans, lint, schedules and PDFs show a repeated level once, titled "Typical floor (storeys 1–19)". Cost and FSI count it once per storey. 3D, colliders and the tour get every storey from `storeyLayouts`. |
+| Copies | A copy above the first gets `@<storey>` on its level, wall, opening and room ids, so each storey's doors open on their own. The first copy keeps the level's ids, so furniture, decor and material picks on the level land there and not on the copies yet. `specIdOf` strips the mark. |
+| Instancing | A repeated level is cut by CSG once. Copies reuse its mesh data, raised, and the GLB writer stores a mesh once for every node that shares it. The 20-storey fixture has 1,421 nodes and the meshes of 2 levels. |
+| Unit areas | Carpet is the rooms' floor area. Built-up adds the walls, shared over a level's rooms by floor area. Saleable adds a share of the shared parts' built-up area, by built-up area. So units plus shared parts give the gross area exactly. Indian practice differs by city and RERA rules; F-167 can replace the loading rule. |
+| Tools and the web app | Tools address one building, the first unless `buildingId` is given. The chat does not offer `buildingId` yet, so the assistant works on the first building until the canvas (F-157) chooses one. Patch paths are unchanged, so prompts are unchanged. The store keeps the whole project; furniture is keyed by room id in the first building and `<buildingId>/<roomId>` in any other. |
+| Tour | G goes up a storey and Shift+G down, so a tall building does not need 19 presses to come down. Touch keeps one Stairs button that goes up and round to the ground. |
+| Solver | Still lays out one home or office from a program. Floors of flats are drawn by hand until building types (F-156), so the tower fixture is not solved from its program. |
+| Client deck | The 6 to 10 page limit is for a single home or office. A building of flats has more levels and a longer area schedule; the tower's deck is 11 pages. |
 
-A 30 s film is about 720 frames. Rendering time depends on the GPU, so the `draft` quality (960×540, 24 samples, every second frame) is the default.
+## A model that reads as a real building
+
+| Topic | Decision |
+| --- | --- |
+| Where details come from | Every detail is derived from the plan when the 3D model is built: nothing new is stored in the spec, and plans, PDFs, lint and costs are unchanged. The goldens that changed are the scene hashes and stats; fixture 06's plans changed only because its windows were made larger. |
+| Facade | The outside face of an exterior wall is `plaster-facade`, found by testing which side of the wall lies outside the level's footprint. A wall colour the user picked still wins on either face. Such a wall is two nodes over one set of vertices, which together are closed. |
+| Frames | Each door gets a timber architrave and each window an aluminium frame, with a mullion when it is wider than 1.4 m. They are nodes of their own (`frame:<openingId>`), so the door leaf still swings alone. |
+| Stairs | A rectangular stair room with a floor above gets a dog-leg stair: a flight up from the door end, a half landing, and a flight back to the floor above, with a steel rail on each inner edge. Risers are at most 175 mm and goings 200 to 280 mm; a room too small for that gets no stair rather than a wrong one. The top storey has none. The flights are not colliders yet, so the walker passes through them; G arrives on the landing inside the stair door, clear of them. |
+| Lifts | A door into a lift room is brushed steel, frame and leaf. It still swings; a sliding pair needs its own animation. |
+| Slabs, roof and plinth | A concrete band marks each floor above the ground, a roof slab and a 0.9 m parapet cap the top storey, and a 0.45 m stone plinth sits under the lowest. Ceilings now always sit under the slab or roof above. |
+| Repeated storeys | Furniture placed on a repeated level is placed alike on every storey, sharing the meshes, with its own colliders on each. A choice made for one storey alone is not possible yet. |
+| Lighting | The tour adds a ceiling light to every room without a pendant, and moves a few warm point lights to the rooms nearest the viewer, so the number of lights, and the shaders, never change. Software rendering gets the fittings but no point lights. In a building over 18 m across, sun shadows cover the area round the viewer and follow them, because one map over a 60 m tower is too coarse to see. |
+| Captured light | On a graphics card the light round the viewer is captured from the model itself, every 1.2 m walked, and lights and reflects in the room: corners away from a window are darker, and floors and glass reflect what is there. Bounced light is damped, the flat ambient light is cut to a quarter, and timber and tile floors are a little glossier. A soft bloom lets windows and lamps glow. Seen from outside, glass turns dark and mirror-like, as it is by day, and paving runs 4 m round the building. Software rendering keeps the old, flat light. |
+| Outside view | O (or the Outside button on touch) steps out to see the whole building from the street; drag or A and D walk round it, W and S go nearer or further, and O goes back in where you were. The sky is drawn round the camera so it never ends. |
+| Import | The studio imports a spec file as a new project, v1 or v2, after every check a saved spec passes. It gets a new specId, so the same file imported twice is two projects. |
+
+## Furniture that looks made, and balconies
+
+| Topic | Decision |
+| --- | --- |
+| Furniture source | Models stay generated in code rather than downloaded. The tour runs offline and every build is byte-identical, which a third-party model library would break, and its licences are unknown. The editor's own library is still there for anyone who wants a particular piece. |
+| Furniture shape | Upholstery, mattresses, cushions, headboards and worktops have rounded edges; legs taper; doors have gaps and bar handles; beds have a duvet turned back, pillows and a throw; tables a bowl, desks a laptop and lamp, shelves a plant and a vase, kitchens a kettle and hob rings. Every model still fits its catalog footprint. Rounding under 1 cm is left out, as no one could see it. |
+| Shading | In the GLB, furniture and fittings are shaded smooth where faces meet at under 60°, weighted by each face's corner angle, so curves look round and box edges stay sharp. The building itself stays flat-shaded, as its mitred wall corners would smear. |
+| Shared models | One model per catalog item and size serves every room and storey, so a GLB stores each piece of furniture once. The tower's tour is no larger than before. |
+| Balconies in the spec | A level may list `balconies`: a wall, an offset along it, a width and a depth, as for an opening. The wall must be exterior and the balcony within it, at least 0.9 m wide and 0.6 to 3 m deep, since deeper needs a column. A balcony is not a room: it adds no floor area, cost or lint, and a door in the wall is how you reach it. |
+| Which side | The compiler puts a balcony on whichever side of its wall is outside the building, as it does for the facade. On a wall with the building on both sides, the balcony is left out with a warning. |
+| Drawings | The plan and the PDF draw the slab and the balustrade on its three open sides. Dimension chains on that wall move out past the deepest balcony. Plans of levels with no balconies are unchanged. DXF does not show them yet. |
+| 3D and the walk | A 180 mm concrete slab, a tiled deck flush with the floor inside, a glass balustrade between steel posts and a handrail at 1.1 m. The walker may step out through the door, onto the deck and as far as the balustrade. |
+| The tower | Each typical floor has four balconies, 3.4 by 1.5 m, off the living rooms, through a 1 m door beside a narrower window. The ground floor has none. |
+
+## Photo-real photos, from the toolbox, the portal and chat
+
+| Topic | Decision |
+| --- | --- |
+| Three ways in | Every user-facing action should be reachable from the walkthrough's toolbox, the portal and chat. A photo is the first: the Photo tool (or P) in the walkthrough, the Photo button beside Walk and Guided in the Tour tab, and `queue_render` in chat. All three take the same picture. |
+| Toolbox | The walkthrough now has a toolbox on the right on desktop: Photo, Outside (in Walk), Dimensions and Materials, each with its key. On a touch screen the same tools are the big buttons, with Photo added. |
+| How a photo is taken | `three-gpu-pathtracer` (MIT) traces the view the walker sees, with light bouncing four times, so shadows are soft, colour bleeds and floors and glass reflect what is there. It is pinned at 0.0.27 with `three-mesh-bvh` 0.9.16; its WebGL tracer is marked as replaced by a WebGPU one, kept here because a server's headless Chrome has no WebGPU. |
+| What changes for the photo | The shader sky becomes an image of itself and lights the scene; trees and lamp fittings become plain meshes; labels, dust and dimension lines are left out; small glowing surfaces stop glowing, as the speck each chance hit leaves is noise, while lamps still shine. Inside, only the viewer's storey and the one above are traced. Exposure is opened up as a camera indoors does. Everything is put back afterwards. |
+| Keeping the graphics card safe | Windows resets a graphics card that spends over two seconds on one draw, and Chrome then turns 3D off until it restarts. So a photo is traced at no more than a million pixels, in tiles of about 40,000, with as many tiles a frame as keep frames under about 35 to 70 ms. If the card stops anyway, the photo ends with a message. |
+| Time | The first photo on a page waits for the tracer's shader, which took about 70 s on one Windows laptop; that wait is not counted in the photo's time limit. A photo then runs up to 256 samples or 60 s. On a server with no graphics card it is software rendering: about 5 minutes for a small, grainy preview. |
+| Noise | Few samples leave lone bright pixels; a pass replaces any pixel far brighter than all its neighbours before the library's denoiser. A graphics card reaches enough samples that little noise is left. |
+| Where photos go | In the portal, a photo is kept with the project's pictures as `photo`, shown in the Marketing tab as a photo-real render and usable in adverts. From chat, `queue_render` keeps its photo there too. A standalone tour offers a download. |
+| Chat | `queue_render` takes an optional `roomId`. With Blender set up nothing else changes. Without it, if the server has Chrome, the walkthrough takes the photo in headless Chrome: a preview at 800 by 500 and 48 samples, which answers in the same call when it can, or a final at 1600 by 1000 and 512 samples. No new tool was added, and the tool list stays under its size limit. |
+
+## Districts (F-155, first part)
+
+| Topic | Decision |
+| --- | --- |
+| Where it lives | An optional `district` on the project, beside `buildings`. Coordinates are metres east and north on the district; a building's `origin` places it there. A project with a district may have no buildings yet. Saving one building keeps the district. |
+| Parcels | A parcel holds either massing (floors, the share of its plot inside the setback it covers, and a storey height, 3.2 m by default) or a `buildingId`, not both. A park holds neither. FSI is the massing's floor area over the plot's area; the project's `maxFsi` marks a plot over it in red on the plan. That the designed building fits inside its plot is not checked yet. |
+| Roads and rail | Roads and lines are centre lines with a width or a number of tracks. A rail corridor is 4 m a track and 1 m each side. A line in the air or under the ground may pass over plots; one on the ground may not. Junctions are not modelled: crossing roads simply overlap. |
+| Model | The district is drawn from scratch with the same solid library as buildings. Massing reads as storeys: glass inside, a slab band at each floor for offices and shops, a solid band under each ribbon window for the rest. Trees stand in parks and along footpaths at least 2 m wide. |
+| Walking | The district model loads beside the building, moved back by the building's origin, so the building's own plan and tour code are unchanged. Only the ground storey reaches the street. Other buildings are solid until designed; viaduct piers and the railway's fences stop the walker; roads can be crossed anywhere. |
+| Lifts and stairs | G in a lift opens a panel of every floor; the ride takes 2.5 s plus 0.6 s a storey. G on a stair climbs to the floor above in about 4 s a storey, by the half landing. You cannot walk during either. |
+| Chat | `edit_district` takes a JSON Patch on the project, so the same tool creates a district and changes one part of it. In chat it can start a project before there is a plan. The chat tool list's size limit was raised from 8,000 to 8,500 characters for it. |
+| From words | The model never writes coordinates. It reads a brief as a program: a name, the land if stated, each use with a count and any floors, a metro and a railway if asked, and an FSI limit if stated. `solveDistrict` turns that into a layout that always passes the district checks: the grid with the fewest spare blocks and the squarest blocks; a 30 m avenue between the middle rows; 18 m streets between the rest; parks chosen first and toward the middle, shops, offices and civic uses on the avenue; spare blocks left green. With no land given it allows a typical plot a use plus 22 % for roads. A metro on the ground is raised onto a viaduct rather than cut the district in two. |
+| Not yet | No district page in the studio, no drawing tools for roads or plots in the toolbox, no master-plan PDF, no stations, no level crossings, no traffic. |
+
+
+## Parts inside parts (F-173)
+
+| Topic | Decision |
+| --- | --- |
+| Words | The outer part holds the inner parts. The outermost area is called by its size (site, campus, neighbourhood, city, region, country), never "district" in what users read. The stored key stays `district` so earlier projects load unchanged. |
+| Derived, not stored | The tree is read from the project each time. Storing it beside the buildings would let the two disagree. |
+| Placing a building | A building in an area on no plot is put on one when it is saved: a planned, undesigned plot first, else the clearest ground nearest the middle. In a city with no empty land, the fewest existing map buildings give way, and the reply says how many. A building already on a plot is never moved. |
+| No new tool | The chat tool list is near its size limit, so the scale is set with a patch on `/district/scale` and the parts reach chat through the project notes. |
+
+## One box, an orchestrator, and parts stitched into the spec (F-193 to F-198, 2026-11-28)
+
+| Question | Decision | Why |
+|---|---|---|
+| Who makes the structure | The solvers: rooms from the plan solver, roads and plots from the district planner. The model never places walls. | Plans, areas, costs, drawings and IFC stay exact and checkable. |
+| What the model designs | Choices (finishes, paint, facade colours, marketing words) as checked JSON, and built parts (a garden, a park) as three.js code under F-188's contract. | Choices land in the spec, so every tab shows them; code is only for what the spec cannot say. |
+| Where parts live | `spec.design`: the route, the style bible, the stored references and one record per part with its key, version, score and the model that made it. | Every change is a project version (F-187), and a part whose key has not changed is never made again. |
+| How parts join | The stitcher writes finishes into the program and paint onto the walls round each room type and the outside faces; built parts are wrapped, each in its own scope, into one scene shown round the buildings in the walkthrough. A part that throws is left out. | One broken part never breaks the project. |
+| How quality is held | The style bible and 2–4 reference pictures go with every task. Built parts run alone in headless Chrome, then a critic scores their pictures against the references; under 7 they are made again with its fixes, at most twice; the best is kept, or a plain stand-in. | Text alone makes scenes that look like old games. |
+| Cost | A budget of model calls per run, 60 by default. A spent budget skips what is left; nothing half-made is saved. Options A–E come from the solver, so they cost nothing. | Predictable cost at any scope. |
+| When the solver finds no layout | The brief is loosened one step at a time, each written into the assumptions: a roomier site (only an assumed one), "must be next to" read as "best next to", the entrance taken into the hallway, small storage left out, open plans as wide doors, then no adjacency at all. | Seen live with Gemini 4 Neon: its room lists often had an entrance beside a hallway, which the solver cannot place. |
+| The look | Warm paper, a serif for headings from the system's own fonts (the page's security policy loads none from outside), black pill buttons, one numbered flow across the top. | After drafted.ai's workflow and calm feel, in our own design. |
+
+## One gateway for every AI provider (F-247, 2026-12-23)
+
+| Question | Decision | Why |
+|---|---|---|
+| How providers are reached | Only through LiteLLM, run on the same machine by `scripts/litellm.ts`. The direct route to Google was removed. | The owner wants one address for all of them, and no account with a reselling service. |
+| Where the models come from | LiteLLM asks each provider that has a key for its list; its catalogue adds abilities, prices and the models of providers without a key. Nothing is named in our code. | A model released today is offered today. |
+| Which providers | Any that LiteLLM knows and one API key turns on. `NAME_API_KEY` in `.env` is enough. Azure, Vertex and Bedrock need accounts and regions as well, so they are left out. | Adding one is a line in `.env`. |
+| How it is run | Python in `.tools/litellm`, not Docker. A release is a week old before it is installed. | Docker needs far more memory; a bad release is found before it reaches us. |
+| What LiteLLM is given | The master key, the providers' keys and system settings. Not the database address or the signing key. | It has no use for them. |
+| When the list can be short | LiteLLM reads the first 50 models of a provider. When a list is a full page, the catalogue fills in the rest. | Google lists 75. |
+| Refusals | No other model is tried by itself; the message says what is wrong. | Another model can cost more, and the account chose this one. |

@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type Server as HttpServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { CreateMessageRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { serializeSpec, SpecError, type BuildingSpec } from '@openarch3d/spec';
+import { buildingSpec, parseSpec, serializeSpec, type BuildingSpec } from '@openarch3d/spec';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   ArtifactStore,
@@ -16,13 +16,9 @@ import {
   completeJson,
   createHttp,
   createMcpServer,
-  decodeState,
-  encodeState,
   extractJson,
   FileSpecStore,
-  FRAGMENT_BUDGET,
   GatewayLlm,
-  handoffLink,
   JobQueue,
   llmFromEnv,
   loadConfig,
@@ -36,8 +32,7 @@ import {
 } from '../src/index.js';
 
 const EXAMPLES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples');
-const fixtures = readdirSync(EXAMPLES, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
-const load = (name: string): BuildingSpec => JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'));
+const load = (name: string): BuildingSpec => buildingSpec(parseSpec(JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'))));
 
 const KEY = 'test-signing-key';
 const BASE = 'http://localhost:9';
@@ -82,7 +77,6 @@ function context(llm: Llm = new NoLlm(), orgId = 'org-a'): ToolContext {
     artifacts: new ArtifactStore(join(dir, 'artifacts'), BASE, KEY),
     jobs,
     signingKey: KEY,
-    editorUrl: `${BASE}/editor`,
     tourBundle: async () => 'void 0;',
     now: () => new Date('2026-06-01T12:00:00Z'),
     log: (fields) => logs.push(fields),
@@ -125,11 +119,14 @@ describe('a large home', () => {
 });
 
 describe('F-090 tool registry', () => {
-  it('keeps the tool list flat: 13 tools plus get_spec and update_spec', () => {
+  it('keeps the tool list flat: 31 tools plus get_spec and update_spec', () => {
     expect(Object.keys(TOOLS).sort()).toEqual(
       [
         'parse_brief', 'check_feasibility', 'compile_plan', 'fix_plan', 'build_3d', 'furnish_room', 'export_pdf',
-        'create_tour', 'queue_render', 'get_render', 'compose_video', 'create_marketing', 'create_pictures', 'open_in_editor', 'get_spec', 'update_spec',
+        'create_tour', 'queue_render', 'get_render', 'compose_video', 'create_marketing', 'create_pictures', 'get_spec', 'update_spec',
+        'edit_district', 'make_object', 'versions', 'write_scene', 'export_ifc', 'plan_project', 'run_plan', 'redo_part', 'plan_options',
+        'design_services', 'edit_services', 'get_services', 'design_utilities', 'edit_utilities', 'engineering_report', 'make_photos',
+        'export_cad', 'add_building',
       ].sort(),
     );
   });
@@ -171,7 +168,6 @@ describe('over MCP', () => {
       artifacts: new ArtifactStore(join(dir, 'artifacts'), BASE, KEY),
       jobs,
       signingKey: KEY,
-      editorUrl: `${BASE}/editor`,
       tourBundle: async () => 'void 0;',
       llmFor: () => new NoLlm(),
       log: () => undefined,
@@ -183,10 +179,10 @@ describe('over MCP', () => {
     return { client, server };
   };
 
-  it('lists all 16 tools with input and output schemas', async () => {
+  it('lists all 33 tools with input and output schemas', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(16);
+    expect(tools).toHaveLength(33);
     for (const tool of tools) {
       expect(tool.description, tool.name).toBeTruthy();
       expect(tool.inputSchema.type, tool.name).toBe('object');
@@ -210,6 +206,7 @@ describe('over MCP', () => {
     const calls: [string, Record<string, unknown>][] = [
       ['compile_plan', { spec }],
       ['check_feasibility', { specId }],
+      ['engineering_report', { specId, kind: 'fire' }],
       ['build_3d', { specId }],
       ['furnish_room', { specId, roomId: 'living' }],
       ['export_pdf', { specId, type: 'drawing' }],
@@ -217,7 +214,6 @@ describe('over MCP', () => {
       ['queue_render', { specId }],
       ['compose_video', { specId, aspect: '16:9', durationS: 15 }],
       ['create_marketing', { specId, format: 'flyer' }],
-      ['open_in_editor', { specId }],
       ['get_spec', { specId }],
       ['update_spec', { specId, patch: [{ op: 'replace', path: '/metadata/brief', value: 'Changed' }] }],
     ];
@@ -430,7 +426,8 @@ describe('F-095 and F-096 3D', () => {
     const result = await value('build_3d', { spec: load('02-1br-55m2') }, context());
     expect(result.glbUrl).toContain('scene.glb');
     expect(result.collidersUrl).toContain('colliders.json');
-    expect(result.stats.nodes).toBe(22);
+    // Walls with their outside faces, openings with their frames, floors, ceilings, roof, parapet and plinth.
+    expect(result.stats.nodes).toBe(36);
   });
 
   it('furnish_room uses defaults, and the furniture stays in later scenes', async () => {
@@ -466,7 +463,7 @@ describe('F-097 export_pdf', () => {
     const result = await value('export_pdf', { spec: load('03-2br-90m2'), type: 'drawing' }, context());
     expect(result.job.status).toBe('succeeded');
     expect(result.job.result.url).toContain('drawing.pdf');
-    expect(result.job.meta).toMatchObject({ traceId: 'trace-1', tenantId: 'org-a', specVersion: '1.0' });
+    expect(result.job.meta).toMatchObject({ traceId: 'trace-1', tenantId: 'org-a', specVersion: '2.0' });
   });
 
   it.each(['deck', 'spec'])('%s runs as a job that get_render can read', async (type) => {
@@ -497,6 +494,19 @@ describe('F-098 create_tour', () => {
     const hours = (new Date(result.expiresAt).getTime() - Date.now()) / 3600000;
     expect(hours).toBeGreaterThan(23.9);
     expect(hours).toBeLessThanOrEqual(24);
+  });
+
+  it('F-190: carries what the Marketing tab saved to the welcome screen, and nothing when nothing was', async () => {
+    const ctx = context();
+    const read = (url: string) => {
+      const link = new URL(url);
+      return ctx.artifacts.open(decodeURIComponent(link.pathname.slice('/artifacts/'.length)), link.searchParams.get('exp'), link.searchParams.get('sig'))!.data.toString();
+    };
+    const spec = load('02-1br-55m2');
+    const plain = read((await value('create_tour', { spec }, ctx)).tourUrl);
+    expect(plain).not.toContain('"listing"');
+    const listed = read((await value('create_tour', { spec, headline: 'Lakeview 1BHK', location: 'Baner, Pune', price: '₹ 62 lakh', contactName: 'Asha', phone: '+91 98765 43210', email: '' }, ctx)).tourUrl);
+    expect(listed).toContain('"listing":{"title":"Lakeview 1BHK","address":"Baner, Pune","price":"₹ 62 lakh","contactName":"Asha","phone":"+91 98765 43210"}');
   });
 });
 
@@ -563,59 +573,6 @@ describe('the whole conversation', () => {
       expect((await value('get_render', { jobId }, ctx)).job.status, type).toBe('succeeded');
     }
     expect((await value('create_tour', { specId }, ctx)).tourUrl).toContain('tour.html');
-    expect((await value('open_in_editor', { specId }, ctx)).url).toContain('/editor#');
-  });
-});
-
-describe('F-081 handoff link', () => {
-  it.each(fixtures)('%s round-trips byte-identically', (name) => {
-    const spec = load(name);
-    expect(serializeSpec(decodeState(encodeState(spec, KEY), KEY).spec)).toBe(serializeSpec(spec));
-  });
-
-  it('keeps extra state', () => {
-    expect(decodeState(encodeState(load('01-studio-40m2'), KEY, { view: 'tour' }), KEY).extra).toEqual({ view: 'tour' });
-  });
-
-  it('accepts the fragment form from a URL', () => {
-    const spec = load('01-studio-40m2');
-    expect(decodeState(`#s=${encodeState(spec, KEY)}`, KEY).spec.specId).toBe(spec.specId);
-  });
-
-  it('a tampered fragment throws SPEC_INVALID', () => {
-    const encoded = encodeState(load('01-studio-40m2'), KEY);
-    const flipped = `${encoded[0] === 'A' ? 'B' : 'A'}${encoded.slice(1)}`;
-    for (const bad of [flipped, encoded.slice(0, -2), 'garbage', '', `${encoded}x`]) {
-      expect(() => decodeState(bad, KEY), bad.slice(0, 12)).toThrow(SpecError);
-    }
-    expect(() => decodeState(encoded, 'another-key')).toThrow(/signature/);
-  });
-
-  it('a validly signed but invalid spec is still refused', () => {
-    const broken = { ...load('01-studio-40m2'), units: 'cubits' } as unknown as BuildingSpec;
-    expect(() => decodeState(encodeState(broken, KEY), KEY)).toThrow(/invalid spec/);
-  });
-
-  it('is deterministic', () => {
-    const spec = load('03-2br-90m2');
-    expect(encodeState(spec, KEY)).toBe(encodeState(spec, KEY));
-  });
-
-  it('a small spec stays in the fragment, and an over-budget one falls back to an id', () => {
-    const small = load('01-studio-40m2');
-    small.levels = [{ ...small.levels[0]!, walls: [], openings: [] }];
-    small.program.rooms = [small.program.rooms[0]!];
-    expect(handoffLink(`${BASE}/e`, small, KEY)).toMatchObject({ form: 'fragment' });
-    const big = load('04-duplex-180m2');
-    big.metadata.brief = Array.from({ length: 4000 }, (_, i) => (i * 7919).toString(36)).join(' ');
-    const link = handoffLink(`${BASE}/e`, big, KEY);
-    expect(link.form).toBe('id');
-    expect(link.url.length).toBeLessThan(FRAGMENT_BUDGET);
-    expect(link.url).toContain(big.specId);
-  });
-
-  it('never puts state in a query string', () => {
-    expect(handoffLink(`${BASE}/e`, load('01-studio-40m2'), KEY).url).not.toContain('?');
   });
 });
 
@@ -648,7 +605,6 @@ describe('over HTTP', () => {
         artifacts: new ArtifactStore(join(dir, 'artifacts'), 'http://placeholder', KEY),
         jobs,
         signingKey: KEY,
-        editorUrl: `${BASE}/editor`,
         tourBundle: async () => 'void 0;',
         llmFor: () => new NoLlm(),
         log: () => undefined,
@@ -665,7 +621,7 @@ describe('over HTTP', () => {
   it('a real MCP client with the token can call a tool', async () => {
     const client = new Client({ name: 'test', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${TOKEN}` } } }));
-    expect((await client.listTools()).tools).toHaveLength(16);
+    expect((await client.listTools()).tools).toHaveLength(33);
     const result = await client.callTool({ name: 'compile_plan', arguments: { spec: load('01-studio-40m2') } });
     expect(result.isError).toBeFalsy();
     await client.close();
@@ -751,6 +707,13 @@ describe('the LLM layer', () => {
     });
   });
 
+  it('keeps what a provider attaches to a tool call, such as the thought signature Gemini needs', async () => {
+    const extra = { google: { thought_signature: 'sig' } };
+    const { fetchImpl } = gateway(() => ({ body: { choices: [{ message: { content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'f', arguments: '{}' }, extra_content: extra }] } }] } }));
+    const { toolCalls } = await new GatewayLlm({ baseUrl: 'http://gw', model: 'm' }, fetchImpl).chat({ messages: [{ role: 'user', content: 'u' }], tools: [] });
+    expect(toolCalls).toEqual([{ id: 'c1', name: 'f', arguments: '{}', extra }]);
+  });
+
   it('a customer endpoint needs only a different address, key and model', async () => {
     const { fetchImpl, requests } = gateway(() => reply('ok'));
     await new GatewayLlm({ baseUrl: 'https://llm.customer.example/v1', model: 'their-model', jsonMode: false }, fetchImpl).complete({ system: 's', user: 'u' });
@@ -766,8 +729,9 @@ describe('the LLM layer', () => {
       calls++;
       return { status: 429, body: {} };
     });
-    const error = await new GatewayLlm({ baseUrl: 'http://gw', model: 'm' }, fetchImpl, 1).complete({ system: '', user: '' }).catch((e) => e);
-    expect(calls).toBe(3);
+    const error = await new GatewayLlm({ baseUrl: 'http://gw', model: 'm', rateLimitRetries: 4, rateLimitWaitMs: 1 }, fetchImpl, 1).complete({ system: '', user: '' }).catch((e) => e);
+    // The first try and four waits, F-213.
+    expect(calls).toBe(5);
     expect(error.code).toBe('UPSTREAM_RATE_LIMIT');
     expect(error.retryable).toBe(true);
   });
@@ -843,5 +807,229 @@ describe('a live local gateway', () => {
     const parsed = await value('parse_brief', { brief: BRIEF }, context(llm));
     expect(parsed.spec.program.rooms).toHaveLength(6);
     await new Promise<void>((done) => gateway.close(() => done()));
+  });
+});
+
+describe('F-160 plans read off pictures', () => {
+  it('draws every floor of a two-storey plan as read, stairs over each other, each with its own picture', async () => {
+    const answer = {
+      rooms: [
+        { roomId: 'living', label: 'Living', type: 'living', level: 0, targetArea: 30 },
+        { roomId: 'kitchen', label: 'Kitchen', type: 'kitchen', level: 0, targetArea: 15 },
+        { roomId: 'stair-g', label: 'Stair', type: 'stair', level: 0 },
+        { roomId: 'bed-1', label: 'Bedroom 1', type: 'bedroom', level: 1, targetArea: 15 },
+        { roomId: 'bath', label: 'Bathroom', type: 'bathroom', level: 1, targetArea: 6 },
+        { roomId: 'stair-1', label: 'Stair', type: 'stair', level: 1 },
+      ],
+      assumptions: [],
+      unresolved: [],
+      traces: [
+        {
+          level: 0,
+          image: 0,
+          imageBox: { left: 0.1, top: 0.1, right: 0.9, bottom: 0.9 },
+          rooms: [
+            { roomId: 'living', x: 0, y: 0, width: 6, depth: 5 },
+            { roomId: 'kitchen', x: 6, y: 0, width: 4, depth: 5 },
+            { roomId: 'stair-g', x: 6, y: 5, width: 4, depth: 3 },
+          ],
+          doors: [{ between: ['living', 'outside'], at: 0.3 }, { between: ['living', 'kitchen'] }, { between: ['kitchen', 'stair-g'] }],
+          windows: [],
+        },
+        {
+          level: 1,
+          image: 1,
+          imageBox: { left: 0.2, top: 0.2, right: 0.8, bottom: 0.8 },
+          rooms: [
+            { roomId: 'bed-1', x: 0, y: 0, width: 6, depth: 5 },
+            { roomId: 'bath', x: 6, y: 0, width: 4, depth: 5 },
+            { roomId: 'stair-1', x: 6, y: 5, width: 4, depth: 3 },
+          ],
+          doors: [{ between: ['bed-1', 'bath'] }, { between: ['bath', 'stair-1'] }],
+          windows: [],
+        },
+      ],
+    };
+    const ctx = context({ complete: async () => JSON.stringify(answer) });
+    const pictures = ['data:image/jpeg;base64,/9j/AAAA', 'data:image/jpeg;base64,/9j/BBBB'];
+    const out = await value('parse_brief', { brief: 'this two-storey house', images: pictures }, ctx);
+    const [ground, upper] = out.spec.levels;
+    expect(ground.walls.length).toBeGreaterThan(4);
+    expect(upper.walls.length).toBeGreaterThan(4);
+    expect(upper.walls.every((w: { wallId: string }) => w.wallId.startsWith('l1-'))).toBe(true);
+    expect(out.spec.program.rooms.find((r: { roomId: string }) => r.roomId === 'stair-1').anchor).toEqual(out.spec.program.rooms.find((r: { roomId: string }) => r.roomId === 'stair-g').anchor);
+    const refs = out.spec.metadata.references;
+    expect(refs.map((r: { levelId: string }) => r.levelId)).toEqual(['ground', 'level-1']);
+    expect(refs[0].src).not.toBe(refs[1].src);
+    expect(out.assumptions.join(' ')).toMatch(/drew floor 1 as read from the picture/);
+    await value('compile_plan', { specId: out.specId }, ctx);
+  });
+});
+
+describe('F-170 make_object', () => {
+  const train = {
+    name: 'Metro Train',
+    recipe: {
+      materials: { body: { color: '#e8e8e8' }, stripe: { color: '#1565c0' }, glass: { color: '#88aacc', glass: true } },
+      parts: [
+        { shape: 'box', size: [2.9, 20, 3.2], at: [0, 0, 2], material: 'body' },
+        { shape: 'box', size: [3, 1.2, 0.8], at: [0, -8, 2.4], material: 'body', cut: true, repeat: { count: 9, step: [0, 2, 0] } },
+        { shape: 'box', size: [2.95, 19.8, 0.25], at: [0, 0, 1.2], material: 'stripe' },
+        { shape: 'box', size: [2.8, 1.1, 0.7], at: [0, -8, 2.4], material: 'glass', repeat: { count: 9, step: [0, 2, 0] } },
+      ],
+    },
+    place: { along: 'Metro Line 1', t: 0.3 },
+  };
+  const project = () => JSON.parse(readFileSync(join(EXAMPLES, '08-township-tower', 'spec.json'), 'utf8'));
+
+  it('makes an object from words, keeps its recipe, and places it on the line named', async () => {
+    const asked: string[] = [];
+    const llm: Llm = {
+      complete: async (request) => {
+        asked.push(request.user);
+        return JSON.stringify(train);
+      },
+    };
+    const ctx = context(llm);
+    const spec = parseSpec(project());
+    await ctx.specs.putProject('org-a', { spec, furniture: {} });
+    const out = await value('make_object', { specId: spec.specId, description: 'a metro train', place: 'on the metro line' }, ctx);
+    expect(asked[0]).toContain('rail metro "Metro Line 1"');
+    expect(out.placed).toBe('placed in the district');
+    expect(out.size).toEqual([2.95, 20, 3.2]);
+    expect(out.glbUrl).toContain('object-metro-train.glb');
+    expect(out.modelUrl).toContain('district.glb');
+    const stored = (await ctx.specs.getProject('org-a', spec.specId))!.spec;
+    expect(stored.catalog![0]!.defId).toBe('metro-train');
+    // On the first of its two tracks, 2 m left of the centre line.
+    expect(stored.district!.objects![0]!.at).toEqual({ along: 'metro', t: 0.3, offset: 2 });
+  });
+
+  it('spreads copies along a line, beside it, and refuses one too long or too wide for the room there', async () => {
+    const platform = (long: number, wide: number) => ({
+      name: 'Platform',
+      recipe: { materials: { deck: { color: '#999999' } }, parts: [{ shape: 'box', size: [wide, long, 0.9], at: [0, 0, 0.45], material: 'deck' }] },
+      place: { along: 'rail', side: 'left' },
+    });
+    const run = async (long: number, wide: number) => {
+      const ctx = context({ complete: async () => JSON.stringify(platform(long, wide)) });
+      const spec = parseSpec(project());
+      await ctx.specs.putProject('org-a', { spec, furniture: {} });
+      const result = await callTool('make_object', { specId: spec.specId, description: 'a platform', place: 'beside the railway', count: 3 }, ctx);
+      return { result, stored: (await ctx.specs.getProject('org-a', spec.specId))!.spec };
+    };
+    const ok = await run(80, 4);
+    expect(ok.result.ok).toBe(true);
+    expect(ok.stored.district!.objects!.map((o) => (o.at as { t: number }).t)).toEqual([0.167, 0.5, 0.833]);
+    const tooLong = await run(140, 4);
+    expect(JSON.stringify(tooLong.result.value)).toMatch(/at most 129 m long/);
+    const tooWide = await run(80, 9);
+    expect(JSON.stringify(tooWide.result.value)).toMatch(/m wide, but there is/);
+  });
+
+  it('a point from the walkthrough wins over where the model wanted it, and a park is fine for it', async () => {
+    const bench = { name: 'Bench', recipe: { materials: { wood: { color: '#8b5a2b' } }, parts: [{ shape: 'box', size: [1.8, 0.5, 0.45], at: [0, 0, 0.45], material: 'wood' }] }, place: { along: 'avenue', t: 0.9 } };
+    const ctx = context({ complete: async () => JSON.stringify(bench) });
+    const spec = parseSpec(project());
+    await ctx.specs.putProject('org-a', { spec, furniture: {} });
+    const out = await value('make_object', { specId: spec.specId, description: 'a bench', place: 'where the user stands', at: [200, 220] }, ctx);
+    expect(out.placed).toBe('placed in the district');
+    const stored = (await ctx.specs.getProject('org-a', spec.specId))!.spec;
+    // In Central Park, which a placement beside a line would have been refused.
+    expect(stored.district!.objects![0]!.at).toEqual([200, 220]);
+  });
+
+  it('says plainly when it could not place an object, and still keeps it', async () => {
+    const llm: Llm = { complete: async () => JSON.stringify({ ...train, place: { along: 'Moon Line', t: 0.5 } }) };
+    const ctx = context(llm);
+    const spec = parseSpec(project());
+    await ctx.specs.putProject('org-a', { spec, furniture: {} });
+    const out = await value('make_object', { specId: spec.specId, description: 'a metro train', place: 'on the moon line' }, ctx);
+    expect(out.placed).toMatch(/^not placed: There is no road or line called "Moon Line"/);
+    expect(out.placeId).toBeUndefined();
+    expect((await ctx.specs.getProject('org-a', spec.specId))!.spec.catalog).toHaveLength(1);
+  });
+});
+
+describe('F-261 no real map', () => {
+  it('does not take a map any more, and reaches no map server', async () => {
+    const asked: string[] = [];
+    const ctx = { ...context(), fetch: (async (url: string) => (asked.push(url), new Response('{}'))) as unknown as typeof fetch };
+    const error = await failure('edit_district', { map: { lat: 19.02, lng: 72.84, name: 'Dadar' } }, ctx);
+    expect(error.message).toMatch(/Pass a brief/);
+    expect(asked).toEqual([]);
+  });
+});
+
+describe('F-155 edit_district', () => {
+  const district = () => JSON.parse(readFileSync(join(EXAMPLES, '07-township', 'spec.json'), 'utf8')).district;
+
+  it('plans a district from a brief: the model gives the program, the solver the layout', async () => {
+    const asked: string[] = [];
+    const llm: Llm = {
+      complete: async (request) => {
+        asked.push(request.user);
+        return JSON.stringify({
+      name: 'Riverside',
+      areaHectares: 12,
+      uses: [
+        { zone: 'residential', name: 'Towers', count: 6, floors: 22 },
+        { zone: 'school', name: 'School', count: 1 },
+        { zone: 'park', name: 'Park', count: 1 },
+      ],
+      metro: 'elevated',
+      railway: false,
+      unresolved: [],
+    });
+      },
+    };
+    const ctx = context(llm);
+    const brief = 'A 30 acre township with 6 residential towers of 22 floors, a school, a park and an elevated metro.';
+    const out = await value('edit_district', { brief }, ctx);
+    expect(asked[0]).toBe(brief);
+    expect(out.parcels.filter((p: { zone: string }) => p.zone === 'residential')).toHaveLength(6);
+    expect(out.parcels.find((p: { parcelId: string }) => p.parcelId === 'towers-1').floors).toBe(22);
+    expect(out.masterPlanUrl).toContain('masterplan.svg');
+    const stored = (await ctx.specs.getProject('org-a', out.specId))!.spec;
+    expect(stored.district!.rails.map((r) => r.kind)).toEqual(['metro']);
+    expect(stored.metadata.brief).toBe(brief);
+  });
+
+  it('a brief that needs more land than it gives fails with the reason', async () => {
+    const llm: Llm = { complete: async () => JSON.stringify({ name: 'Tiny', areaHectares: 0.5, uses: [{ zone: 'residential', name: 'Block', count: 12 }], metro: 'none', railway: false, unresolved: [] }) };
+    const error = await failure('edit_district', { brief: 'twelve blocks on half a hectare' }, context(llm));
+    expect(error.message).toMatch(/too small/);
+  });
+
+  it('starts a project from a district, keeps it, and draws a master plan and a model', async () => {
+    const ctx = context();
+    const out = await value('edit_district', { patch: [{ op: 'add', path: '/district', value: district() }] }, ctx);
+    expect(out.parcels).toHaveLength(7);
+    expect(out.totals.fsi).toBeGreaterThan(1);
+    expect(out.masterPlanUrl).toContain('masterplan.svg');
+    expect(out.modelUrl).toContain('district.glb');
+    const stored = await ctx.specs.getProject('org-a', out.specId);
+    expect(stored!.spec.district!.name).toBe('Riverside Township');
+    expect(stored!.spec.site).toMatchObject({ width: 400, depth: 300 });
+  });
+
+  it('changes a parcel by patch, and refuses a plot on a road with the reason', async () => {
+    const ctx = context();
+    const { specId } = await value('edit_district', { patch: [{ op: 'add', path: '/district', value: district() }] }, ctx);
+    const taller = await value('edit_district', { specId, patch: [{ op: 'replace', path: '/district/parcels/0/massing/floors', value: 30 }] }, ctx);
+    expect(taller.parcels[0].floors).toBe(30);
+    const error = await failure('edit_district', { specId, patch: [{ op: 'replace', path: '/district/parcels/0/polygon/1/0', value: 128 }] }, ctx);
+    expect(error.message).toMatch(/into road "west-street"/);
+    expect((await ctx.specs.getProject('org-a', specId))!.spec.district!.parcels[0]!.massing!.floors).toBe(30);
+  });
+
+  it('a district survives saving a building of the same project', async () => {
+    const ctx = context();
+    const home = parseSpec(JSON.parse(readFileSync(join(EXAMPLES, '03-2br-90m2', 'spec.json'), 'utf8')));
+    await ctx.specs.putProject('org-a', { spec: home, furniture: {} });
+    await value('edit_district', { specId: home.specId, patch: [{ op: 'add', path: '/district', value: district() }] }, ctx);
+    const record = (await ctx.specs.get('org-a', home.specId))!;
+    await ctx.specs.put('org-a', record);
+    expect((await ctx.specs.getProject('org-a', home.specId))!.spec.district!.parcels).toHaveLength(7);
   });
 });

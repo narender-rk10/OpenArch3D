@@ -9,6 +9,8 @@ import { ENV_PREFIX, newId, PACKAGE_NAME, SpecError } from '@openarch3d/spec';
 import { z } from 'zod';
 import { loadSigningKey } from './handoff.js';
 import { llmFromEnv, SamplingLlm, type Llm } from './llm.js';
+import type { FactsLookup, ServiceRulesLookup } from './country.js';
+import type { PhotorealRunner } from '@openarch3d/render-client';
 import { createBlenderProvider, createRenderClient, type RenderClient } from '@openarch3d/render-client';
 import { ArtifactStore, FileSpecStore, JobQueue, type SpecStore } from './store.js';
 import { callTool, TOOLS, type OutputRecord, type ToolContext } from './tools.js';
@@ -24,13 +26,21 @@ export interface RouterOptions {
   jobs: JobQueue;
   render?: RenderClient | null;
   signingKey: string;
-  editorUrl: string;
   tourBundle: () => Promise<string>;
   /** Picks the model route. The argument is the MCP server, for routes that use the client's model. */
   llmFor: (server: Server) => Llm;
   media?: MediaEngine | null | undefined;
   onOutput?: ((output: OutputRecord) => Promise<void>) | undefined;
   log?: (fields: Record<string, unknown>) => void;
+  /** F-222: what the AI says of a country, and the project's own. */
+  countryFacts?: FactsLookup | undefined;
+  /** F-228: the country's tables for sizing wiring and plumbing. */
+  serviceRules?: ServiceRulesLookup | undefined;
+  regionId?: string | undefined;
+  /** F-224: Blender for photo-real pictures. */
+  photoreal?: PhotorealRunner | null | undefined;
+  /** F-233: the project's own pictures, so an advert made from the chat uses them too. */
+  pictures?: ToolContext['pictures'];
 }
 
 /** Logs go to stderr, because stdout carries the protocol in stdio mode. */
@@ -60,12 +70,16 @@ export function createMcpServer(options: RouterOptions): Server {
       jobs: options.jobs,
       render: options.render,
       signingKey: options.signingKey,
-      editorUrl: options.editorUrl,
       tourBundle: options.tourBundle,
       media: options.media,
       onOutput: options.onOutput,
       now: () => new Date(),
       log: options.log ?? stderrLog,
+      countryFacts: options.countryFacts,
+      serviceRules: options.serviceRules,
+      regionId: options.regionId,
+      photoreal: options.photoreal,
+      pictures: options.pictures,
     };
     const { ok, value } = await callTool(request.params.name, request.params.arguments, ctx);
     return ok
@@ -145,7 +159,6 @@ export interface BootConfig {
   publicUrl: string;
   token: string | undefined;
   signingKey: string;
-  editorUrl: string;
   llmMode: 'gateway' | 'sampling';
 }
 
@@ -172,7 +185,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): BootConfig {
     publicUrl,
     token,
     signingKey: loadSigningKey(env),
-    editorUrl: read('EDITOR_URL') ?? `${publicUrl}/editor`,
     llmMode: mode,
   };
 }
@@ -185,7 +197,6 @@ export function routerOptions(config: BootConfig, tourBundle: () => Promise<stri
     jobs: new JobQueue(),
     render: env[`${ENV_PREFIX}BLENDER_PATH`] ? createRenderClient(createBlenderProvider({ blenderPath: env[`${ENV_PREFIX}BLENDER_PATH`]!, workDir: join(config.dataDir, 'renders') })) : null,
     signingKey: config.signingKey,
-    editorUrl: config.editorUrl,
     tourBundle,
     llmFor: (server) =>
       config.llmMode === 'sampling'

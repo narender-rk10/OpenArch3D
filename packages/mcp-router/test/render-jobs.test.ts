@@ -2,13 +2,13 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRenderClient, type EnqueueReq, type ProviderStatus, type RenderProvider } from '@openarch3d/render-client';
-import { parseSpec, type Job } from '@openarch3d/spec';
+import { buildingSpec, parseSpec, type Job } from '@openarch3d/spec';
 import { PNG } from 'pngjs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ArtifactStore, callTool, FileSpecStore, JobQueue, metrics, NoLlm, renderCamera, type JobStore, type ToolContext } from '../src/index.js';
 import { compilePlan } from '@openarch3d/compiler-2d';
 
-const load = (name: string) => parseSpec(JSON.parse(readFileSync(join('examples', name, 'spec.json'), 'utf8')));
+const load = (name: string) => buildingSpec(parseSpec(JSON.parse(readFileSync(join('examples', name, 'spec.json'), 'utf8'))));
 
 /** A striped frame, whose brightness follows the sun as a real render's would. */
 function frame(level: number): Buffer {
@@ -50,7 +50,6 @@ function context(overrides: Partial<ToolContext> = {}): ToolContext {
     artifacts: new ArtifactStore(join(dir, 'artifacts'), 'http://local', 'k'.repeat(32)),
     jobs: new JobQueue(),
     signingKey: 'k'.repeat(32),
-    editorUrl: '',
     tourBundle: async () => '',
     now: () => new Date(),
     log: () => undefined,
@@ -212,5 +211,152 @@ describe('F-060 jobs across a restart', () => {
     await queue.flush();
     expect(queue.get('org-a', job.jobId)!.status).toBe('succeeded');
     expect(errors.length).toBeGreaterThan(0);
+  });
+});
+
+describe('queue_render without Blender: the walkthrough takes the photo', () => {
+  /** A media engine that records what it was asked for, and answers with a plain frame. */
+  function media() {
+    const asked: { shot: string; samples: number; maxSeconds: number; width: number; height: number }[] = [];
+    const engine = {
+      pathTraced: async (_html: string, request: (typeof asked)[number]) => {
+        asked.push(request);
+        return frame(0.45);
+      },
+    } as unknown as NonNullable<ToolContext['media']>;
+    return { engine, asked };
+  }
+
+  it('path traces the largest room in Chrome, keeps the photo with the pictures, and judges a preview', async () => {
+    const { engine, asked } = media();
+    const outputs: { kind: string; format: string }[] = [];
+    const ctx = context({ media: engine, onOutput: async (output) => void outputs.push(output) });
+    const { job } = await call('queue_render', { spec: load('03-2br-90m2'), preset: 'preview' }, ctx);
+    await ctx.jobs.settle(job.jobId, 30000);
+    const done = ctx.jobs.get('org-a', job.jobId)!;
+    expect(done.status).toBe('succeeded');
+    expect(done.meta).toMatchObject({ provider: 'chrome-pathtracer', preset: 'preview' });
+    expect((done.result as { imageUrl: string }).imageUrl).toContain('render-preview.png');
+    expect((done.result as { verdict: { passed: boolean } }).verdict).toBeDefined();
+    const layouts = compilePlan(load('03-2br-90m2'));
+    const largest = [...layouts[0]!.rooms].sort((a, b) => {
+      const size = (r: typeof a) => (Math.max(...r.polygon.map((p) => p[0])) - Math.min(...r.polygon.map((p) => p[0]))) * (Math.max(...r.polygon.map((p) => p[1])) - Math.min(...r.polygon.map((p) => p[1])));
+      return size(b) - size(a);
+    })[0]!;
+    expect(asked[0]).toMatchObject({ shot: largest.roomId, width: 800, height: 500 });
+    expect(outputs).toContainEqual(expect.objectContaining({ kind: 'picture', format: `photo|${largest.label}` }));
+  }, 60000);
+
+  it('photographs the room asked for, with a final photo larger and cleaner', async () => {
+    const { engine, asked } = media();
+    const spec = load('03-2br-90m2');
+    const bedroom = compilePlan(spec)[0]!.rooms.find((room) => room.type === 'bedroom')!;
+    const ctx = context({ media: engine });
+    const { job } = await call('queue_render', { spec, preset: 'final', roomId: bedroom.roomId }, ctx);
+    await ctx.jobs.settle(job.jobId, 30000);
+    expect(ctx.jobs.get('org-a', job.jobId)!.status).toBe('succeeded');
+    expect(asked[0]).toMatchObject({ shot: bedroom.roomId, width: 1600, height: 1000, samples: 512 });
+  }, 60000);
+
+  it('says which rooms there are when the room asked for is not in the plan', async () => {
+    const ctx = context({ media: media().engine });
+    const result = await callTool('queue_render', { spec: load('03-2br-90m2'), roomId: 'attic' }, ctx);
+    expect(result.ok).toBe(false);
+    expect(JSON.stringify(result.value)).toMatch(/No room \\"attic\\"/);
+  }, 60000);
+
+  it('a failed photo fails the job with a reason, and a preview still has a verdict', async () => {
+    const engine = { pathTraced: async () => Promise.reject(new Error('the graphics card stopped')) } as unknown as NonNullable<ToolContext['media']>;
+    const ctx = context({ media: engine });
+    const { job } = await call('queue_render', { spec: load('03-2br-90m2'), preset: 'preview' }, ctx);
+    await ctx.jobs.settle(job.jobId, 30000);
+    const done = ctx.jobs.get('org-a', job.jobId)!;
+    expect(done.status).toBe('failed');
+    expect(done.error?.message).toMatch(/graphics card stopped/);
+  }, 60000);
+});
+
+describe('job queue limits', () => {
+  const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+  it('runs no more than the limit at once, and starts the rest as places free up', async () => {
+    const queue = new JobQueue(undefined, undefined, undefined, { maxRunning: 2 });
+    let running = 0;
+    let most = 0;
+    const work = async () => {
+      running++;
+      most = Math.max(most, running);
+      await wait(10);
+      running--;
+      return 1;
+    };
+    const jobs = Array.from({ length: 6 }, () => queue.enqueue('org-a', 'video', {}, work));
+    await wait(1);
+    expect(queue.load).toEqual({ running: 2, waiting: 4 });
+    expect(jobs.filter((job) => job.status === 'queued').length).toBe(4);
+    await Promise.all(jobs.map((job) => queue.settle(job.jobId, 1000)));
+    expect(most).toBe(2);
+    expect(jobs.every((job) => job.status === 'succeeded')).toBe(true);
+    expect(queue.load).toEqual({ running: 0, waiting: 0 });
+  });
+
+  it('a failing job frees its place', async () => {
+    const queue = new JobQueue(undefined, undefined, undefined, { maxRunning: 1 });
+    const bad = queue.enqueue('org-a', 'export', {}, async () => Promise.reject(new Error('no')));
+    const good = queue.enqueue('org-a', 'export', {}, async () => 2);
+    await queue.settle(good.jobId, 1000);
+    expect([bad.status, good.status]).toEqual(['failed', 'succeeded']);
+  });
+
+  it('forgets finished jobs after a while, or when too many are kept', async () => {
+    const timed = new JobQueue(undefined, undefined, undefined, { keepMs: 20 });
+    const job = timed.enqueue('org-a', 'export', {}, async () => 1);
+    await timed.settle(job.jobId, 1000);
+    expect(timed.get('org-a', job.jobId)).toBeDefined();
+    await wait(40);
+    expect(timed.get('org-a', job.jobId)).toBeUndefined();
+
+    const small = new JobQueue(undefined, undefined, undefined, { maxKept: 2 });
+    const done = [];
+    for (let i = 0; i < 3; i++) {
+      const next = small.enqueue('org-a', 'export', {}, async () => i);
+      await small.settle(next.jobId, 1000);
+      await wait(1);
+      done.push(next);
+    }
+    expect(small.get('org-a', done[0]!.jobId)).toBeUndefined();
+    expect(small.get('org-a', done[2]!.jobId)).toBeDefined();
+  });
+
+  it('a forgotten job can still be found in the store', async () => {
+    const store = memoryStore();
+    const queue = new JobQueue(undefined, store, undefined, { keepMs: 10 });
+    const job = queue.enqueue('org-a', 'export', {}, async () => ({ url: 'kept' }));
+    await queue.settle(job.jobId, 1000);
+    await queue.flush();
+    await wait(30);
+    expect(queue.get('org-a', job.jobId)).toBeUndefined();
+    expect(await queue.find('org-a', job.jobId)).toMatchObject({ status: 'succeeded' });
+  });
+});
+
+describe('artifact store paths', () => {
+  let root: string;
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), 'store-paths-'));
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  it('never reads another organization through ".."', () => {
+    const store = new ArtifactStore(root, 'http://localhost', 'key');
+    const theirs = store.put('org-b', 'spec1', 'secret.txt', 'private');
+    const mine = store.put('org-a', 'spec1', 'mine.txt', 'hello');
+    expect(store.read('org-a', mine.relative)?.toString()).toBe('hello');
+    expect(store.read('org-b', theirs.relative)?.toString()).toBe('private');
+    const sneaky = `org/org-a/../org-b/${theirs.relative.slice('org/org-b/'.length)}`;
+    expect(store.read('org-a', sneaky)).toBeNull();
+    expect(store.localPath('org-a', sneaky)).toBeNull();
+    expect(store.read('org-a', 'org/org-a')).toBeNull();
+    expect(store.read('org-a', 'org/org-a/spec1')).toBeNull();
   });
 });

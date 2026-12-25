@@ -30,9 +30,9 @@ const deg = (dx: number, dy: number) => {
   return a < 0 ? a + 360 : a;
 };
 
-function polyline(layer: string, polygon: Point[]): string[] {
+function polyline(layer: string, polygon: Point[], closed = true): string[] {
   return [
-    ...pairs(0, 'POLYLINE', 8, layer, 66, 1, 70, 1, 10, 0, 20, 0, 30, 0),
+    ...pairs(0, 'POLYLINE', 8, layer, 66, 1, 70, closed ? 1 : 0, 10, 0, 20, 0, 30, 0),
     ...polygon.flatMap((p) => [...pairs(0, 'VERTEX', 8, layer), ...point(p)]),
     ...pairs(0, 'SEQEND', 8, layer),
   ];
@@ -84,7 +84,15 @@ function insert(layer: string, block: string, at: Point, xScale: number, yScale:
  * Write one level as DXF R12. Plan units are metres, so 1 drawing unit = 1 m.
  * @deterministic
  */
-export function toDXF(layout: Layout2D): string {
+/** F-204: more to draw on a level's DXF, on layers of its own: services runs and their symbols. */
+export interface DxfExtra {
+  /** Layer names with their AutoCAD colour numbers. */
+  layers: { name: string; color: number }[];
+  lines: { layer: string; points: Point[] }[];
+  texts: { layer: string; at: Point; height: number; value: string }[];
+}
+
+export function toDXF(layout: Layout2D, extra?: DxfExtra): string {
   const walls = new Map(layout.level.walls.map((w) => [w.wallId, w]));
   const entities: string[] = [];
 
@@ -128,14 +136,17 @@ export function toDXF(layout: Layout2D): string {
     entities.push(...text('TEXT', centroid(room.polygon), 0.2, room.label));
   }
 
+  for (const l of extra?.lines ?? []) if (l.points.length >= 2) entities.push(...polyline(l.layer, l.points, false));
+  for (const t of extra?.texts ?? []) entities.push(...text(t.layer, t.at, t.height, t.value));
+  const layers = [...LAYERS.map((name) => ({ name, color: LAYER_COLOR[name]! })), ...(extra?.layers ?? []).filter((l) => !LAYERS.includes(l.name))];
   const lines = [
     ...pairs(0, 'SECTION', 2, 'HEADER', 9, '$ACADVER', 1, 'AC1009', 9, '$INSUNITS', 70, 6, 0, 'ENDSEC'),
     ...pairs(0, 'SECTION', 2, 'TABLES'),
     ...pairs(0, 'TABLE', 2, 'LTYPE', 70, 1),
     ...pairs(0, 'LTYPE', 2, 'CONTINUOUS', 70, 0, 3, 'Solid line', 72, 65, 73, 0, 40, 0),
     ...pairs(0, 'ENDTAB'),
-    ...pairs(0, 'TABLE', 2, 'LAYER', 70, LAYERS.length),
-    ...LAYERS.flatMap((name) => pairs(0, 'LAYER', 2, name, 70, 0, 62, LAYER_COLOR[name]!, 6, 'CONTINUOUS')),
+    ...pairs(0, 'TABLE', 2, 'LAYER', 70, layers.length),
+    ...layers.flatMap((l) => pairs(0, 'LAYER', 2, l.name, 70, 0, 62, l.color, 6, 'CONTINUOUS')),
     ...pairs(0, 'ENDTAB', 0, 'ENDSEC'),
     ...pairs(0, 'SECTION', 2, 'BLOCKS'),
     ...blocks(),

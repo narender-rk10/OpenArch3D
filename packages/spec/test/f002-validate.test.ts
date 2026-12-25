@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { parseSpec, SpecError, validateSpec } from '../src/index.js';
-import { fixtureNames, readFixture } from './helpers.js';
+import { parseSpec, SpecError, validateBuilding, validateSpec } from '../src/index.js';
+import { fixtureNames, readFixture, readV1 } from './helpers.js';
 
-const base = () => readFixture('03-2br-90m2');
+const base = () => readV1('03-2br-90m2');
 
 describe('F-002 validateSpec', () => {
   it.each(fixtureNames())('%s is valid', (name) => {
@@ -15,7 +15,7 @@ describe('F-002 validateSpec', () => {
   it('rejects unknown fields with a precise path and a spelling hint', () => {
     const spec = base();
     spec.levels[0].walls[2].startt = [0, 0];
-    const { ok, issues } = validateSpec(spec);
+    const { ok, issues } = validateBuilding(spec);
     expect(ok).toBe(false);
     expect(issues[0]).toMatchObject({ path: 'levels[0].walls[2].startt', code: 'SPEC_INVALID' });
     expect(issues[0]!.hint).toContain('"start"');
@@ -26,7 +26,7 @@ describe('F-002 validateSpec', () => {
     spec.units = 'cubits';
     spec.levels[0].walls[0].thickness = -1;
     spec.extra = true;
-    const { issues } = validateSpec(spec);
+    const { issues } = validateBuilding(spec);
     expect(issues.length).toBeGreaterThanOrEqual(3);
     for (const issue of issues) expect(issue.hint, issue.path).toBeTruthy();
   });
@@ -34,20 +34,20 @@ describe('F-002 validateSpec', () => {
   it('rejects rather than coerces', () => {
     const spec = base();
     spec.levels[0].walls[0].thickness = '0.2';
-    expect(validateSpec(spec).ok).toBe(false);
+    expect(validateBuilding(spec).ok).toBe(false);
   });
 
   it('raises SPEC_INCOMPLETE for an empty program', () => {
     const spec = base();
     spec.program.rooms = [];
-    expect(validateSpec(spec).issues[0]).toMatchObject({ code: 'SPEC_INCOMPLETE', path: 'program.rooms' });
+    expect(validateBuilding(spec).issues[0]).toMatchObject({ code: 'SPEC_INCOMPLETE', path: 'program.rooms' });
   });
 
   it('hints the minimum area for a bedroom', () => {
     const spec = base();
     const i = spec.program.rooms.findIndex((room: any) => room.type === 'bedroom');
     spec.program.rooms[i].minArea = 3;
-    const issue = validateSpec(spec).issues[0]!;
+    const issue = validateBuilding(spec).issues[0]!;
     expect(issue.code).toBe('SPEC_INCOMPLETE');
     expect(issue.hint).toBe(`rooms[${i}].minArea must be ≥ 6 for bedrooms`);
   });
@@ -58,7 +58,7 @@ describe('F-002 validateSpec', () => {
       { wallId: 'cross-a', start: [1, 1], end: [3, 3], thickness: 0.1, height: 2.7, type: 'interior' },
       { wallId: 'cross-b', start: [1, 3], end: [3, 1], thickness: 0.1, height: 2.7, type: 'interior' },
     );
-    const issue = validateSpec(spec).issues.find((i) => i.code === 'GEOMETRY_SELF_INTERSECT')!;
+    const issue = validateBuilding(spec).issues.find((i) => i.code === 'GEOMETRY_SELF_INTERSECT')!;
     expect(issue.message).toContain('"cross-a"');
     expect(issue.message).toContain('"cross-b"');
   });
@@ -67,11 +67,11 @@ describe('F-002 validateSpec', () => {
     const duplicate = base();
     const wall = duplicate.levels[0].walls[0];
     duplicate.levels[0].walls.push({ ...wall, wallId: 'wall-copy' });
-    expect(validateSpec(duplicate).issues[0]?.code).toBe('GEOMETRY_SELF_INTERSECT');
+    expect(validateBuilding(duplicate).issues[0]?.code).toBe('GEOMETRY_SELF_INTERSECT');
 
     const zero = base();
     zero.levels[0].walls[0].end = zero.levels[0].walls[0].start;
-    expect(validateSpec(zero).issues.map((i) => i.code)).toContain('GEOMETRY_SELF_INTERSECT');
+    expect(validateBuilding(zero).issues.map((i) => i.code)).toContain('GEOMETRY_SELF_INTERSECT');
   });
 
   it('allows T joints and shared end points', () => {
@@ -84,13 +84,13 @@ describe('F-002 validateSpec', () => {
       height: 2.7,
       type: 'interior',
     });
-    expect(validateSpec(spec).ok).toBe(true);
+    expect(validateBuilding(spec).ok).toBe(true);
   });
 
   it('raises OPENING_OUT_OF_BOUNDS', () => {
     const spec = base();
     spec.levels[0].openings[0].offset = 1000;
-    const issue = validateSpec(spec).issues[0]!;
+    const issue = validateBuilding(spec).issues[0]!;
     expect(issue.code).toBe('OPENING_OUT_OF_BOUNDS');
     expect(issue.path).toBe('levels[0].openings[0].offset');
   });
@@ -98,31 +98,30 @@ describe('F-002 validateSpec', () => {
   it('rejects dangling references and duplicate ids', () => {
     const dangling = base();
     dangling.levels[0].openings[0].wallId = 'nope';
-    expect(validateSpec(dangling).issues[0]?.path).toBe('levels[0].openings[0].wallId');
+    expect(validateBuilding(dangling).issues[0]?.path).toBe('levels[0].openings[0].wallId');
 
     const duplicate = base();
     duplicate.levels[0].walls[1].wallId = duplicate.levels[0].walls[0].wallId;
-    expect(validateSpec(duplicate).issues[0]?.message).toContain('Duplicate wallId');
+    expect(validateBuilding(duplicate).issues[0]?.message).toContain('Duplicate wallId');
   });
 
   it('reports a newer spec version with the upgrade hint', () => {
     const spec = base();
     spec.version = '99.0';
-    expect(validateSpec(spec).issues).toEqual([
+    expect(validateBuilding(spec).issues).toEqual([
       expect.objectContaining({ path: 'version', code: 'SPEC_INVALID', hint: 'upgrade library' }),
     ]);
   });
 
   it('parseSpec throws a coded SpecError', () => {
-    const spec = base();
-    spec.program.rooms = [];
+    const spec = { version: 'not a version' };
     expect(() => parseSpec(spec)).toThrow(SpecError);
-    expect(() => parseSpec(spec)).toThrow(/program.rooms/);
+    expect(() => parseSpec(spec)).toThrow(/version/);
   });
 
   it('handles non-object input', () => {
     for (const input of [null, undefined, 42, 'spec', []]) {
-      expect(validateSpec(input).ok).toBe(false);
+      expect(validateBuilding(input).ok).toBe(false);
     }
   });
 });

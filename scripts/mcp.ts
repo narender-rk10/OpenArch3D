@@ -10,7 +10,8 @@ import { SpecError } from '@openarch3d/spec';
 import { buildBundle } from './build-tour.js';
 
 let bundle: Promise<string> | undefined;
-const tourBundle = () => (bundle ??= buildBundle());
+// A failed build is not kept, so the next walkthrough tries again.
+const tourBundle = () => (bundle ??= buildBundle().catch((error: unknown) => { bundle = undefined; throw error; }));
 
 try {
   const config = loadConfig();

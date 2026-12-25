@@ -293,6 +293,11 @@ export function drawPlan(sheet: Sheet, layout: Layout2D, opts: DrawPlanOptions):
   const wallColor = { exterior: INK, interior: MUTED, party: [0.48, 0.53, 0.59] as Color };
 
   for (const room of layout.rooms) sheet.polygon(room.polygon.map(P), ROOM_FILL);
+  for (const { polygon } of layout.balconies ?? []) {
+    sheet.polygon(polygon.map(P), ROOM_FILL);
+    const [a, b, c, d] = polygon.map(P);
+    sheet.polyline([b!, c!, d!, a!], INK, 0.35);
+  }
   for (const { wallId, polygon } of layout.wallPolys) {
     sheet.polygon(polygon.map(P), wallColor[walls.get(wallId)!.type], opts.tagWalls ? wallId : undefined);
   }

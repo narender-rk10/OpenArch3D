@@ -2,12 +2,12 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { applyOps, parseSpec, validateSpec, type BuildingSpec } from '@openarch3d/spec';
+import { applyOps, buildingSpec, parseSpec, validateBuilding, type BuildingSpec } from '@openarch3d/spec';
 import { PNG } from 'pngjs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BLENDER_SCRIPT, createBlenderProvider, createRenderClient, failedVerdict, judgePreview, pollDelayMs, type EnqueueReq, type ProviderStatus, type RenderProvider } from '../src/index.js';
 
-const spec03 = (): BuildingSpec => parseSpec(JSON.parse(readFileSync(join('examples', '03-2br-90m2', 'spec.json'), 'utf8')));
+const spec03 = (): BuildingSpec => buildingSpec(parseSpec(JSON.parse(readFileSync(join('examples', '03-2br-90m2', 'spec.json'), 'utf8'))));
 
 /** A striped frame with a given brightness, so it has detail in every part. */
 function frame(level: number): Uint8Array {
@@ -182,14 +182,14 @@ describe('F-063 verdict', () => {
     expect(verdict.passed).toBe(false);
     expect(verdict.hints[0]!.code).toBe('lighting.too-dark');
     const patch = verdict.hints[0]!.specPatch!;
-    const next = validateSpec(applyOps(spec, patch)).spec!;
+    const next = validateBuilding(applyOps(spec, patch)).spec!;
     expect(next.render!.sunIntensity).toBeGreaterThan(1);
   });
 
   it('applying the patch and rendering again gives a better lighting score', () => {
     const spec = spec03();
     const dark = judgePreview(frame(0.08), spec);
-    const next = validateSpec(applyOps(spec, dark.hints[0]!.specPatch!)).spec!;
+    const next = validateBuilding(applyOps(spec, dark.hints[0]!.specPatch!)).spec!;
     // A test scene in which light on screen follows the sun, as it does in a real render.
     const again = judgePreview(frame(0.08 * next.render!.sunIntensity!), next);
     expect(again.scores.lighting).toBeGreaterThan(dark.scores.lighting);

@@ -6,9 +6,10 @@ import { fileURLToPath } from 'node:url';
 import type { BuildingSpec } from '@openarch3d/spec';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Accounts, Database, PgJobStore, PgSpecStore, Projects, type Account } from '../src/index.js';
+import { buildingSpec, parseSpec } from '@openarch3d/spec';
 
 const fixture = (name: string): BuildingSpec =>
-  JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples', name, 'spec.json'), 'utf8'));
+  buildingSpec(parseSpec(JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples', name, 'spec.json'), 'utf8'))));
 
 let db: Database;
 let accounts: Accounts;
@@ -67,6 +68,26 @@ describe('saved state', () => {
     await specs.put(a.orgId, { spec, furniture: {} });
     await specs.put(a.orgId, { spec: { ...spec, units: 'imperial' }, furniture: {} });
     expect((await specs.get(a.orgId, spec.specId))?.spec.units).toBe('imperial');
+  });
+
+  it('F-178: keeps each change as a version, goes back to one as a new version, and shows none to another organization', async () => {
+    const spec = { ...fixture('02-1br-55m2'), specId: '01M78VERSIONS0000000000000' };
+    await specs.put(a.orgId, { spec, furniture: {} });
+    await specs.put(a.orgId, { spec, furniture: {} });
+    await specs.put(a.orgId, { spec: { ...spec, units: 'imperial' }, furniture: {} });
+    const versions = await specs.versions(a.orgId, spec.specId);
+    expect(versions.map((v) => v.version)).toEqual([2, 1]);
+    expect(versions[1]!.label).toBe('First saved');
+    const first = await specs.readVersion(a.orgId, spec.specId, 1);
+    await specs.putProject(a.orgId, first!, 'Went back to version 1');
+    expect((await specs.get(a.orgId, spec.specId))?.spec.units).toBe(spec.units);
+    expect((await specs.versions(a.orgId, spec.specId))[0]).toMatchObject({ version: 3, label: 'Went back to version 1' });
+    expect(await specs.versions(b.orgId, spec.specId)).toEqual([]);
+    expect(await specs.readVersion(b.orgId, spec.specId, 1)).toBeUndefined();
+    // F-187: a name is kept with its version, and another organization cannot name it.
+    expect(await specs.nameVersion(a.orgId, spec.specId, 1, 'Client review')).toBe(true);
+    expect((await specs.versions(a.orgId, spec.specId)).at(-1)).toMatchObject({ version: 1, name: 'Client review' });
+    expect(await specs.nameVersion(b.orgId, spec.specId, 1, 'Theirs')).toBe(false);
   });
 
   it('keeps projects and their chat in order', async () => {

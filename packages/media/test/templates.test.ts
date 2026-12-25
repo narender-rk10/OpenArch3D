@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseSpec } from '@openarch3d/spec';
+import { buildingSpec, parseSpec } from '@openarch3d/spec';
 import { describe, expect, it } from 'vitest';
 import { buildVideoManifest, isAdTemplate, planAd, SAFE_MARGINS, VIDEO_TEMPLATES, type AdLevel } from '../src/templates.js';
 
-const spec = parseSpec(JSON.parse(readFileSync(join('examples', '03-2br-90m2', 'spec.json'), 'utf8')));
+const spec = buildingSpec(parseSpec(JSON.parse(readFileSync(join('examples', '03-2br-90m2', 'spec.json'), 'utf8'))));
 
 describe('F-062 video templates', () => {
   it('has a template of about 15 seconds', () => {

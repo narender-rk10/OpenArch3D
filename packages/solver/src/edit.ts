@@ -1,5 +1,5 @@
-import { compilePlan, openingSides, pointInPolygon } from '@openarch3d/compiler-2d';
-import { SpecError, validateSpec, type BuildingSpec, type Level, type Opening, type Point, type Wall } from '@openarch3d/spec';
+import { area, centroid, compilePlan, openingSides, pointInPolygon, traceFaces } from '@openarch3d/compiler-2d';
+import { isEndpoint, relateSegments, SpecError, validateBuilding, type BuildingSpec, type Level, type Opening, type Point, type RoomType, type Wall } from '@openarch3d/spec';
 import { lintPlan, type LintResult } from '@openarch3d/validate';
 
 /** One change made by hand. Coordinates are never sent: only which thing moved, and how far. */
@@ -10,7 +10,15 @@ export type PlanEdit =
   | { type: 'addOpening'; wallId: string; kind: 'door' | 'window'; offset: number }
   | { type: 'removeOpening'; openingId: string }
   | { type: 'flipDoor'; openingId: string }
-  | { type: 'renameRoom'; roomId: string; label: string };
+  | { type: 'renameRoom'; roomId: string; label: string }
+  /** F-235: what a room is for. The rules for that use are checked. */
+  | { type: 'setRoomUse'; roomId: string; use: RoomType }
+  /** F-235: a door's or window's exact size, typed in. */
+  | { type: 'setOpening'; openingId: string; width?: number; height?: number; sillHeight?: number }
+  /** F-236: inside walls drawn point by point, at any angle; a space they close off becomes a room with a door. */
+  | { type: 'drawWalls'; levelId: string; points: Point[] }
+  /** F-235: take out an inside wall, joining the two rooms it parts. */
+  | { type: 'removeWall'; wallId: string };
 
 const EPS = 1e-6;
 const SNAP = 0.05;
@@ -95,6 +103,219 @@ function moveWall(spec: BuildingSpec, wallId: string, by: number): void {
   wall.end = shifted(wall.end);
 }
 
+const fresh = (taken: ReadonlySet<string>, stem: string) => {
+  let n = 1;
+  while (taken.has(`${stem}-${n}`)) n++;
+  return `${stem}-${n}`;
+};
+
+/** Pin every room of a level where it is, so taking a wall out or putting one in cannot swap two like rooms. */
+function pinRooms(spec: BuildingSpec, levelId: string) {
+  const layout = compilePlan(spec).find((l) => l.level.levelId === levelId)!;
+  for (const room of layout.rooms) {
+    const program = spec.program.rooms.find((entry) => entry.roomId === room.roomId);
+    if (!program || program.anchor) continue;
+    const middle = insidePoint(room.polygon);
+    program.anchor = [round(middle[0]), round(middle[1])];
+  }
+  return layout;
+}
+
+/** The middle of the widest run across a shape: inside it whatever its form, an L included. */
+function insidePoint(polygon: readonly Point[]): Point {
+  const middle = centroid([...polygon]);
+  if (pointInPolygon(middle, [...polygon])) return middle;
+  const ys = polygon.map((p) => p[1]);
+  const [low, high] = [Math.min(...ys), Math.max(...ys)];
+  let best = { width: -1, at: middle };
+  for (let i = 1; i < 12; i++) {
+    const y = low + ((high - low) * i) / 12;
+    const hits = polygon
+      .flatMap((p, k) => {
+        const q = polygon[(k + 1) % polygon.length]!;
+        return p[1] > y === q[1] > y ? [] : [p[0] + ((y - p[1]) / (q[1] - p[1])) * (q[0] - p[0])];
+      })
+      .sort((a, b) => a - b);
+    for (let k = 0; k + 1 < hits.length; k += 2) if (hits[k + 1]! - hits[k]! > best.width) best = { width: hits[k + 1]! - hits[k]!, at: [(hits[k]! + hits[k + 1]!) / 2, y] };
+  }
+  return best.at;
+}
+
+const lengthOf = (wall: Pick<Wall, 'start' | 'end'>) => Math.hypot(wall.end[0] - wall.start[0], wall.end[1] - wall.start[1]);
+/** Unit vectors along a wall and to its left. */
+const axesOf = (wall: Pick<Wall, 'start' | 'end'>): { u: Point; n: Point } => {
+  const length = lengthOf(wall) || 1;
+  const u: Point = [(wall.end[0] - wall.start[0]) / length, (wall.end[1] - wall.start[1]) / length];
+  return { u, n: [-u[1], u[0]] };
+};
+
+/**
+ * F-236: inside walls drawn point by point, at any angle. A wall may stop part-way. Where the walls close off a
+ * space it becomes a room, and each new room gets a door in a drawn wall.
+ */
+function drawWalls(spec: BuildingSpec, levelId: string, points: readonly Point[]): void {
+  const level = spec.levels.find((candidate) => candidate.levelId === levelId);
+  if (!level) throw invalid(`No level "${levelId}".`, 'Choose a floor of this building.');
+  const layout = pinRooms(spec, levelId);
+  const standing = [...level.walls];
+
+  // A point meant to be on a wall is put exactly on it, or the two would not join.
+  const settle = (p: Point): Point => {
+    for (const wall of standing) for (const end of [wall.start, wall.end]) if (Math.hypot(end[0] - p[0], end[1] - p[1]) < 0.02) return [end[0], end[1]];
+    for (const wall of standing) {
+      const { u, n } = axesOf(wall);
+      const [dx, dy] = [p[0] - wall.start[0], p[1] - wall.start[1]];
+      const along = dx * u[0] + dy * u[1];
+      if (Math.abs(dx * n[0] + dy * n[1]) < 0.02 && along > 0 && along < lengthOf(wall)) return [wall.start[0] + u[0] * along, wall.start[1] + u[1] * along];
+    }
+    return [round(p[0]), round(p[1])];
+  };
+  const path = points.map(settle).filter((p, i, all) => i === 0 || Math.hypot(p[0] - all[i - 1]![0], p[1] - all[i - 1]![1]) > EPS);
+  const drawn = path.slice(1).map((end, i) => ({ start: path[i]!, end }));
+  if (drawn.length === 0) throw invalid('A wall needs a start and an end.', 'Click two different points.');
+  if (drawn.some((wall) => lengthOf(wall) < 0.2)) throw invalid('That wall is too short.', 'Make each piece at least 20 cm long.');
+
+  // Cut the drawn walls where they meet others, so every joint is at an end.
+  const pieces: { start: Point; end: Point }[] = [];
+  drawn.forEach((wall, i) => {
+    const length = lengthOf(wall);
+    const stops: { t: number; at: Point }[] = [{ t: 0, at: wall.start }, { t: 1, at: wall.end }];
+    for (const other of [...standing, ...drawn.filter((_, k) => k !== i)]) {
+      const relation = relateSegments(wall.start, wall.end, other.start, other.end);
+      if (relation.kind === 'overlap') throw invalid('There is already a wall along there.', 'Draw beside it, or move that wall instead.');
+      if (relation.kind !== 'touch') continue;
+      if (!isEndpoint(relation.ta, length)) stops.push({ t: relation.ta, at: relation.at });
+      if (!('wallId' in other)) continue;
+      const along = relation.tb * lengthOf(other);
+      const inTheWay = level.openings.find((o) => o.wallId === (other as Wall).wallId && along > o.offset - 0.05 && along < o.offset + o.width + 0.05);
+      if (inTheWay) throw invalid(`The new wall would run into "${inTheWay.openingId}".`, 'Meet that wall beside it, or move it first.');
+    }
+    stops.sort((a, b) => a.t - b.t);
+    for (let k = 1; k < stops.length; k++) if ((stops[k]!.t - stops[k - 1]!.t) * length > 0.001) pieces.push({ start: stops[k - 1]!.at, end: stops[k]!.at });
+  });
+  const spaces = [...layout.rooms.map((room) => room.polygon), ...layout.unassigned];
+  for (const piece of pieces) {
+    const middle: Point = [(piece.start[0] + piece.end[0]) / 2, (piece.start[1] + piece.end[1]) / 2];
+    if (!spaces.some((polygon) => pointInPolygon(middle, polygon))) throw invalid('That goes outside the building.', 'Draw inside it. To make the building bigger, move an outside wall.');
+  }
+
+  const like = standing.find((wall) => wall.type === 'interior');
+  const height = (like ?? standing[0]!).height;
+  const wallIds = new Set(spec.levels.flatMap((l) => l.walls.map((w) => w.wallId)));
+  const added: Wall[] = pieces.map((piece) => {
+    const wallId = fresh(wallIds, 'wall-added');
+    wallIds.add(wallId);
+    return { wallId, ...piece, thickness: like?.thickness ?? 0.1, height, type: 'interior' };
+  });
+  const outside = traceFaces(standing).outer.length;
+  level.walls.push(...added);
+  const faces = traceFaces(level.walls);
+  if (faces.outer.length > outside) throw invalid('That closes off a space standing free in the middle of a room.', 'Join it to a wall.');
+
+  const sides = (opening: Opening) => {
+    const { left, right } = openingSides(opening, level.walls.find((wall) => wall.wallId === opening.wallId)!);
+    return [left, right] as const;
+  };
+  for (const room of layout.rooms) {
+    const parts = faces.interior.filter((face) => pointInPolygon(insidePoint(face), room.polygon)).sort((a, b) => area(b) - area(a));
+    if (parts.length < 2) continue;
+    if (area(parts.at(-1)!) < 0.5) throw invalid('That leaves a space too small to use.', 'Leave at least half a square metre on each side.');
+    const program = spec.program.rooms.find((entry) => entry.roomId === room.roomId);
+    if (!program) throw invalid(`${room.label} cannot be divided here.`, 'Ask the assistant to divide it.');
+    // The room keeps its name on its biggest part; the others are new.
+    const anchor = (face: readonly Point[]): Point => insidePoint(face).map(round) as Point;
+    program.anchor = anchor(parts[0]!);
+    delete program.targetArea;
+    delete program.minArea;
+    for (const part of parts.slice(1)) {
+      const roomId = fresh(new Set(spec.program.rooms.map((entry) => entry.roomId)), 'room-added');
+      const labels = new Set(spec.program.rooms.map((entry) => entry.label));
+      let label = 'New room';
+      for (let n = 2; labels.has(label); n++) label = `New room ${n}`;
+      // A store has the fewest rules to meet. What it is really for is said next, and checked then.
+      spec.program.rooms.push({ roomId, label, type: 'storage', ...(program.levelId ? { levelId: program.levelId } : {}), anchor: anchor(part) });
+      for (const unit of spec.building?.units ?? []) if (unit.roomIds.includes(room.roomId)) unit.roomIds.push(roomId);
+    }
+
+    // Each new room opens into the old one or another new one. A door it already has is not enough: it may be the
+    // front door, and the way in would then be cut off from the rest of the home.
+    const reached = [parts[0]!];
+    let waiting = parts.slice(1);
+    const byLength = [...added].sort((a, b) => lengthOf(b) - lengthOf(a));
+    const fit = (): Point[] | null => {
+      for (const wall of byLength) {
+        const free = lengthOf(wall) - 0.9;
+        if (free < 0.3) continue;
+        for (const offset of [free / 2, 0.2, free - 0.2, free / 4, (free * 3) / 4]) {
+          for (const swing of SWING_ORDER) {
+            const openingId = fresh(new Set(spec.levels.flatMap((l) => l.openings.map((o) => o.openingId))), 'door-added');
+            const door: Opening = { openingId, kind: 'door', wallId: wall.wallId, offset: snap(offset), width: 0.9, height: 2.1, swing };
+            const [a, b] = sides(door);
+            const inside = (face: Point[]) => pointInPolygon(a, face) || pointInPolygon(b, face);
+            const next = waiting.find(inside);
+            if (!next || !reached.some(inside)) break;
+            level.openings.push(door);
+            const alone = { ...spec, levels: [level] };
+            if (!lintPlan(compilePlan(alone), alone).issues.some((issue) => issue.severity === 'error' && issue.refs?.includes(openingId))) return next;
+            level.openings.pop();
+          }
+        }
+      }
+      return null;
+    };
+    while (waiting.length > 0) {
+      const next = fit();
+      if (!next) throw invalid('There is no place for a door into the new room.', 'Leave a straight piece of wall at least 1.3 m long, clear of other doors.');
+      reached.push(next);
+      waiting = waiting.filter((part) => part !== next);
+    }
+  }
+}
+
+/** F-235: take out an inside wall. The bigger of the two rooms it parted keeps its name and takes the other in. */
+function removeWall(spec: BuildingSpec, wallId: string): void {
+  const { level, wall } = findWall(spec, wallId);
+  if (wall.type !== 'interior') throw invalid('Outside walls hold the building up and keep the weather out.', 'Only inside walls can be taken out here.');
+  const { u, n } = axesOf(wall);
+  const long = lengthOf(wall);
+  const leans = level.walls.some(
+    (other) =>
+      other !== wall &&
+      [other.start, other.end].some((p) => {
+        const [dx, dy] = [p[0] - wall.start[0], p[1] - wall.start[1]];
+        const along = dx * u[0] + dy * u[1];
+        return Math.abs(dx * n[0] + dy * n[1]) < EPS && along > EPS && along < long - EPS;
+      }),
+  );
+  if (leans) throw invalid('Other walls end on this one.', 'Take those out first, or move this wall instead.');
+  const layout = pinRooms(spec, level.levelId);
+  // The rooms beside it, found by stepping off it at a few places.
+  const beside = new Set<string>();
+  for (const t of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+    for (const side of [1, -1]) {
+      const off = side * (wall.thickness / 2 + 0.1);
+      const at: Point = [wall.start[0] + u[0] * long * t + n[0] * off, wall.start[1] + u[1] * long * t + n[1] * off];
+      const room = layout.rooms.find((candidate) => pointInPolygon(at, candidate.polygon));
+      if (room) beside.add(room.roomId);
+    }
+  }
+  if (beside.size > 2 || beside.size === 0) throw invalid('This wall parts more than two rooms.', 'Ask the assistant to change it.');
+  level.walls = level.walls.filter((candidate) => candidate !== wall);
+  level.openings = level.openings.filter((opening) => opening.wallId !== wallId);
+  // A wall that stops part-way has the same room on both sides, so no room goes with it.
+  if (beside.size === 1) return;
+  const size = (roomId: string) => area(layout.rooms.find((room) => room.roomId === roomId)!.polygon);
+  const [keep, gone] = [...beside].sort((a, b) => size(b) - size(a)) as [string, string];
+  spec.program.rooms = spec.program.rooms.filter((room) => room.roomId !== gone);
+  for (const room of spec.program.rooms) {
+    if (room.adjacency) room.adjacency = room.adjacency.filter((entry) => !Object.values(entry as Record<string, unknown>).includes(gone));
+    if (room.openTo === gone) delete room.openTo;
+  }
+  const kept = spec.program.rooms.find((room) => room.roomId === keep)!;
+  delete kept.targetArea;
+  for (const unit of spec.building?.units ?? []) unit.roomIds = unit.roomIds.filter((id) => id !== gone);
+}
+
 /** Apply a hand edit to a copy of a spec. Nothing is saved here. */
 function applyEdit(input: BuildingSpec, edit: PlanEdit): BuildingSpec {
   const spec = structuredClone(input);
@@ -135,6 +356,30 @@ function applyEdit(input: BuildingSpec, edit: PlanEdit): BuildingSpec {
       opening.swing = SWING_ORDER[(SWING_ORDER.indexOf(opening.swing ?? 'in-left') + 1) % SWING_ORDER.length]!;
       break;
     }
+    case 'setRoomUse': {
+      const room = spec.program.rooms.find((candidate) => candidate.roomId === edit.roomId);
+      if (!room) throw invalid('That room is not on the plan.', 'Choose a room on the plan.');
+      room.type = edit.use;
+      delete room.minArea;
+      delete room.targetArea;
+      break;
+    }
+    case 'setOpening': {
+      const { opening } = findOpening(spec, edit.openingId);
+      if (edit.width !== undefined) opening.width = snap(edit.width);
+      if (edit.height !== undefined) opening.height = snap(edit.height);
+      if (edit.sillHeight !== undefined) {
+        if (opening.kind !== 'window') throw invalid('Only windows have a sill.', 'Choose a window.');
+        opening.sillHeight = snap(edit.sillHeight);
+      }
+      break;
+    }
+    case 'drawWalls':
+      drawWalls(spec, edit.levelId, edit.points);
+      break;
+    case 'removeWall':
+      removeWall(spec, edit.wallId);
+      break;
     case 'renameRoom': {
       const room = spec.program.rooms.find((candidate) => candidate.roomId === edit.roomId);
       const label = edit.label.trim();
@@ -162,7 +407,7 @@ function stayInBuildableArea(spec: BuildingSpec): void {
 
 /** Check a spec fully. Returns its lint when it is at least as sound as `before`, and throws otherwise. */
 export function checkEdited(next: BuildingSpec, before?: BuildingSpec): { spec: BuildingSpec; lint: LintResult } {
-  const checked = validateSpec(next);
+  const checked = validateBuilding(next);
   if (!checked.spec) {
     const first = checked.issues[0]!;
     throw new SpecError(first.code === 'OPENING_OUT_OF_BOUNDS' || first.code === 'GEOMETRY_SELF_INTERSECT' ? first.code : 'SPEC_INVALID', first.message, {

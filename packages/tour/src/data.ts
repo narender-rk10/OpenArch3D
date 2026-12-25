@@ -1,5 +1,7 @@
+import { computeServices, wallPlacer } from '@openarch3d/services';
+import type { ServicesView } from '@openarch3d/services/three';
 import { materialFor, SWATCHES, type Material } from '@openarch3d/assets';
-import { centroid, dimension, openingSides, pointInPolygon, resolveRef, type Layout2D } from '@openarch3d/compiler-2d';
+import { centroid, dimension, openingSides, pointInPolygon, resolveRef, specIdOf, type Layout2D } from '@openarch3d/compiler-2d';
 import { extractColliders } from '@openarch3d/compiler-3d/colliders';
 import type { SceneGraph } from '@openarch3d/compiler-3d';
 import type { BuildingSpec, Point } from '@openarch3d/spec';
@@ -18,6 +20,14 @@ function linksOf(layout: Layout2D): TourLink[] {
     const normal: Point = [(left[0] - center[0]) / reach, (left[1] - center[1]) / reach];
     return [{ doorId: opening.openingId, a: sideOf(left), b: sideOf(right), at: center, normal }];
   });
+}
+
+/** The unit a room belongs to, named for the walker, in a building of several units. */
+function unitOf(spec: BuildingSpec, roomId: string): { unit?: string } {
+  const units = spec.building?.units ?? [];
+  if (units.length < 2) return {};
+  const unit = units.find((u) => u.roomIds.includes(roomId));
+  return unit ? { unit: unit.name } : {};
 }
 
 /**
@@ -41,7 +51,8 @@ export function buildTourData(spec: BuildingSpec, scene: SceneGraph): TourData {
       label: dim.value.toFixed(2),
     })),
     rooms: layout.rooms.map((room) => {
-      const programIndex = spec.program.rooms.findIndex((entry) => entry.roomId === room.roomId);
+      // A room on a copy of a repeated level is the same program room (F-154).
+      const programIndex = spec.program.rooms.findIndex((entry) => entry.roomId === specIdOf(room.roomId));
       const finishes = spec.program.rooms[programIndex]?.finishes;
       const material = (surface: 'floors' | 'ceilings') =>
         scene.nodes.find((node) => node.group === surface && node.specRef === `room:${room.roomId}`)?.material ?? LABEL_FALLBACK_MATERIAL;
@@ -54,6 +65,7 @@ export function buildTourData(spec: BuildingSpec, scene: SceneGraph): TourData {
         programIndex,
         floor: material('floors'),
         ceiling: material('ceilings'),
+        ...unitOf(spec, specIdOf(room.roomId)),
         finishes: finishes
           ? {
               ...(finishes.floor !== undefined ? { floor: finishes.floor } : {}),
@@ -85,8 +97,26 @@ export function buildTourData(spec: BuildingSpec, scene: SceneGraph): TourData {
     colliders: extractColliders(scene),
     materials,
     swatches: { floor: SWATCHES.floor, ceiling: SWATCHES.ceiling },
+    ...servicesOf(spec, scene),
+    ...(scene.climbs?.length ? { climbs: scene.climbs } : {}),
     ...(spec.decor?.objects?.length
       ? { objects: spec.decor.objects.map(({ src, levelId, position, rotation, scale, model }) => ({ src, levelId, position, rotation, scale, model })) }
       : {}),
+  };
+}
+
+/** F-199: the wiring and plumbing, only what the walkthrough draws. */
+function servicesOf(spec: BuildingSpec, scene: SceneGraph): { services?: ServicesView } {
+  if (!spec.services) return {};
+  const calc = computeServices(spec.services, scene.layouts);
+  if (!calc.runs.length && !calc.marks.length) return {};
+  const place = wallPlacer(scene.layouts);
+  return {
+    services: {
+      // F-218: each part's extra system and the circuits' names, for the walkthrough's picker and its key.
+      runs: calc.runs.map(({ system, color, size, path3, levelId, circuitId, group }) => ({ system, color, size, path3, levelId, ...(circuitId ? { circuitId } : {}), ...(group ? { group } : {}) })),
+      marks: calc.marks.map(({ system, kind, at, z, color, levelId, label, group }) => ({ system, kind, at, z, color, levelId, label, place: place({ levelId, at }), ...(group ? { group } : {}) })),
+      circuitNames: calc.circuits.map((c) => ({ id: c.circuit.id, name: c.circuit.name })),
+    },
   };
 }

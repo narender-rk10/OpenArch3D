@@ -3,6 +3,7 @@ import CATALOG from './data/catalog.json' with { type: 'json' };
 import FINISHES from './data/finishes.json' with { type: 'json' };
 
 export * from './regions.js';
+export * from './places.js';
 
 export interface CatalogItem {
   id: string;

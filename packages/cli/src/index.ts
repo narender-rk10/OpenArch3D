@@ -3,6 +3,7 @@
  * and with --json prints one object that matches `CliResultSchema`.
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { loadSoundPack } from '@openarch3d/assets/sounds';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -11,7 +12,7 @@ import { areaSchedule, compilePlan, renderLevelSVG, toDXF, type Layout2D } from 
 import { addFurniture, buildBuilding, exportGLB, extractColliders, placeFurniture } from '@openarch3d/compiler-3d';
 import { buildClientDeck, buildDrawingSet, buildSpecBook, drawingSetPaper, PRICING_TABLES } from '@openarch3d/compiler-pdf';
 import { solveLayout } from '@openarch3d/solver';
-import { canonicalJson, ENV_PREFIX, PACKAGE_NAME, SpecError, validateSpec, type BuildingSpec } from '@openarch3d/spec';
+import { canonicalJson, ENV_PREFIX, PACKAGE_NAME, SpecError, validateAnyBuilding, type BuildingSpec } from '@openarch3d/spec';
 import { buildTourData } from '@openarch3d/tour/data';
 import { standaloneHtml } from '@openarch3d/tour/standalone';
 import { lintPlan, PROFILES, type LintResult } from '@openarch3d/validate';
@@ -74,7 +75,7 @@ function loadSpec(path: string | undefined): BuildingSpec {
   } catch (error) {
     throw new Usage(`"${path}" is not valid JSON: ${(error as Error).message}`);
   }
-  const checked = validateSpec(raw);
+  const checked = validateAnyBuilding(raw);
   if (!checked.spec) {
     const first = checked.issues[0]!;
     throw new SpecError('SPEC_INVALID', `${first.path}: ${first.message}`, first.hint ? { hint: first.hint } : {});
@@ -140,7 +141,7 @@ async function tourPage(spec: BuildingSpec, layouts: Layout2D[]): Promise<string
     write: false,
     logLevel: 'error',
   });
-  return standaloneHtml({ title: titleOf(spec), bundleJs: script.outputFiles[0]!.text, glb: glb.bytes, data: buildTourData(spec, scene) });
+  return standaloneHtml({ title: titleOf(spec), bundleJs: script.outputFiles[0]!.text, glb: glb.bytes, data: buildTourData(spec, scene), sounds: loadSoundPack() });
 }
 
 async function buildAll(spec: BuildingSpec, layouts: Layout2D[], out: string): Promise<string[]> {

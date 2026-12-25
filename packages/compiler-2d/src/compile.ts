@@ -1,4 +1,5 @@
 import type { BuildingSpec, Issue, Level } from '@openarch3d/spec';
+import { placeBalconies } from './balconies.js';
 import { placeOpenings } from './openings.js';
 import { deriveRooms, traceFaces } from './rooms.js';
 import type { Layout2D } from './types.js';
@@ -14,7 +15,8 @@ export function compileLevel(spec: BuildingSpec, level: Level): Layout2D {
     joints,
   );
   const { outer } = traceFaces(effectiveWalls(level).walls);
-  const issues: Issue[] = [...wallIssues, ...roomIssues, ...openingIssues];
+  const { balconies, issues: balconyIssues } = placeBalconies(level, outer);
+  const issues: Issue[] = [...wallIssues, ...roomIssues, ...openingIssues, ...balconyIssues];
   unassigned.forEach((polygon, i) => {
     issues.push({
       code: 'room.unassigned',
@@ -32,6 +34,7 @@ export function compileLevel(spec: BuildingSpec, level: Level): Layout2D {
     unassigned,
     openings,
     footprint: outer,
+    ...(balconies.length > 0 ? { balconies } : {}),
     issues,
   };
 }

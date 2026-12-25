@@ -2,6 +2,8 @@ import { doorGeometry, type Polygon } from '@openarch3d/compiler-2d';
 import { segmentLength, type Point } from '@openarch3d/spec';
 import type { SceneGraph } from './scene.js';
 
+export { inShaft, STEP_REACH, stairHeights, type StairClimb } from './stair.js';
+
 /** A solid box in plan coordinates, turned by `angle` radians about its centre. */
 export interface ColliderBox {
   x: number;
@@ -110,7 +112,9 @@ export function extractColliders(scene: SceneGraph): Colliders {
         zMax: round(zMin + opening.height),
       });
     }
-    out.bounds.push({ levelId: level.levelId, elevation: level.elevation, height: level.height, polygons: layout.footprint });
+    // A balcony is walkable, out to its balustrade.
+    const balconies = (layout.balconies ?? []).map((balcony) => balcony.walkable);
+    out.bounds.push({ levelId: level.levelId, elevation: level.elevation, height: level.height, polygons: [...layout.footprint, ...balconies] });
   }
   if (scene.furniture && scene.furniture.length > 0) out.furniture = scene.furniture;
   return out;

@@ -1,314 +1,341 @@
 {
-  "constraints": {},
-  "levels": [
+  "buildings": [
     {
-      "elevation": 0,
-      "height": 3,
-      "levelId": "ground",
-      "name": "Ground",
-      "openings": [
+      "buildingId": "main",
+      "levels": [
         {
-          "height": 2.1,
-          "kind": "door",
-          "offset": 1.5,
-          "openingId": "door-entry",
-          "swing": "in-left",
-          "wallId": "wall-south",
-          "width": 1
-        },
-        {
-          "height": 2.1,
-          "kind": "door",
-          "offset": 1.5,
-          "openingId": "door-reception",
-          "swing": "out-left",
-          "wallId": "wall-corr-south",
-          "width": 0.9
-        },
-        {
-          "height": 2.1,
-          "kind": "door",
-          "offset": 7,
-          "openingId": "door-open-office",
-          "swing": "out-left",
-          "wallId": "wall-corr-south",
-          "width": 0.9
-        },
-        {
-          "height": 2.1,
-          "kind": "door",
-          "offset": 1.5,
-          "openingId": "door-meeting",
-          "swing": "in-left",
-          "wallId": "wall-corr-north",
-          "width": 0.9
-        },
-        {
-          "height": 2.1,
-          "kind": "door",
-          "offset": 5.2,
-          "openingId": "door-office",
-          "swing": "in-left",
-          "wallId": "wall-corr-north",
-          "width": 0.9
-        },
-        {
-          "height": 2.1,
-          "kind": "door",
-          "offset": 8.2,
-          "openingId": "door-wc",
-          "swing": "in-left",
-          "wallId": "wall-corr-north",
-          "width": 0.8
-        },
-        {
-          "height": 2.1,
-          "kind": "door",
-          "offset": 10.4,
-          "openingId": "door-storage",
-          "swing": "in-left",
-          "wallId": "wall-corr-north",
-          "width": 0.8
-        },
-        {
-          "height": 1.4,
-          "kind": "window",
-          "offset": 5.5,
-          "openingId": "win-open-1",
-          "sillHeight": 0.9,
-          "wallId": "wall-south",
-          "width": 2
-        },
-        {
-          "height": 1.4,
-          "kind": "window",
-          "offset": 9,
-          "openingId": "win-open-2",
-          "sillHeight": 0.9,
-          "wallId": "wall-south",
-          "width": 2
-        },
-        {
-          "height": 1.4,
-          "kind": "window",
-          "offset": 9,
-          "openingId": "win-meeting",
-          "sillHeight": 0.9,
-          "wallId": "wall-north",
-          "width": 1.8
-        },
-        {
-          "height": 1.4,
-          "kind": "window",
-          "offset": 5.2,
-          "openingId": "win-office",
-          "sillHeight": 0.9,
-          "wallId": "wall-north",
-          "width": 1.5
+          "elevation": 0,
+          "height": 3,
+          "levelId": "ground",
+          "name": "Ground",
+          "openings": [
+            {
+              "height": 2.1,
+              "kind": "door",
+              "offset": 1.5,
+              "openingId": "door-entry",
+              "swing": "in-left",
+              "wallId": "wall-south",
+              "width": 1
+            },
+            {
+              "height": 2.1,
+              "kind": "door",
+              "offset": 1.5,
+              "openingId": "door-reception",
+              "swing": "out-left",
+              "wallId": "wall-corr-south",
+              "width": 0.9
+            },
+            {
+              "height": 2.1,
+              "kind": "door",
+              "offset": 7,
+              "openingId": "door-open-office",
+              "swing": "out-left",
+              "wallId": "wall-corr-south",
+              "width": 0.9
+            },
+            {
+              "height": 2.1,
+              "kind": "door",
+              "offset": 1.5,
+              "openingId": "door-meeting",
+              "swing": "in-left",
+              "wallId": "wall-corr-north",
+              "width": 0.9
+            },
+            {
+              "height": 2.1,
+              "kind": "door",
+              "offset": 5.2,
+              "openingId": "door-office",
+              "swing": "in-left",
+              "wallId": "wall-corr-north",
+              "width": 0.9
+            },
+            {
+              "height": 2.1,
+              "kind": "door",
+              "offset": 8.2,
+              "openingId": "door-wc",
+              "swing": "in-left",
+              "wallId": "wall-corr-north",
+              "width": 0.8
+            },
+            {
+              "height": 2.1,
+              "kind": "door",
+              "offset": 10.4,
+              "openingId": "door-storage",
+              "swing": "in-left",
+              "wallId": "wall-corr-north",
+              "width": 0.8
+            },
+            {
+              "height": 1.4,
+              "kind": "window",
+              "offset": 5.5,
+              "openingId": "win-open-1",
+              "sillHeight": 0.9,
+              "wallId": "wall-south",
+              "width": 2
+            },
+            {
+              "height": 1.4,
+              "kind": "window",
+              "offset": 9,
+              "openingId": "win-open-2",
+              "sillHeight": 0.9,
+              "wallId": "wall-south",
+              "width": 2
+            },
+            {
+              "height": 1.4,
+              "kind": "window",
+              "offset": 9,
+              "openingId": "win-meeting",
+              "sillHeight": 0.9,
+              "wallId": "wall-north",
+              "width": 1.8
+            },
+            {
+              "height": 1.4,
+              "kind": "window",
+              "offset": 5.2,
+              "openingId": "win-office",
+              "sillHeight": 0.9,
+              "wallId": "wall-north",
+              "width": 1.5
+            }
+          ],
+          "rooms": [],
+          "walls": [
+            {
+              "end": [
+                12,
+                0
+              ],
+              "height": 3,
+              "start": [
+                0,
+                0
+              ],
+              "thickness": 0.2,
+              "type": "exterior",
+              "wallId": "wall-south"
+            },
+            {
+              "end": [
+                12,
+                10
+              ],
+              "height": 3,
+              "start": [
+                12,
+                0
+              ],
+              "thickness": 0.2,
+              "type": "exterior",
+              "wallId": "wall-east"
+            },
+            {
+              "end": [
+                0,
+                10
+              ],
+              "height": 3,
+              "start": [
+                12,
+                10
+              ],
+              "thickness": 0.2,
+              "type": "exterior",
+              "wallId": "wall-north"
+            },
+            {
+              "end": [
+                0,
+                0
+              ],
+              "height": 3,
+              "start": [
+                0,
+                10
+              ],
+              "thickness": 0.2,
+              "type": "exterior",
+              "wallId": "wall-west"
+            },
+            {
+              "end": [
+                12,
+                5
+              ],
+              "height": 3,
+              "start": [
+                0,
+                5
+              ],
+              "thickness": 0.1,
+              "type": "interior",
+              "wallId": "wall-corr-south"
+            },
+            {
+              "end": [
+                12,
+                6.4
+              ],
+              "height": 3,
+              "start": [
+                0,
+                6.4
+              ],
+              "thickness": 0.1,
+              "type": "interior",
+              "wallId": "wall-corr-north"
+            },
+            {
+              "end": [
+                4,
+                5
+              ],
+              "height": 3,
+              "start": [
+                4,
+                0
+              ],
+              "thickness": 0.1,
+              "type": "interior",
+              "wallId": "wall-reception-east"
+            },
+            {
+              "end": [
+                4,
+                10
+              ],
+              "height": 3,
+              "start": [
+                4,
+                6.4
+              ],
+              "thickness": 0.1,
+              "type": "interior",
+              "wallId": "wall-meeting-east"
+            },
+            {
+              "end": [
+                7.5,
+                10
+              ],
+              "height": 3,
+              "start": [
+                7.5,
+                6.4
+              ],
+              "thickness": 0.1,
+              "type": "interior",
+              "wallId": "wall-office-east"
+            },
+            {
+              "end": [
+                9.8,
+                10
+              ],
+              "height": 3,
+              "start": [
+                9.8,
+                6.4
+              ],
+              "thickness": 0.1,
+              "type": "interior",
+              "wallId": "wall-wc-east"
+            }
+          ]
         }
       ],
-      "rooms": [],
-      "walls": [
+      "name": "Office",
+      "origin": [
+        0,
+        0
+      ],
+      "program": {
+        "rooms": [
+          {
+            "label": "Reception",
+            "levelId": "ground",
+            "roomId": "reception",
+            "targetArea": 18.5,
+            "type": "reception"
+          },
+          {
+            "label": "Open Office",
+            "levelId": "ground",
+            "roomId": "open-office",
+            "targetArea": 38.1,
+            "type": "office"
+          },
+          {
+            "label": "Corridor",
+            "levelId": "ground",
+            "roomId": "corridor",
+            "targetArea": 15.4,
+            "type": "corridor"
+          },
+          {
+            "label": "Meeting",
+            "levelId": "ground",
+            "roomId": "meeting",
+            "targetArea": 13.4,
+            "type": "meeting"
+          },
+          {
+            "label": "Office",
+            "levelId": "ground",
+            "roomId": "office",
+            "targetArea": 11.7,
+            "type": "office"
+          },
+          {
+            "label": "WC",
+            "levelId": "ground",
+            "roomId": "wc",
+            "targetArea": 7.5,
+            "type": "bathroom"
+          },
+          {
+            "label": "Storage",
+            "levelId": "ground",
+            "roomId": "storage",
+            "targetArea": 7,
+            "type": "storage"
+          }
+        ]
+      },
+      "units": [
         {
-          "end": [
-            12,
-            0
+          "kind": "office",
+          "name": "Office",
+          "roomIds": [
+            "reception",
+            "open-office",
+            "corridor",
+            "meeting",
+            "office",
+            "wc",
+            "storage"
           ],
-          "height": 3,
-          "start": [
-            0,
-            0
-          ],
-          "thickness": 0.2,
-          "type": "exterior",
-          "wallId": "wall-south"
-        },
-        {
-          "end": [
-            12,
-            10
-          ],
-          "height": 3,
-          "start": [
-            12,
-            0
-          ],
-          "thickness": 0.2,
-          "type": "exterior",
-          "wallId": "wall-east"
-        },
-        {
-          "end": [
-            0,
-            10
-          ],
-          "height": 3,
-          "start": [
-            12,
-            10
-          ],
-          "thickness": 0.2,
-          "type": "exterior",
-          "wallId": "wall-north"
-        },
-        {
-          "end": [
-            0,
-            0
-          ],
-          "height": 3,
-          "start": [
-            0,
-            10
-          ],
-          "thickness": 0.2,
-          "type": "exterior",
-          "wallId": "wall-west"
-        },
-        {
-          "end": [
-            12,
-            5
-          ],
-          "height": 3,
-          "start": [
-            0,
-            5
-          ],
-          "thickness": 0.1,
-          "type": "interior",
-          "wallId": "wall-corr-south"
-        },
-        {
-          "end": [
-            12,
-            6.4
-          ],
-          "height": 3,
-          "start": [
-            0,
-            6.4
-          ],
-          "thickness": 0.1,
-          "type": "interior",
-          "wallId": "wall-corr-north"
-        },
-        {
-          "end": [
-            4,
-            5
-          ],
-          "height": 3,
-          "start": [
-            4,
-            0
-          ],
-          "thickness": 0.1,
-          "type": "interior",
-          "wallId": "wall-reception-east"
-        },
-        {
-          "end": [
-            4,
-            10
-          ],
-          "height": 3,
-          "start": [
-            4,
-            6.4
-          ],
-          "thickness": 0.1,
-          "type": "interior",
-          "wallId": "wall-meeting-east"
-        },
-        {
-          "end": [
-            7.5,
-            10
-          ],
-          "height": 3,
-          "start": [
-            7.5,
-            6.4
-          ],
-          "thickness": 0.1,
-          "type": "interior",
-          "wallId": "wall-office-east"
-        },
-        {
-          "end": [
-            9.8,
-            10
-          ],
-          "height": 3,
-          "start": [
-            9.8,
-            6.4
-          ],
-          "thickness": 0.1,
-          "type": "interior",
-          "wallId": "wall-wc-east"
+          "unitId": "unit-1"
         }
-      ]
+      ],
+      "use": "office"
     }
   ],
+  "constraints": {},
   "metadata": {
     "assumptions": [],
     "brief": "Small office, 120 m2, reception, meeting room, open office.",
     "unresolved": []
-  },
-  "program": {
-    "rooms": [
-      {
-        "label": "Reception",
-        "levelId": "ground",
-        "roomId": "reception",
-        "targetArea": 18.5,
-        "type": "reception"
-      },
-      {
-        "label": "Open Office",
-        "levelId": "ground",
-        "roomId": "open-office",
-        "targetArea": 38.1,
-        "type": "office"
-      },
-      {
-        "label": "Corridor",
-        "levelId": "ground",
-        "roomId": "corridor",
-        "targetArea": 15.4,
-        "type": "corridor"
-      },
-      {
-        "label": "Meeting",
-        "levelId": "ground",
-        "roomId": "meeting",
-        "targetArea": 13.4,
-        "type": "meeting"
-      },
-      {
-        "label": "Office",
-        "levelId": "ground",
-        "roomId": "office",
-        "targetArea": 11.7,
-        "type": "office"
-      },
-      {
-        "label": "WC",
-        "levelId": "ground",
-        "roomId": "wc",
-        "targetArea": 7.5,
-        "type": "bathroom"
-      },
-      {
-        "label": "Storage",
-        "levelId": "ground",
-        "roomId": "storage",
-        "targetArea": 7,
-        "type": "storage"
-      }
-    ]
   },
   "site": {
     "depth": 14,
@@ -323,5 +350,5 @@
   },
   "specId": "01J00000000000000000000005",
   "units": "metric",
-  "version": "1.0"
+  "version": "2.0"
 }

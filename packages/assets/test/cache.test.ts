@@ -2,8 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AssetCache, cachedBackend, cacheLimitFromEnv } from '../src/cache.js';
-import type { CatalogBackend } from '../src/index.js';
+import { AssetCache, cacheLimitFromEnv } from '../src/cache.js';
 
 let dir: string;
 beforeEach(() => {
@@ -24,16 +23,11 @@ function server(size = 10, etag?: string) {
   return { calls, fetch: fetchFake };
 }
 
-const sofa: CatalogBackend = {
-  resolve: async (id) => ({ id, kind: 'furniture', tags: [], dims: { w: 1, h: 1, d: 1 }, thumbUrl: '', glbUrl: 'https://example.test/sofa.glb' }),
-  search: async () => [],
-};
-
 describe('F-051 asset cache', () => {
-  it("two concurrent resolve('sofa.modern-3seat') calls produce one HTTP fetch", async () => {
+  it("two downloads of one file at the same time produce one HTTP fetch", async () => {
     const { calls, fetch } = server();
-    const backend = cachedBackend(sofa, new AssetCache({ dir, fetch }));
-    await Promise.all([backend.resolve('sofa.modern-3seat'), backend.resolve('sofa.modern-3seat')]);
+    const cache = new AssetCache({ dir, fetch });
+    await Promise.all([cache.get('https://example.test/sofa.glb'), cache.get('https://example.test/sofa.glb')]);
     expect(calls).toHaveLength(1);
   });
 

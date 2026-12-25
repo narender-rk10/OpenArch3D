@@ -1,0 +1,70 @@
+/* F-243: the colour key, heading the lists; over the drawing where those are below it. */
+.svc-3d-key summary {
+  line-height: 40px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.svc-3d-key ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.svc-key-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+button.svc-key-row {
+  cursor: pointer;
+}
+button.svc-key-row:hover,
+.svc-key-row[aria-pressed='true'] {
+  background: var(--sunken);
+}
+.svc-key-row[aria-pressed='true'] {
+  font-weight: 600;
+}
+.svc-key-pipe {
+  height: 9px;
+  border-radius: 5px;
+  box-shadow: inset 0 2px 1px rgb(255 255 255 / 0.35), 0 0 0 1px var(--line);
+}
+.svc-3d-key p {
+  margin: 0;
+  padding: 6px 8px 12px;
+}
+.svc-key-all {
+  margin: 6px 8px 12px;
+}
+.svc-3d-key[data-over='true'] {
+  position: absolute;
+  /* Below the row of views, which takes the top of a narrow drawing. */
+  top: 62px;
+  left: 12px;
+  z-index: 2;
+  max-width: 224px;
+  max-height: calc(100% - 178px);
+  overflow: auto;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-size: 14px;
+}
+.svc-3d-key[data-over='true'] summary {
+  position: sticky;
+  top: 0;
+  padding: 0 8px;
+  background: var(--surface);
+}

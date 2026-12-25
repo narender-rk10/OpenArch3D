@@ -5,11 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { BuildingSpec } from '@openarch3d/spec';
+import { buildingSpec, parseSpec } from '@openarch3d/spec';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   ArtifactStore,
   createMcpServer,
+  LOCAL_ORG,
   describePlan,
+  describeProject,
   FileSpecStore,
   JobQueue,
   MAX_AGENT_STEPS,
@@ -25,7 +28,7 @@ import {
 } from '../src/index.js';
 
 const EXAMPLES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples');
-const load = (name: string): BuildingSpec => JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'));
+const load = (name: string): BuildingSpec => buildingSpec(parseSpec(JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'))));
 
 const PROGRAM = {
   rooms: [
@@ -94,7 +97,6 @@ beforeEach(async () => {
     artifacts: new ArtifactStore(join(dir, 'artifacts'), 'http://localhost:9', 'key'),
     jobs: new JobQueue(),
     signingKey: 'key',
-    editorUrl: 'http://localhost:9/editor',
     tourBundle: async () => 'void 0;',
     llmFor: () => nestedLlm,
     log: () => undefined,
@@ -106,6 +108,69 @@ beforeEach(async () => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('the model picks tools from MCP', () => {
+  it('shows the model an attached picture, and gives it to the tool that reads it', async () => {
+    const picture = 'data:image/jpeg;base64,/9j/AAAA';
+    const seen: (readonly string[] | undefined)[] = [];
+    nestedLlm = {
+      complete: async (request: { images?: readonly string[] }) => {
+        seen.push(request.images);
+        return JSON.stringify({ name: 'Bench', recipe: { materials: { wood: { color: '#8b5a2b' } }, parts: [{ shape: 'box', size: [1.8, 0.45, 0.45], at: [0, 0, 0.45], material: 'wood' }] } });
+      },
+    } as Llm;
+    const llm = new ScriptedChat([() => call('make_object', { description: 'the bench in the photo', images: ['data:image/png;base64,ZmFrZQ=='] }), () => say('Made it.')]);
+    let specId: string | null = null;
+    await runAgent({ llm, mcp, context: context(), history: [], message: 'make this bench', images: [picture], onEvent: () => undefined, onSpec: (id) => void (specId = id) });
+    const user = llm.seen[0]!.messages.at(-1)!;
+    expect(JSON.stringify(user.content)).toContain(picture);
+    // The tool got the user's picture, not whatever the model wrote in its place.
+    expect(seen[0]).toEqual([picture]);
+    expect(specId).toBeTruthy();
+  });
+
+  it('plans a township from plain words in chat (F-155)', async () => {
+    nestedLlm = { complete: async () => JSON.stringify({
+      name: 'Riverside',
+      areaHectares: 12,
+      uses: [
+        { zone: 'residential', name: 'Towers', count: 6, floors: 22 },
+        { zone: 'school', name: 'School', count: 1 },
+        { zone: 'park', name: 'Park', count: 1 },
+      ],
+      metro: 'elevated',
+      railway: false,
+      unresolved: [],
+    }) };
+    const words = 'Make a 30 acre township with 6 towers of 22 floors, a school, a park and a metro line.';
+    const llm = new ScriptedChat([() => call('edit_district', { brief: words }), () => say('Your township is planned.')]);
+    const result = await run(llm, words);
+    expect(result.tools).toEqual([{ name: 'edit_district', ok: true }]);
+    const stored = await specs.getProject(LOCAL_ORG, result.specId!);
+    expect(stored!.spec.district!.parcels.filter((p) => p.zone === 'residential')).toHaveLength(6);
+    expect(llm.seen[0]!.messages[0]!.content).toContain('edit_district with brief');
+  });
+
+  it('draws a district from chat with no plan yet, and that starts the project (F-155)', async () => {
+    const district = JSON.parse(readFileSync(join(EXAMPLES, '07-township', 'spec.json'), 'utf8')).district;
+    const llm = new ScriptedChat([
+      () => call('edit_district', { patch: [{ op: 'add', path: '/district', value: district }] }),
+      () => call('edit_district', { patch: [{ op: 'replace', path: '/district/parcels/6/massing/floors', value: 25 }] }),
+      () => say('The township is drawn.'),
+    ]);
+    const result = await run(llm, 'a 12 hectare township with towers, a school and two parks');
+    expect(result.tools).toEqual([{ name: 'edit_district', ok: true }, { name: 'edit_district', ok: true }]);
+    expect(result.specId).toBeTruthy();
+    const stored = await specs.getProject(LOCAL_ORG, result.specId!);
+    expect(stored?.spec.district?.parcels[6]?.massing?.floors).toBe(25);
+  });
+
+  it('will not replace a map with a new plan: it is told to add the building (F-259)', async () => {
+    const llm = new ScriptedChat([() => call('parse_brief', { brief: 'a 1 bed house, 55 m2' }), () => say('ok')]);
+    const result = await run(llm, 'add a house', context({ specId: '01J0000000000000000000000A', hasMap: true }));
+    expect(result.tools).toEqual([{ name: 'parse_brief', ok: false }]);
+    expect(result.specId).toBe('01J0000000000000000000000A');
+    expect((llm.seen[1]!.messages.at(-1) as { content: string }).content).toContain('add_building');
+  });
+
   it('runs a requirement through the tools it chooses, then replies', async () => {
     const llm = new ScriptedChat([
       () => call('parse_brief', { brief: 'a 1 bed flat, 55 m2' }),
@@ -126,7 +191,27 @@ describe('the model picks tools from MCP', () => {
     await run(llm, 'hi');
     expect(llm.seen[0]!.toolNames).toContain('parse_brief');
     expect(llm.seen[0]!.toolNames).toContain('create_tour');
-    expect(llm.seen[0]!.toolNames).not.toContain('open_in_editor');
+  });
+
+  it('F-190: has a tool of its own to play a showing in the open walkthrough, and checks what it is asked', async () => {
+    const llm = new ScriptedChat([() => call('walkthrough_view', { show: 'start-tour' }, 'a'), () => call('walkthrough_view', { show: 'dance' }, 'b'), () => say('Playing.')]);
+    const result = await run(llm, 'give me a tour', context({ specId: 'x' }));
+    expect(llm.seen[0]!.toolNames).toContain('walkthrough_view');
+    expect(result.tools).toEqual([
+      { name: 'walkthrough_view', ok: true },
+      { name: 'walkthrough_view', ok: false },
+    ]);
+    const ends = events.filter((event) => event.type === 'tool_end');
+    expect(ends[0]).toMatchObject({ ok: true, result: { show: 'start-tour' } });
+    expect(JSON.stringify(ends[1])).toContain('start-tour, stop-tour, walk, fly, top, clay, colour');
+    // Before there is a plan there is nothing to show.
+    events = [];
+    const early = await run(new ScriptedChat([() => call('walkthrough_view', { show: 'top' }), () => say('First a plan.')]), 'top view');
+    expect(early.tools).toEqual([{ name: 'walkthrough_view', ok: false }]);
+    // F-234: the services in 3D are a page of their own, and the answer says so.
+    events = [];
+    await run(new ScriptedChat([() => call('walkthrough_view', { show: 'services-3d' }), () => say('There.')]), 'show the services in 3D', context({ specId: 'x' }));
+    expect(events.find((event) => event.type === 'tool_end')).toMatchObject({ ok: true, result: { show: 'services-3d' } });
   });
 
   it('can answer with no tools at all', async () => {
@@ -221,6 +306,39 @@ describe('recovering from mistakes', () => {
     expect((llm.seen[1]!.messages.at(-1) as { content: string }).content).toContain('parse_brief');
   });
 
+  it('sends back what the provider attached to a tool call, such as the thought signature Gemini needs', async () => {
+    const signature = { google: { thought_signature: 'abc123' } };
+    const llm = new ScriptedChat([() => ({ content: '', toolCalls: [{ id: 'x', name: 'parse_brief', arguments: '{not json', extra: signature }] }), () => say('Done.')]);
+    await run(llm, 'go');
+    const replayed = llm.seen[1]!.messages.find((m) => m.role === 'assistant' && m.tool_calls) as { tool_calls: { extra_content?: unknown }[] };
+    expect(replayed.tool_calls[0]!.extra_content).toEqual(signature);
+  });
+
+  it('starts again without the present plan, builds the chosen parts and keeps to the calls left (F-232)', async () => {
+    const sent: Record<string, unknown>[] = [];
+    const saved: string[] = [];
+    // The real tool list, with the build itself caught: what matters is what the tool is given.
+    const fake = {
+      listTools: () => mcp.listTools(),
+      callTool: async ({ arguments: args }: { arguments: Record<string, unknown> }) => {
+        sent.push(args);
+        return { content: [{ type: 'text', text: JSON.stringify({ jobId: 'j', job: { status: 'queued' } }) }] };
+      },
+    } as unknown as Client;
+    const ask = (args: Record<string, unknown>, over: Partial<AgentContext>) =>
+      runAgent({ llm: new ScriptedChat([() => call('run_plan', args), () => say('Started.')]), mcp: fake, context: context(over), history: [], message: 'go', onEvent: () => undefined, onSpec: (id) => void saved.push(id) });
+    await ask({ brief: 'A flat', fresh: true, look: 'rich' }, { specId: 'old', buildOutputs: ['plan', 'electrical'], buildBudget: () => 40 });
+    expect(sent[0]).toEqual({ brief: 'A flat', look: 'rich', outputs: ['plan', 'electrical'], budget: 40 });
+    await ask({ brief: 'Add a study' }, { specId: 'old' });
+    expect(sent[1]).toEqual({ brief: 'Add a study', specId: 'old' });
+    // A build of a new project has no plan yet, so none is saved for it.
+    await ask({ brief: 'A flat' }, {});
+    expect(saved).toEqual([]);
+    const refused = await ask({ brief: 'A flat' }, { buildBudget: () => 0 });
+    expect(refused.tools).toEqual([{ name: 'run_plan', ok: false }]);
+    expect(sent).toHaveLength(3);
+  });
+
   it('broken arguments are reported rather than crashing', async () => {
     const llm = new ScriptedChat([() => ({ content: '', toolCalls: [{ id: 'x', name: 'parse_brief', arguments: '{not json' }] }), () => say('Sorry.')]);
     expect((await run(llm, 'go')).tools).toEqual([{ name: 'parse_brief', ok: false }]);
@@ -301,7 +419,15 @@ describe('what providers receive', () => {
 
   it('the tool list stays small enough to send every turn', async () => {
     const { tools } = await mcp.listTools();
-    expect(JSON.stringify(toChatTools(tools)).length).toBeLessThan(8000);
+    // About 2,600 tokens. Raised from 8,000 for edit_district (F-155) and make_object (F-170), to
+    // 9,500 for versions (F-178), to 10,500 for write_scene (F-188) and naming and comparing versions (F-187),
+    // to 12,000 for run_plan, redo_part, plan_options (F-194, F-197) and export_ifc, and to 13,500 for
+    // design_services and edit_services (F-199), whose edits are loose in the list and checked in the tool,
+    // to 14,500 for design_utilities and edit_utilities (F-200), loose the same way, and to 15,200 for
+    // engineering_report (F-211), one tool for seven reports,
+    // to 16,500 for export_cad (F-231), the drawing set as a DWG and a DXF,
+    // and to 17,300 for add_building (F-259), which adds to a project without replacing its map.
+    expect(JSON.stringify(toChatTools(tools)).length).toBeLessThan(17300);
   });
 
   it('a failed tool summary keeps the hint', () => {
@@ -332,6 +458,21 @@ describe('plan facts for follow-up questions', () => {
       b: { placed: [{ itemId: 'desk.standard' }] },
     });
     expect(note).toContain('2 × desk.standard, 1 × shelf.storage');
+  });
+
+  it('describes a project that is only a district, as a map import leaves it, without failing', () => {
+    const township = parseSpec(JSON.parse(readFileSync(join(EXAMPLES, '07-township', 'spec.json'), 'utf8')));
+    const districtOnly = {
+      ...township,
+      buildings: [],
+      district: { ...township.district!, context: { source: '© OpenStreetMap contributors (ODbL)', origin: { lat: 19, lng: 72.8 }, buildings: [{ outline: [[0, 0], [10, 0], [10, 10], [0, 10]] as [number, number][], height: 12 }], areas: [], labels: [] } },
+    };
+    const note = describeProject({ spec: districtOnly, furniture: {} })!;
+    expect(note).toContain('"Riverside Township"');
+    expect(note).toContain('1 existing building. Existing buildings come from © OpenStreetMap');
+    expect(note).toContain('No building has been designed in it yet.');
+    // A home still reads as before.
+    expect(describeProject({ spec: parseSpec(JSON.parse(readFileSync(join(EXAMPLES, '05-small-office-120m2', 'spec.json'), 'utf8'))), furniture: {} })).toMatch(/^Its rooms are/);
   });
 
   it('tells the model the facts and the furniture limit before it answers', async () => {

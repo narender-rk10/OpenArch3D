@@ -7,7 +7,9 @@ describe('surface textures', () => {
     expect(surfaceFamily('porcelain-tile')).toBe('tile');
     expect(surfaceFamily('ceramic-wall-tile')).toBe('tile');
     expect(surfaceFamily('carpet-tile')).toBe('weave');
-    expect(surfaceFamily('paint-white')).toBe('plaster');
+    // F-257: a drawn pattern on a painted wall read as dirt.
+    expect(surfaceFamily('paint-white')).toBeNull();
+    expect(surfaceFamily('skirting-timber')).toBeNull();
     expect(surfaceFamily('concrete-sealed')).toBe('plaster');
     expect(surfaceFamily('door-timber')).toBe('grain');
     expect(surfaceFamily('furn-oak')).toBe('grain');

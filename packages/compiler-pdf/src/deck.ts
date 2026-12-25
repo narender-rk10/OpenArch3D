@@ -1,5 +1,5 @@
 import { areaSchedule, type Layout2D } from '@openarch3d/compiler-2d';
-import type { BuildingSpec } from '@openarch3d/spec';
+import { levelTitle, type BuildingSpec } from '@openarch3d/spec';
 import { costSummary, type PricingTable } from './cost.js';
 import { Doc, drawPlan, drawTable, fitPlanScale, INK, money, MUTED, needsDevanagari, RULE, type Sheet } from './draw.js';
 import { materialFor, roomFinishSchedule } from './schedules.js';
@@ -86,8 +86,8 @@ export async function buildClientDeck(spec: BuildingSpec, layouts: Layout2D[], o
     return sheet;
   };
   for (const layout of layouts) {
-    drawPlan(planPage(`Plan: ${layout.level.name}`), layout, { area: planArea, scale, dims: false });
-    drawPlan(planPage(`Dimensions: ${layout.level.name}`), layout, { area: planArea, scale, dims: true });
+    drawPlan(planPage(`Plan: ${levelTitle(layout.level)}`), layout, { area: planArea, scale, dims: false });
+    drawPlan(planPage(`Dimensions: ${levelTitle(layout.level)}`), layout, { area: planArea, scale, dims: true });
   }
 
   // Material board
@@ -123,7 +123,7 @@ export async function buildClientDeck(spec: BuildingSpec, layouts: Layout2D[], o
   const schedules = layouts.map((layout) => ({ layout, schedule: areaSchedule(layout) }));
   const net = schedules.reduce((sum, s) => sum + s.schedule.total, 0);
   const areaRows = schedules.flatMap(({ layout, schedule }) =>
-    schedule.rows.map((row) => [layout.level.name, row.label, row.area.toFixed(2), row.perimeter.toFixed(2)]),
+    schedule.rows.map((row) => [levelTitle(layout.level), row.label, row.area.toFixed(2), row.perimeter.toFixed(2)]),
   );
   const areaEnd = drawTable(
     { sheet: areas, y: 38 },

@@ -2,17 +2,25 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { materialFor } from '@openarch3d/assets';
 import { compilePlan } from '@openarch3d/compiler-2d';
-import { parseSpec, type BuildingSpec } from '@openarch3d/spec';
+import { buildingSpec, parseSpec, type BuildingSpec } from '@openarch3d/spec';
 import { describe, expect, it } from 'vitest';
 import { buildBuilding, exportGLB, unpackGlb } from '../src/index.js';
 
-const load = (): BuildingSpec => parseSpec(JSON.parse(readFileSync(join('examples', '03-2br-90m2', 'spec.json'), 'utf8')));
+const load = (): BuildingSpec => buildingSpec(parseSpec(JSON.parse(readFileSync(join('examples', '03-2br-90m2', 'spec.json'), 'utf8'))));
 
 const built = (spec: BuildingSpec) => buildBuilding(spec, compilePlan(spec));
 
 describe('wall colours', () => {
-  it('leaves walls white when no colour was chosen', () => {
-    expect(built(load()).nodes.filter((node) => node.group === 'walls').every((node) => node.material === 'paint-white')).toBe(true);
+  it('leaves walls white inside and rendered outside when no colour was chosen', () => {
+    const spec = load();
+    const exterior = new Set(spec.levels.flatMap((level) => level.walls.filter((wall) => wall.type === 'exterior').map((wall) => wall.wallId)));
+    const walls = built(spec).nodes.filter((node) => node.id.startsWith('wall:'));
+    for (const node of walls) {
+      const wallId = node.id.slice('wall:'.length).replace(/:b$/, '');
+      expect(node.material === 'paint-white' || (node.material === 'plaster-facade' && exterior.has(wallId)), node.id).toBe(true);
+    }
+    // Each exterior wall shows render on exactly one face.
+    for (const wallId of exterior) expect(walls.filter((node) => node.specRef === `wall:${wallId}` && node.material === 'plaster-facade'), wallId).toHaveLength(1);
   });
 
   it('paints a whole wall with one colour', () => {

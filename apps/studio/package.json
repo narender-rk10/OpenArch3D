@@ -20,15 +20,16 @@
     "@openarch3d/compiler-2d": "workspace:*",
     "@openarch3d/compiler-pdf": "workspace:*",
     "@openarch3d/db": "workspace:*",
+    "@openarch3d/integrator": "workspace:*",
     "@openarch3d/mcp-router": "workspace:*",
     "@openarch3d/media": "workspace:*",
+    "@openarch3d/render-client": "workspace:*",
+    "@openarch3d/services": "workspace:*",
     "@openarch3d/solver": "workspace:*",
     "@openarch3d/spec": "workspace:*",
     "@openarch3d/tour": "workspace:*",
     "hono": "4.13.16",
-    "zod": "4.6.7",
-    "@openarch3d/pascal-bridge": "workspace:*",
-    "@openarch3d/render-client": "workspace:*"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/react": "19.3.0",

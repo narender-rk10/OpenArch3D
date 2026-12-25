@@ -1,12 +1,11 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Accounts, Database, PgSpecStore, Projects } from '@openarch3d/db';
-import { ArtifactStore, GatewayLlm, handoffLink, NoLlm, type ChatLlm, type ChatMessage, type ChatReply, type Llm } from '@openarch3d/mcp-router';
-import { newId, parseSpec, type BuildingSpec } from '@openarch3d/spec';
+import { ArtifactStore, GatewayLlm, NoLlm, type ChatLlm, type ChatMessage, type ChatReply, type Llm } from '@openarch3d/mcp-router';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createApp, hashPassword, verifyPassword, type StudioDeps } from '../server/index.js';
+import { createApp, hashPassword, StaticFiles, verifyPassword, type StudioDeps } from '../server/index.js';
 
 const PROGRAM = {
   rooms: [
@@ -185,6 +184,50 @@ describe('accounts', () => {
     expect((await guess()).status).toBe(429);
   });
 
+  it('counts guesses per address, so a stranger cannot lock someone out', async () => {
+    const user = await signedIn();
+    const from = (remoteAddress: string, password: string) =>
+      app.request('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: user.email, password }) }, { incoming: { socket: { remoteAddress } } });
+    for (let i = 0; i < 10; i++) expect((await from('203.0.113.9', 'wrong password here')).status).toBe(401);
+    expect((await from('203.0.113.9', 'correct horse battery')).status).toBe(429);
+    expect((await from('198.51.100.4', 'correct horse battery')).status).toBe(200);
+  });
+
+  it('limits guesses from one address across many emails', async () => {
+    const from = (email: string) =>
+      app.request('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'wrong password here' }) }, { incoming: { socket: { remoteAddress: '203.0.113.50' } } });
+    for (let i = 0; i < 50; i++) expect((await from(`spray${i}@example.com`)).status).toBe(401);
+    expect((await from('spray-last@example.com')).status).toBe(429);
+  });
+
+  it('limits new accounts from one address', async () => {
+    const limited = createApp(deps({ signupsPerHour: 2 }));
+    const signup = (n: number, remoteAddress = '203.0.113.60') =>
+      limited.request('/api/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: `burst${n}-${counter}@example.com`, password: 'correct horse battery' }) }, { incoming: { socket: { remoteAddress } } });
+    expect((await signup(1)).status).toBe(200);
+    expect((await signup(2)).status).toBe(200);
+    expect((await signup(3)).status).toBe(429);
+    expect((await signup(4, '203.0.113.61')).status).toBe(200);
+  });
+
+  it('refuses oversized bodies', async () => {
+    const huge = JSON.stringify({ email: 'x@example.com', password: 'p'.repeat(20_000) });
+    expect((await app.request('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: huge })).status).toBe(413);
+    const user = await signedIn();
+    const big = await user.request('/api/projects', { json: { title: 'x'.repeat(13 * 1024 * 1024) } });
+    expect(big.status).toBe(413);
+  });
+
+  it('treats an unreadable Origin as another site, not a server error', async () => {
+    const user = await signedIn();
+    expect((await user.request('/api/projects', { json: { title: 'x' }, headers: { origin: 'null' } })).status).toBe(403);
+    expect((await user.request('/api/projects', { json: { title: 'x' }, headers: { origin: '::::' } })).status).toBe(403);
+  });
+
+  it('answers a malformed address with 400, not a server error', async () => {
+    expect((await app.request('/artifacts/%E0%A4%A?exp=1&sig=x')).status).toBe(400);
+  });
+
   it('requires a login for every project route', async () => {
     for (const path of ['/api/me', '/api/projects', '/api/projects/x', '/api/projects/x/plan', '/api/jobs/x']) {
       expect((await app.request(path)).status, path).toBe(401);
@@ -229,6 +272,210 @@ describe('the requirement becomes a plan', () => {
     expect(JSON.stringify(model.chats.at(-1)![0])).toContain('square feet');
   });
 
+  it('imports a spec file as a new project, plan and tour included', async () => {
+    const user = await signedIn();
+    const file = JSON.parse(readFileSync(join('examples', '06-tower-20-storeys', 'spec.json'), 'utf8'));
+    const response = await user.request('/api/projects/import', { json: { title: 'Tower', spec: file } });
+    expect(response.status).toBe(201);
+    const { project } = await response.json();
+    expect(project.title).toBe('Tower');
+    expect(project.specId).not.toBe(file.specId);
+    const { plan } = await (await user.request(`/api/projects/${project.id}/plan`)).json();
+    expect(plan.levels).toHaveLength(2);
+    expect((await user.request(`/api/projects/${project.id}/tour`, { json: {} })).status).toBe(200);
+    // Importing the same file again makes a second, separate project.
+    const again = (await (await user.request('/api/projects/import', { json: { spec: file } })).json()).project;
+    expect(again.specId).not.toBe(project.specId);
+    // F-216: a short name from the brief, not its first 70 characters.
+    expect(again.title).toBe('20-storey residential tower');
+    // F-216: what the project holds, asked without a request that fails.
+    expect(await (await user.request(`/api/projects/${project.id}/kinds`)).json()).toEqual({ building: true, area: false, scene: false, planned: true, designed: false });
+  });
+
+  it('imports a file from Download spec, an area with no building included', async () => {
+    const user = await signedIn();
+    const town = JSON.parse(readFileSync(join('examples', '07-township', 'spec.json'), 'utf8'));
+    const file = { exportedAt: '2026-11-14T00:00:00.000Z', spec: { ...town, metadata: { ...town.metadata, brief: '' } }, furniture: {} };
+    const made = await user.request('/api/projects/import', { json: { spec: file } });
+    expect(made.status).toBe(201);
+    const { project } = await made.json();
+    expect(project.title).toBe('Riverside Township');
+    expect(await (await user.request(`/api/projects/${project.id}/kinds`)).json()).toEqual({ building: false, area: true, scene: false, planned: false, designed: false });
+    // Furniture of the wrong shape is left out rather than saved.
+    const odd = await user.request('/api/projects/import', { json: { spec: { ...file, furniture: { kitchen: { levelId: 'l0', placed: [{ itemId: 'x' }] } } } } });
+    expect(odd.status).toBe(201);
+  });
+
+  it('imports an old v1 spec, and refuses a file that is not a spec', async () => {
+    const user = await signedIn();
+    const v1 = JSON.parse(readFileSync(join('packages', 'spec', 'test', 'v1', '02-1br-55m2.json'), 'utf8'));
+    expect((await user.request('/api/projects/import', { json: { spec: v1 } })).status).toBe(201);
+    const bad = await user.request('/api/projects/import', { json: { spec: { hello: 'world' } } });
+    expect(bad.status).toBe(422);
+    const { error } = await bad.json();
+    expect(error.message).toContain('not a valid OpenArch3D spec');
+    expect(error.hint).toBeTruthy();
+  });
+
+  it('keeps a photo from the walkthrough with the project pictures, marked as a photo', async () => {
+    const user = await signedIn();
+    const file = JSON.parse(readFileSync(join('examples', '02-1br-55m2', 'spec.json'), 'utf8'));
+    const { project } = await (await user.request('/api/projects/import', { json: { title: 'Flat', spec: file } })).json();
+    // The smallest real JPEG: its start marker is what the check reads.
+    const jpeg = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9]).toString('base64')}`;
+    const saved = await user.request(`/api/projects/${project.id}/pictures/upload`, { json: { dataUrl: jpeg, label: 'Photo · Living', source: 'photo' } });
+    expect(saved.status).toBe(200);
+    expect((await user.request(`/api/projects/${project.id}/pictures/upload`, { json: { dataUrl: jpeg, label: 'Mine' } })).status).toBe(200);
+    const { pictures } = await (await user.request(`/api/projects/${project.id}/marketing`)).json();
+    expect(pictures).toEqual(
+      expect.arrayContaining([expect.objectContaining({ source: 'photo', label: 'Photo · Living' }), expect.objectContaining({ source: 'upload', label: 'Mine' })]),
+    );
+    // Nothing but a photo or an upload may be claimed.
+    expect((await user.request(`/api/projects/${project.id}/pictures/upload`, { json: { dataUrl: jpeg, label: 'x', source: 'ai' } })).status).toBe(400);
+  });
+
+  it('F-178 lists the versions of a project and goes back to one, kept as a new version', async () => {
+    const user = await signedIn();
+    const file = JSON.parse(readFileSync(join('examples', '02-1br-55m2', 'spec.json'), 'utf8'));
+    const { project } = await (await user.request('/api/projects/import', { json: { title: 'Flat', spec: file } })).json();
+    const first = (await (await user.request(`/api/projects/${project.id}/versions`)).json()).versions;
+    expect(first).toHaveLength(1);
+    // A material chosen in the walkthrough is a second version.
+    expect((await user.request(`/api/projects/${project.id}/finish`, { json: { op: { op: 'add', path: '/program/rooms/0/finishes', value: { floor: 'carpet-tile' } } } })).status).toBe(200);
+    const versions = (await (await user.request(`/api/projects/${project.id}/versions`)).json()).versions as { version: number; label: string }[];
+    expect(versions).toHaveLength(2);
+    const back = await user.request(`/api/projects/${project.id}/versions/${versions[1]!.version}/restore`, { json: {} });
+    expect(back.status).toBe(200);
+    const after = (await back.json()).versions as { version: number; label: string }[];
+    expect(after[0]!.label).toBe(`Went back to version ${versions[1]!.version}`);
+    const spec = await (await user.request(`/api/projects/${project.id}/spec`)).json();
+    expect(JSON.stringify(spec)).not.toContain('carpet-tile');
+    expect((await user.request(`/api/projects/${project.id}/versions/99/restore`, { json: {} })).status).toBe(422);
+    // Another account cannot read or restore them.
+    const other = await signedIn();
+    expect((await other.request(`/api/projects/${project.id}/versions`)).status).toBe(404);
+    expect((await other.request(`/api/projects/${project.id}/versions/1/restore`, { json: {} })).status).toBe(404);
+  });
+
+  it('F-192: lists every model on offer, and the account chooses which answer it, on screen or in the chat', async () => {
+    const asked: string[] = [];
+    const entry = (provider: string, more = {}) => ({ litellm_provider: provider, mode: 'chat', supports_function_calling: true, supports_vision: true, ...more });
+    const gateway = (async (url: string, init?: RequestInit) => {
+      const reply = (value: unknown) => new Response(JSON.stringify(value));
+      if (url.endsWith('/v1/models')) return reply({ data: ['gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-3-pro-image', 'gemini-3.8-flash-tts'].map((id) => ({ id: `gemini/${id}` })) });
+      if (url.endsWith('/public/litellm_model_cost_map')) return reply({ 'gemini/gemini-4-hydrogen': entry('gemini', { input_cost_per_token: 1.5e-6, output_cost_per_token: 7.5e-6 }), 'claude-opus-5-6': entry('anthropic') });
+      if (url.endsWith('/public/providers/fields')) {
+        return reply([
+          { litellm_provider: 'gemini', provider_display_name: 'Google AI Studio', credential_fields: [{ key: 'api_key', required: true }] },
+          { litellm_provider: 'anthropic', provider_display_name: 'Anthropic', credential_fields: [{ key: 'api_key' }] },
+        ]);
+      }
+      const body = JSON.parse(String(init?.body)) as { model: string; messages: { role: string; content: unknown }[] };
+      asked.push(body.model);
+      const last = body.messages.at(-1)!;
+      // Asked in words to switch, the model calls the tool once, then answers.
+      if (last.role === 'user' && String(last.content).includes('neon')) {
+        return new Response(JSON.stringify({ choices: [{ message: { content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'ai_model', arguments: '{"action":"choose","chat":"gemini/gemini-4-neon"}' } }] } }] }));
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'Done.' } }] }));
+    }) as typeof fetch;
+    app = createApp(deps({ llm: new GatewayLlm({ baseUrl: 'http://litellm/v1', model: 'gemini/gemini-3.6-flash', apiKey: 'k' }, gateway, 0) }));
+    const user = await signedIn();
+    const listed = await (await user.request('/api/models')).json();
+    expect(listed).toMatchObject({ canChoose: true, chat: 'gemini/gemini-3.6-flash', image: 'gemini/gemini-3-pro-image', defaults: { chat: 'gemini/gemini-3.6-flash' } });
+    expect(listed.models.map((m: { id: string; kind: string }) => `${m.id}:${m.kind}`)).toEqual(['gemini/gemini-4-hydrogen:chat', 'gemini/gemini-4-neon:chat', 'gemini/gemini-3.8-flash-tts:other', 'gemini/gemini-3.6-flash:chat', 'gemini/gemini-3-pro-image:image']);
+    expect(listed.models[0]).toMatchObject({ inputPrice: 1.5, outputPrice: 7.5 });
+    // F-247: other providers are named, their models come when asked for, and choosing one says what it needs.
+    expect(listed.more).toBeUndefined();
+    expect(listed.providers.map((p: { name: string; ready: boolean }) => [p.name, p.ready])).toEqual([['Google AI Studio', true], ['Anthropic', false]]);
+    expect((await (await user.request('/api/models?more=1')).json()).more.map((m: { id: string }) => m.id)).toEqual(['anthropic/claude-opus-5-6']);
+    const locked = await user.request('/api/models', { method: 'PUT', json: { chat: 'anthropic/claude-opus-5-6' } });
+    expect(locked.status).toBe(400);
+    expect((await locked.json()).error).toContain('Add it in Settings');
+
+    // Chosen on screen: the next message is answered by it.
+    const chose = await user.request('/api/models', { method: 'PUT', json: { chat: 'gemini/gemini-4-hydrogen', image: 'gemini/gemini-3-pro-image' } });
+    expect(chose.status).toBe(200);
+    expect(await chose.json()).toMatchObject({ chat: 'gemini/gemini-4-hydrogen', image: 'gemini/gemini-3-pro-image' });
+    const { project } = await (await user.request('/api/projects', { json: { title: 'Models' } })).json();
+    await events(await user.request(`/api/projects/${project.id}/messages`, { json: { text: 'hello' } }));
+    expect(asked.at(-1)).toBe('gemini/gemini-4-hydrogen');
+    // A model that is not for chat, or not offered, is refused.
+    expect((await user.request('/api/models', { method: 'PUT', json: { chat: 'gemini/gemini-3.8-flash-tts' } })).status).toBe(400);
+    expect((await user.request('/api/models', { method: 'PUT', json: { chat: 'gemini/gemini-9' } })).status).toBe(400);
+
+    // Asked in the chat: this turn finishes on the old model, the next uses the new one.
+    const said = await events(await user.request(`/api/projects/${project.id}/messages`, { json: { text: 'switch to gemini 4 neon' } }));
+    expect(said.find((e) => e.event === 'tool_end')?.data).toMatchObject({ name: 'ai_model', ok: true });
+    expect((await (await user.request('/api/models')).json()).chat).toBe('gemini/gemini-4-neon');
+    await events(await user.request(`/api/projects/${project.id}/messages`, { json: { text: 'hello again' } }));
+    expect(asked.at(-1)).toBe('gemini/gemini-4-neon');
+
+    // Back to the default; another account was never changed.
+    await user.request('/api/models', { method: 'PUT', json: { chat: null, image: null } });
+    expect((await (await user.request('/api/models')).json()).chat).toBe('gemini/gemini-3.6-flash');
+    const other = await signedIn();
+    expect((await (await other.request('/api/models')).json()).chat).toBe('gemini/gemini-3.6-flash');
+  });
+
+  it('F-209: a project keeps the types chosen at the start, and they can change', async () => {
+    const user = await signedIn();
+    const types = [{ type: 'township', name: 'Regency Antilla', count: 1 }, { type: 'apartment-block', count: 10 }, { type: 'fire', count: 1 }];
+    const { project } = await (await user.request('/api/projects', { json: { title: 'Regency Antilla', types } })).json();
+    expect(project.types).toEqual(types);
+    const plain = await (await user.request('/api/projects', { json: { title: 'Old style' } })).json();
+    expect(plain.project.types).toEqual([]);
+    const changed = await user.request(`/api/projects/${project.id}/types`, { method: 'PUT', json: { types: [{ type: 'electrical', count: 2 }] } });
+    expect((await changed.json()).project.types).toEqual([{ type: 'electrical', count: 2 }]);
+    expect((await (await user.request(`/api/projects/${project.id}`)).json()).project.types).toEqual([{ type: 'electrical', count: 2 }]);
+    // A type id is a short slug, and a count is a whole number.
+    expect((await user.request(`/api/projects/${project.id}/types`, { method: 'PUT', json: { types: [{ type: 'Not A Slug!', count: 1 }] } })).status).toBe(400);
+    expect((await user.request(`/api/projects/${project.id}/types`, { method: 'PUT', json: { types: [{ type: 'room', count: 0 }] } })).status).toBe(400);
+    expect((await user.request('/api/projects/nope/types', { method: 'PUT', json: { types: [] } })).status).toBe(404);
+  });
+
+  it('F-211: engineering reports come from the plan, and their settings are kept with the project', async () => {
+    const user = await signedIn();
+    const file = JSON.parse(readFileSync(join('examples', '04-duplex-180m2', 'spec.json'), 'utf8'));
+    const { project } = await (await user.request('/api/projects/import', { json: { title: 'Duplex', spec: file, region: 'in' } })).json();
+    for (const kind of ['cost', 'codes', 'structure', 'fire', 'lighting', 'solar', 'lowvoltage']) {
+      const got = await user.request(`/api/projects/${project.id}/engineering/${kind}`);
+      expect(got.status, kind).toBe(200);
+      const { report } = await got.json();
+      expect(report.kind).toBe(kind);
+      expect(report.summary.length).toBeGreaterThan(0);
+    }
+    // The price list is the region's, and its note says what it is.
+    const cost = await (await user.request(`/api/projects/${project.id}/engineering/cost`)).json();
+    expect(cost.report.data.currency).toBe('INR');
+    expect(cost.pricingNote).toContain('Illustrative');
+    // A setting is checked, kept, and used the next time.
+    const saved = await user.request(`/api/projects/${project.id}/engineering/solar`, { method: 'PUT', json: { options: { sunHours: 6.5 } } });
+    expect(saved.status).toBe(200);
+    expect((await saved.json()).report.assumptions.join(' ')).toContain('6.5 peak sun hours');
+    expect((await (await user.request(`/api/projects/${project.id}/engineering/solar`)).json()).options).toEqual({ sunHours: 6.5 });
+    expect((await (await user.request(`/api/projects/${project.id}`)).json()).project.engineering.solar).toEqual({ sunHours: 6.5 });
+    // A bad setting is refused, and not kept.
+    const bad = await user.request(`/api/projects/${project.id}/engineering/solar`, { method: 'PUT', json: { options: { sunHours: 40 } } });
+    expect(bad.status).toBeGreaterThanOrEqual(400);
+    expect((await (await user.request(`/api/projects/${project.id}/engineering/solar`)).json()).options).toEqual({ sunHours: 6.5 });
+    expect((await user.request(`/api/projects/${project.id}/engineering/nonsense`)).status).toBeGreaterThanOrEqual(400);
+    expect((await user.request('/api/projects/nope/engineering/cost')).status).toBe(404);
+  });
+
+  it('F-210: any country has a region, and places are found by city, country or currency', async () => {
+    const user = await signedIn();
+    const status = await (await user.request('/api/status')).json();
+    expect(status.regions.length).toBeGreaterThan(200);
+    expect(status.regions.find((r: { id: string }) => r.id === 'jp')).toMatchObject({ currency: 'JPY' });
+    const found = await (await user.request('/api/places?q=tokyo')).json();
+    expect(found.places[0]).toMatchObject({ id: 'jp', currency: 'JPY', kind: 'city' });
+    expect((await (await user.request('/api/places?q=rupee')).json()).places.some((p: { id: string }) => p.id === 'in')).toBe(true);
+    const { project } = await (await user.request('/api/projects', { json: { title: 'Tokyo flat', region: 'jp' } })).json();
+    expect(project.region).toBe('jp');
+    expect((await user.request('/api/places?q=x'.repeat(1))).status).toBe(200);
+  });
+
   it('an unknown region falls back safely', async () => {
     const user = await signedIn();
     const { project } = await (await user.request('/api/projects', { json: { title: 'x', region: 'mars' } })).json();
@@ -256,6 +503,41 @@ describe('the requirement becomes a plan', () => {
     const stream = await events(await user.request(`/api/projects/${project.id}/messages`, { json: { text: 'design' } }));
     expect(stream.at(-1)!.event).toBe('fail');
     expect(stream.at(-1)!.data.message).toContain('could not be reached');
+  });
+
+  it('F-241: with the AI busy, wiring and pipes asked for are laid out by the built-in rules, and nothing is overwritten', async () => {
+    const busy = (async () => new Response('{"error":{"code":503,"message":"high demand"}}', { status: 503 })) as unknown as typeof fetch;
+    const app503 = createApp(deps({ llm: new GatewayLlm({ baseUrl: 'http://ai.test/v1', model: 'default' }, busy, 1) }));
+    const user = browser(() => app503);
+    await user.request('/api/signup', { json: { email: 'busy@example.com', password: 'correct horse battery' } });
+    const spec = JSON.parse(readFileSync(new URL('../../../examples/03-2br-90m2/spec.json', import.meta.url), 'utf8'));
+    const { project } = await (await user.request('/api/projects/import', { json: { spec, title: 'Busy' } })).json();
+    const say = async (text: string) => events(await user.request(`/api/projects/${project.id}/messages`, { json: { text } }));
+    const now = async () => (await user.request(`/api/projects/${project.id}/services`)).json();
+
+    // A question, and a request for something else, still say the AI is busy, and change nothing.
+    for (const text of ['Why is there no wiring?', 'Add a balcony to the living room']) {
+      const failed = await say(text);
+      expect(failed.at(-1)).toMatchObject({ event: 'fail', data: { message: 'The LLM gateway returned HTTP 503.' } });
+      expect(failed.at(-1)!.data.hint).toMatch(/busy or down/);
+    }
+    expect((await now()).services).toBeNull();
+
+    const stream = await say('Design the wiring, plumbing and AC, with an AC in each bedroom');
+    expect(stream.map((e) => e.event)).toEqual(['tool_start', 'tool_end', 'reply']);
+    expect(stream.at(-1)!.data.content.text).toMatch(/AI is not answering right now.*built-in rules/);
+    const { services, calc, layouts } = await now();
+    expect(services.source).toBe('rules');
+    expect(services.plumbing.nodes.length).toBeGreaterThan(5);
+    const bedrooms = layouts[0].rooms.filter((r: { type: string }) => r.type === 'bedroom');
+    expect(calc.marks.filter((m: { kind: string }) => m.kind === 'ac-indoor')).toHaveLength(bedrooms.length);
+    expect(services.electrical.points.filter((p: { kind: string }) => p.kind === 'ac')).toHaveLength(bedrooms.length);
+    const { messages } = await (await user.request(`/api/projects/${project.id}`)).json();
+    expect(messages.at(-1)).toMatchObject({ role: 'assistant' });
+
+    // Asked again, the design that is there is kept.
+    expect((await say('Design the wiring and plumbing')).at(-1)!.event).toBe('fail');
+    expect((await now()).services).toEqual(services);
   });
 
   it('limits messages per organization', async () => {
@@ -290,8 +572,24 @@ describe('saved user state', () => {
     await events(await user.request(`/api/projects/${id}/messages`, { json: { text: 'looks good, thanks' } }));
     const last = model.chats.at(-1)!;
     expect(JSON.stringify(last[0])).toContain('Living (living)');
-    expect(last.some((m) => m.role === 'user' && m.content.includes('one bed flat'))).toBe(true);
+    expect(last.some((m) => m.role === 'user' && JSON.stringify(m.content).includes('one bed flat'))).toBe(true);
     expect(last.some((m) => m.role === 'assistant')).toBe(true);
+  });
+
+  it('a message can carry up to eight pictures; the model sees them and only their count is kept', async () => {
+    const user = await signedIn();
+    const { id } = await designed(user);
+    const picture = 'data:image/jpeg;base64,/9j/AAAA';
+    await events(await user.request(`/api/projects/${id}/messages`, { json: { text: 'use this sketch', images: [picture] } }));
+    expect(JSON.stringify(model.chats.at(-1)!.at(-1)!.content)).toContain(picture);
+    const saved = (await (await user.request(`/api/projects/${id}`)).json()) as { messages: { role: string; content: { text: string; attachments?: number } }[] };
+    const mine = saved.messages.filter((m) => m.role === 'user').at(-1)!;
+    expect(mine.content).toEqual({ text: 'use this sketch', attachments: 1 });
+    expect(JSON.stringify(saved)).not.toContain('base64');
+    const tooMany = await user.request(`/api/projects/${id}/messages`, { json: { text: 'x', images: Array(9).fill(picture) } });
+    expect(tooMany.status).toBe(400);
+    const notAPicture = await user.request(`/api/projects/${id}/messages`, { json: { text: 'x', images: ['data:text/html;base64,PGI+'] } });
+    expect(notAPicture.status).toBe(400);
   });
 
   it('a material chosen in the tour is saved to the spec', async () => {
@@ -333,6 +631,15 @@ describe('the views run without the model', () => {
       job = (await (await user.request(`/api/jobs/${exported.jobId}`)).json()).job;
     }
     expect(job.result.url).toContain('deck.pdf');
+    // F-231: the drawing set as a DWG and a DXF, through the same signed links, kept to the project's owner.
+    const cad = await (await user.request(`/api/projects/${id}/cad`, { json: {} })).json();
+    expect(cad.counts.plans).toBeGreaterThan(0);
+    expect(cad.counts.elevations).toBe(4);
+    const dwg = await user.request(new URL(cad.dwgUrl, 'http://localhost').pathname + new URL(cad.dwgUrl, 'http://localhost').search);
+    expect(dwg.status).toBe(200);
+    expect(dwg.headers.get('content-type')).toBe('application/acad');
+    expect(Buffer.from(await dwg.arrayBuffer()).subarray(0, 6).toString('latin1')).toBe('AC1032');
+    expect((await (await signedIn()).request(`/api/projects/${id}/cad`, { json: {} })).status).toBe(404);
     expect(model.chats.length).toBe(before);
   });
 
@@ -372,6 +679,19 @@ describe('files', () => {
     expect(response.headers.get('x-content-type-options')).toBe('nosniff');
   });
 
+  it('F-182 serves the walkthrough sounds to anyone, cached for good, and nothing else from their folder', async () => {
+    const index = (await (await app.request('/tour-sounds/index.json')).json()) as Record<string, string[]>;
+    expect(index.birds).toEqual(['/tour-sounds/birds.m4a']);
+    expect(index['step-wood']).toHaveLength(4);
+    const sound = await app.request(index['door-open']![0]!);
+    expect(sound.status).toBe(200);
+    expect(sound.headers.get('content-type')).toBe('audio/mp4');
+    expect(sound.headers.get('cache-control')).toContain('immutable');
+    expect((await sound.arrayBuffer()).byteLength).toBeGreaterThan(1000);
+    expect((await app.request('/tour-sounds/SOURCES.md')).status).toBe(404);
+    expect((await app.request('/tour-sounds/..%2Fpackage.json')).status).toBe(404);
+  });
+
   it('refuses an unsigned or altered file link', async () => {
     const { url } = artifacts.put('org', 'spec', 'plan.svg', '<svg/>');
     const path = url.replace('http://localhost', '');
@@ -392,6 +712,51 @@ describe('files', () => {
     // An API path never falls through to the app.
     expect((await served.request('/api/nope')).status).toBe(401);
     rmSync(web, { recursive: true, force: true });
+  });
+
+  it('keeps built files in memory, and serves a rebuilt file at once', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'static-'));
+    const file = join(root, 'app.js');
+    writeFileSync(file, 'one');
+    const files = new StaticFiles();
+    expect((await files.read(file))!.toString()).toBe('one');
+    expect((await files.read(file))!.toString()).toBe('one');
+    expect(files.reads).toBe(1);
+    writeFileSync(file, 'two, longer');
+    expect((await files.read(file))!.toString()).toBe('two, longer');
+    expect(files.reads).toBe(2);
+    expect(await files.read(join(root, 'missing.js'))).toBeNull();
+    expect(await files.read(root)).toBeNull();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('holds no more than its size limit', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'static-'));
+    const files = new StaticFiles(1000, 600);
+    for (let i = 0; i < 5; i++) {
+      writeFileSync(join(root, `f${i}.js`), 'x'.repeat(400));
+      await files.read(join(root, `f${i}.js`));
+    }
+    writeFileSync(join(root, 'big.js'), 'x'.repeat(700));
+    expect((await files.read(join(root, 'big.js')))!.length).toBe(700);
+    expect(files.cachedBytes).toBeLessThanOrEqual(1000);
+    rmSync(root, { recursive: true, force: true });
+  });
+});
+
+describe('the model sees a bounded conversation', () => {
+  it('reads only the newest messages for the model', async () => {
+    const user = await signedIn();
+    const { project } = await (await user.request('/api/projects', { json: { title: 'Long chat' } })).json();
+    const account = await new Accounts(db).findByEmail(user.email);
+    const projects = new Projects(db);
+    for (let i = 0; i < 40; i++) await projects.addMessage(account!.orgId, project.id, i % 2 ? 'assistant' : 'user', { text: `old message ${i}` });
+    await user.request(`/api/projects/${project.id}/messages`, { json: { text: 'hello' } }).then((r) => r.text());
+    const sent = model.chats.at(-1)!;
+    const earlier = sent.filter((m) => m.role === 'user' || m.role === 'assistant').slice(0, -1);
+    expect(earlier.length).toBeLessThanOrEqual(16);
+    expect((earlier.at(-1) as { content: string }).content).toBe('old message 39');
+    expect(JSON.stringify(sent)).not.toContain('old message 0"');
   });
 });
 
@@ -528,6 +893,123 @@ describe('F-144 F-148 F-149 marketing, hand edits and sharing', () => {
     expect((await undone.json()).levels[0].rooms.some((room: any) => room.label === 'Renamed')).toBe(false);
   });
 
+  it('downloads the saved spec as a JSON file, only for its owner', async () => {
+    const response = await mediaApp.request(`/api/projects/${projectId}/spec`, get());
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-disposition')).toMatch(/^attachment; filename="[a-z0-9-]+-spec\.json"$/);
+    const body = await response.json();
+    expect(body.spec.buildings.length).toBeGreaterThan(0);
+    expect(body.furniture).toBeDefined();
+    expect((await mediaApp.request(`/api/projects/${projectId}/spec`, get(other))).status).toBe(404);
+  });
+
+  it('F-175 the area editor reads and changes the area, checked, and moves a building with its plot', async () => {
+    expect((await (await mediaApp.request(`/api/projects/${projectId}/area`, get())).json()).area).toBeNull();
+    const { spec } = await (await mediaApp.request(`/api/projects/${projectId}/editor`, get())).json();
+    const orgId = (await new Accounts(db).findSession(createHash('sha256').update(cookie.split('=')[1]!).digest('hex')))!.orgId;
+    const store = new PgSpecStore(db);
+    const stored = (await store.getProject(orgId, spec.specId))!;
+    const town = JSON.parse(readFileSync(join('examples', '07-township', 'spec.json'), 'utf8')).district;
+    // Saved through the store's building path, the home is settled onto a plot of the area.
+    await store.putProject(orgId, { ...stored, spec: { ...stored.spec, district: town } });
+    await store.put(orgId, (await store.get(orgId, spec.specId))!);
+    const read = await (await mediaApp.request(`/api/projects/${projectId}/area`, get())).json();
+    expect(read.area.name).toBe('Riverside Township');
+    expect(read.buildings[0].outline).toHaveLength(4);
+    const plot = read.area.parcels.findIndex((p: { buildingId?: string }) => p.buildingId === read.buildings[0].buildingId);
+    expect(plot).toBeGreaterThanOrEqual(0);
+    expect((await mediaApp.request(`/api/projects/${projectId}/editor`, get())).status).toBe(200);
+    expect((await (await mediaApp.request(`/api/projects/${projectId}/editor`, get())).json()).hasArea).toBe(true);
+
+    // A rename, and a change of size to a whole city.
+    const renamed = await mediaApp.request(`/api/projects/${projectId}/area`, json({ patch: [{ op: 'replace', path: '/district/name', value: 'Dadar' }, { op: 'add', path: '/district/scale', value: 'city' }] }));
+    expect(await renamed.json()).toEqual({ ok: true, notes: [] });
+    // A smaller plot, moved 2 m east, with the home on it moved by the same. Roads ring the plot, so
+    // moving it whole would put it on a road, which the server refuses.
+    const corners: [number, number][] = read.area.parcels[plot].polygon;
+    const cx = corners.reduce((n, p) => n + p[0], 0) / corners.length;
+    const cy = corners.reduce((n, p) => n + p[1], 0) / corners.length;
+    const polygon = corners.map(([x, y]) => [cx + (x - cx) * 0.8 + 2, cy + (y - cy) * 0.8]);
+    const origin = [read.buildings[0].origin[0] + 2, read.buildings[0].origin[1]];
+    const moved = await mediaApp.request(`/api/projects/${projectId}/area`, json({ patch: [{ op: 'replace', path: `/district/parcels/${plot}/polygon`, value: polygon }, { op: 'replace', path: '/buildings/0/origin', value: origin }] }));
+    expect(await moved.json()).toEqual({ ok: true, notes: [] });
+    const after = await (await mediaApp.request(`/api/projects/${projectId}/area`, get())).json();
+    expect(after.area.name).toBe('Dadar');
+    expect(after.area.scale).toBe('city');
+    expect(after.buildings[0].origin).toEqual(origin);
+    // A plot on top of another is refused, and nothing is saved.
+    const neighbour = after.area.parcels.findIndex((_: unknown, i: number) => i !== plot);
+    const clash = await mediaApp.request(`/api/projects/${projectId}/area`, json({ patch: [{ op: 'replace', path: `/district/parcels/${neighbour}/polygon`, value: after.area.parcels[plot].polygon }] }));
+    expect(clash.status).toBe(422);
+    expect((await clash.json()).error.message).toMatch(/overlap/i);
+    // Rooms are not the area editor's to change.
+    const rooms = await mediaApp.request(`/api/projects/${projectId}/area`, json({ patch: [{ op: 'remove', path: '/buildings/0/levels' }] }));
+    expect(rooms.status).toBe(422);
+    expect((await mediaApp.request(`/api/projects/${projectId}/area`, get(other))).status).toBe(404);
+    // Leave the home as it was, for the tests after this one.
+    await store.putProject(orgId, stored);
+  });
+
+  it('the District tab: nothing for a home, and the plan, numbers, plots and model for a township', async () => {
+    expect((await (await mediaApp.request(`/api/projects/${projectId}/district`, get())).json()).district).toBeNull();
+    const { spec } = await (await mediaApp.request(`/api/projects/${projectId}/editor`, get())).json();
+    const town = JSON.parse(readFileSync(join('examples', '07-township', 'spec.json'), 'utf8')).district;
+    // Give the home a district round it, as edit_district would, through the store the studio reads.
+    const orgId = (await new Accounts(db).findSession(createHash('sha256').update(cookie.split('=')[1]!).digest('hex')))!.orgId;
+    const stored = await new PgSpecStore(db).getProject(orgId, spec.specId);
+    expect(stored).toBeDefined();
+    await new PgSpecStore(db).putProject(orgId, { ...stored!, spec: { ...stored!.spec, district: town } });
+    const view = (await (await mediaApp.request(`/api/projects/${projectId}/district`, get())).json()).district;
+    expect(view.name).toBe('Riverside Township');
+    expect(view.svg).toContain('<svg');
+    // F-173: its 3D is the whole project's, on the 3D tab, not a second model here.
+    expect(view.modelUrl).toBeUndefined();
+    expect(view.parcels.map((p: { name: string }) => p.name)).toContain('Central Park');
+    expect((await mediaApp.request(`/api/projects/${projectId}/district`, get(other))).status).toBe(404);
+    // A district with no building, as a map import leaves it: the Edit tab says so instead of failing.
+    await new PgSpecStore(db).putProject(orgId, { ...stored!, spec: { ...stored!.spec, buildings: [], district: town } });
+    const editor = await mediaApp.request(`/api/projects/${projectId}/editor`, get());
+    expect(editor.status).toBe(200);
+    expect(await editor.json()).toEqual({ levels: null, districtOnly: true });
+    expect((await mediaApp.request(`/api/projects/${projectId}/edit`, json({ edit: { type: 'renameRoom', roomId: 'x', label: 'y' } }))).status).toBe(400);
+    expect((await mediaApp.request(`/api/projects/${projectId}/scene3d`, get())).status).toBe(404);
+    expect(await (await mediaApp.request(`/api/projects/${projectId}/plan`, get())).json()).toEqual({ plan: null, districtOnly: true });
+    expect(await (await mediaApp.request(`/api/projects/${projectId}/cost`, get())).json()).toEqual({ cost: null, districtOnly: true });
+    // F-173: the 3D tab shows the area itself, as one model from the integrator.
+    const whole = await (await mediaApp.request(`/api/projects/${projectId}/scene`, json({}))).json();
+    expect(whole.whole).toBe(true);
+    expect(whole.glbUrl).toMatch(/project\.glb/);
+    // And a walkthrough of the area itself, from one of its streets.
+    const walk = await (await mediaApp.request(`/api/projects/${projectId}/tour`, json({}))).json();
+    expect(walk.tourUrl).toMatch(/tour\.html/);
+    for (const path of ['export']) {
+      const refused = await mediaApp.request(`/api/projects/${projectId}/${path}`, json({}));
+      expect(refused.status).toBe(400);
+      expect((await refused.json()).error.message).toMatch(/is an outer area, .* with no building/);
+    }
+    // Leave the home as it was, for the tests after this one.
+    await new PgSpecStore(db).putProject(orgId, stored!);
+  });
+
+  it('an object asked for from the walkthrough needs a district, a description and the right owner', async () => {
+    const asked = await mediaApp.request(`/api/projects/${projectId}/objects`, json({ description: 'a bench', at: [1, 1] }));
+    expect(asked.status).toBe(400);
+    expect((await asked.json()).error.message).toMatch(/only in an outer area/);
+    expect((await mediaApp.request(`/api/projects/${projectId}/objects`, json({ at: [1, 1] }))).status).toBe(400);
+    expect((await mediaApp.request(`/api/projects/${projectId}/objects`, json({ description: 'a bench', at: [1, 1] }, 'POST', other))).status).toBe(400);
+  });
+
+  it('hands the editor the picture a plan was read from, placed by where its walls are', async () => {
+    const { spec } = await (await mediaApp.request(`/api/projects/${projectId}/editor`, get())).json();
+    const stored = artifacts.put('org-test', spec.specId, 'reference.jpg', Buffer.from([0xff, 0xd8, 0xff]));
+    const reference = { src: stored.relative, levelId: spec.levels[0].levelId, box: [0.1, 0.1, 0.9, 0.9], outline: [1, 1, 11, 10] };
+    expect((await mediaApp.request(`/api/projects/${projectId}/edit`, json({ restore: { ...spec, metadata: { ...spec.metadata, references: [reference] } } }))).status).toBe(200);
+    const view = await (await mediaApp.request(`/api/projects/${projectId}/editor`, get())).json();
+    expect(view.references[0]).toMatchObject({ levelId: spec.levels[0].levelId, box: [0.1, 0.1, 0.9, 0.9], outline: [1, 1, 11, 10] });
+    expect(view.references[0].url).toContain('reference.jpg');
+    expect((await mediaApp.request(`/api/projects/${projectId}/edit`, json({ restore: spec }))).status).toBe(200);
+  });
+
   it('refuses an edit of an unknown type, and an undo to another plan', async () => {
     expect((await mediaApp.request(`/api/projects/${projectId}/edit`, json({ edit: { type: 'dropTables' } }))).status).toBe(400);
     const { spec } = await (await mediaApp.request(`/api/projects/${projectId}/editor`, get())).json();
@@ -569,8 +1051,52 @@ describe('F-144 F-148 F-149 marketing, hand edits and sharing', () => {
     expect((await mediaApp.request(`/api/shared/${second.slice('/shared/'.length)}`)).status).toBe(404);
   });
 
+  it('many people opening a new share link at once share one piece of work', async () => {
+    const { path } = await (await mediaApp.request(`/api/projects/${projectId}/share`, json({}))).json();
+    const url = `/api/shared/${path.slice('/shared/'.length)}`;
+    const pages = await Promise.all(Array.from({ length: 6 }, () => mediaApp.request(url)));
+    expect(pages.map((p) => p.status)).toEqual([200, 200, 200, 200, 200, 200]);
+    const bodies = await Promise.all(pages.map((p) => p.json()));
+    for (const body of bodies) expect(body).toEqual(bodies[0]);
+  });
+
   it('a made-up share token opens nothing', async () => {
     expect((await mediaApp.request('/api/shared/not-a-real-token')).status).toBe(404);
+  });
+
+  it('F-191: a buyer link opens the walkthrough with the Marketing words, apart from the review link, and can be withdrawn', async () => {
+    await mediaApp.request(`/api/projects/${projectId}/marketing`, json({ headline: 'Lakeview One', location: 'Baner, Pune', price: '62 lakh', contactName: 'Asha', phone: '+91 98765 43210' }, 'PUT'));
+    const before = await (await mediaApp.request(`/api/projects/${projectId}/buyer-link`, get())).json();
+    expect(before.share).toBeNull();
+    expect(before.listing).toMatchObject({ headline: 'Lakeview One', price: '62 lakh' });
+    const { path } = await (await mediaApp.request(`/api/projects/${projectId}/buyer-link`, json({}))).json();
+    expect(path).toMatch(/^\/view\/[\w-]{40,}$/);
+    const token = path.slice('/view/'.length);
+
+    const opened = await mediaApp.request(`/api/view/${token}`);
+    expect(opened.status).toBe(200);
+    const view = await opened.json();
+    expect(view.title).toBe('Lakeview One');
+    const link = new URL(view.tourUrl);
+    const page = artifacts.open(decodeURIComponent(link.pathname.slice('/artifacts/'.length)), link.searchParams.get('exp'), link.searchParams.get('sig'))!.data.toString();
+    expect(page).toContain('"listing":{"title":"Lakeview One","address":"Baner, Pune","price":"62 lakh","contactName":"Asha","phone":"+91 98765 43210"}');
+
+    // Each link opens only its own page, and both live side by side.
+    const { path: review } = await (await mediaApp.request(`/api/projects/${projectId}/share`, json({}))).json();
+    expect((await mediaApp.request(`/api/shared/${token}`)).status).toBe(404);
+    expect((await mediaApp.request(`/api/view/${review.slice('/shared/'.length)}`)).status).toBe(404);
+    expect((await mediaApp.request(`/api/view/${token}`)).status).toBe(200);
+
+    // Not for another organization to make, see or withdraw.
+    expect((await mediaApp.request(`/api/projects/${projectId}/buyer-link`, get(other))).status).toBe(404);
+    expect((await mediaApp.request(`/api/projects/${projectId}/buyer-link`, json({}, 'POST', other))).status).toBe(400);
+    expect((await mediaApp.request(`/api/projects/${projectId}/buyer-link`, { method: 'DELETE', headers: { cookie: other } })).status).toBe(404);
+
+    await mediaApp.request(`/api/projects/${projectId}/buyer-link`, { method: 'DELETE', headers: { cookie } });
+    expect((await mediaApp.request(`/api/view/${token}`)).status).toBe(404);
+    expect((await mediaApp.request(`/api/shared/${review.slice('/shared/'.length)}`)).status).toBe(200);
+    await mediaApp.request(`/api/projects/${projectId}/share`, { method: 'DELETE', headers: { cookie } });
+    await mediaApp.request(`/api/projects/${projectId}/marketing`, json({}, 'PUT'));
   });
 });
 
@@ -585,6 +1111,17 @@ describe('F-132 metrics endpoint', () => {
     const text = await response.text();
     for (const line of text.trimEnd().split('\n')) expect(line).toMatch(VALID);
     expect(text).toContain('# TYPE tour_load_seconds histogram');
+  });
+
+  it('answers only callers on this machine when it listens on every address', async () => {
+    // STUDIO_HOST=0.0.0.0 with no PUBLIC_URL: the public address reads as 127.0.0.1.
+    const everywhere = createApp(deps({ publicUrl: 'http://127.0.0.1:3200' }));
+    const from = (remoteAddress: string) => everywhere.request('http://127.0.0.1:3200/metrics', {}, { incoming: { socket: { remoteAddress } } });
+    expect((await from('203.0.113.7')).status).toBe(404);
+    expect((await from('192.168.1.20')).status).toBe(404);
+    expect((await from('127.0.0.1')).status).toBe(200);
+    expect((await from('::1')).status).toBe(200);
+    expect((await from('::ffff:127.0.0.1')).status).toBe(200);
   });
 
   it('looks absent on a public address with no token', async () => {
@@ -612,33 +1149,7 @@ describe('F-132 metrics endpoint', () => {
   });
 });
 
-describe('F-082 the Pascal editor routes', () => {
-  const json = (body: unknown, cookie: string) => ({ method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
-
-  async function setUp(email: string) {
-    const local = createApp(deps({ signingKey: 'key' }));
-    const signup = await local.request('/api/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'a-long-enough-password' }) });
-    const cookie = signup.headers.get('set-cookie')!.split(';')[0]!;
-    const { project } = (await (await local.request('/api/projects', json({ title: 'Home', region: 'generic' }, cookie))).json()) as { project: { id: string } };
-    const account = await new Accounts(db).findSession(createHash('sha256').update(cookie.split('=')[1]!).digest('hex'));
-    const spec = parseSpec(JSON.parse(readFileSync(join('examples', '03-2br-90m2', 'spec.json'), 'utf8')));
-    const specId = newId();
-    const owned = { ...spec, specId };
-    await new PgSpecStore(db).put(account!.orgId, { spec: owned, furniture: {} });
-    await new Projects(db).setSpec(account!.orgId, project.id, specId);
-    return { local, cookie, id: project.id, spec: owned, orgId: account!.orgId };
-  }
-
-  const windowIn = (spec: BuildingSpec) => spec.levels[0]!.openings.findIndex((opening) => opening.kind === 'window');
-  const widthPatch = (spec: BuildingSpec, width: number) => [{ op: 'replace', path: `/levels/0/openings/${windowIn(spec)}/width`, value: width }];
-
-  it('opens a plan as a scene', async () => {
-    const { local, cookie, id, spec } = await setUp('pascal-open@example.com');
-    const body = (await (await local.request(`/api/projects/${id}/pascal`, { headers: { cookie } })).json()) as any;
-    expect(body.spec.specId).toBe(spec.specId);
-    expect(body.scene.nodes[`wall_${spec.levels[0]!.walls[0]!.wallId}`]).toMatchObject({ type: 'wall' });
-  });
-
+describe('Objects, the furniture library and the World page', () => {
   describe('models', () => {
     const glb = () => {
       const bytes = new Uint8Array(40);
@@ -650,8 +1161,6 @@ describe('F-082 the Pascal editor routes', () => {
       const signup = await local.request('/api/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'a-long-enough-password' }) });
       return signup.headers.get('set-cookie')!.split(';')[0]!;
     };
-    const standIn = () => ({ start: async () => 'task-1', check: async () => ({ status: 'done' as const, glbUrl: 'https://cdn.test/a.glb' }), download: async () => glb() });
-
     it('keeps an upload to its own organization, and refuses what is not a GLB', async () => {
       const local = createApp(deps({ signingKey: 'key' }));
       const [mine, theirs] = [await signUp(local, 'model-a@example.com'), await signUp(local, 'model-b@example.com')];
@@ -664,131 +1173,17 @@ describe('F-082 the Pascal editor routes', () => {
       expect(((await (await local.request('/api/objects', { headers: { cookie: theirs } })).json()) as { objects: unknown[] }).objects).toEqual([]);
     });
 
-    it('says AI models are not set up when there is no key', async () => {
-      const local = createApp(deps({ signingKey: 'key' }));
-      const cookie = await signUp(local, 'model-c@example.com');
-      expect(((await (await local.request('/api/objects', { headers: { cookie } })).json()) as { canGenerate: boolean }).canGenerate).toBe(false);
-      expect((await local.request('/api/objects/generate', json({ prompt: 'a cat' }, cookie))).status).toBe(503);
-    });
-
-    it('makes an AI model, only its owner can collect it, and the daily limit holds', async () => {
-      const local = createApp(deps({ signingKey: 'key', modelGenerator: standIn(), modelDailyLimit: 1 }));
-      const [mine, theirs] = [await signUp(local, 'model-d@example.com'), await signUp(local, 'model-e@example.com')];
-      expect((await local.request('/api/objects/generate', json({ prompt: 'x' }, mine))).status).toBe(400);
-      const task = (await (await local.request('/api/objects/generate', json({ prompt: 'A tabby cat!' }, mine))).json()) as { token: string; name: string };
-      expect(task.name).toBe('a-tabby-cat');
-      const query = `token=${encodeURIComponent(task.token)}&name=${task.name}`;
-      expect((await local.request(`/api/objects/generate/status?${query}`, { headers: { cookie: theirs } })).status).toBe(404);
-      const done = (await (await local.request(`/api/objects/generate/status?${query}`, { headers: { cookie: mine } })).json()) as { object: { name: string } };
-      expect(done.object.name).toBe('a tabby cat');
-      expect((await local.request('/api/objects/generate', json({ prompt: 'a second cat' }, mine))).status).toBe(429);
-    });
-
-    it('does not count a model the service refused to start', async () => {
-      const local = createApp(deps({ signingKey: 'key', modelDailyLimit: 1, modelGenerator: { ...standIn(), start: async () => { throw new Error('The AI model service account is out of credits.'); } } }));
-      const cookie = await signUp(local, 'model-f@example.com');
-      for (let i = 0; i < 2; i++) {
-        const response = await local.request('/api/objects/generate', json({ prompt: 'a cat' }, cookie));
-        expect(response.status).toBe(502);
-        expect(((await response.json()) as { error: { message: string } }).error.message).toMatch(/out of credits/);
-      }
-    });
-
-    it('keeps placed furniture when only the looks change', async () => {
-      const { local, cookie, id, spec, orgId } = await setUp('model-g@example.com');
-      const furniture = { 'room-a': { levelId: spec.levels[0]!.levelId, placed: [] } };
-      await new PgSpecStore(db).put(orgId, { spec, furniture });
-      const patch = [{ op: 'add', path: '/decor', value: { wallColors: { [spec.levels[0]!.walls[0]!.wallId]: { a: '#112233' } } } }];
-      expect((await local.request(`/api/projects/${id}/pascal`, json({ base: spec, patch }, cookie))).status).toBe(200);
-      const saved = await new PgSpecStore(db).get(orgId, spec.specId);
-      expect(saved!.spec.decor?.wallColors).toBeDefined();
-      expect(saved!.furniture).toEqual(furniture);
-    });
   });
 
-  it('saves a good edit and recompiles it', async () => {
-    const { local, cookie, id, spec, orgId } = await setUp('pascal-save@example.com');
-    const width = spec.levels[0]!.openings[windowIn(spec)]!.width - 0.1;
-    const response = await local.request(`/api/projects/${id}/pascal`, json({ base: spec, patch: widthPatch(spec, width) }, cookie));
-    expect(response.status).toBe(200);
-    expect(((await response.json()) as any).lint.passed).toBe(true);
-    const saved = await new PgSpecStore(db).get(orgId, spec.specId);
-    expect(saved!.spec.levels[0]!.openings[windowIn(spec)]!.width).toBeCloseTo(width);
+  it('serves the furniture library at /items, and nothing else from there', async () => {
+    const local = createApp(deps());
+    const model = await local.request('/items/sofa/model.glb');
+    expect(model.status).toBe(200);
+    expect(model.headers.get('content-type')).toBe('model/gltf-binary');
+    expect((await local.request('/items/sofa/thumbnail.webp')).headers.get('content-type')).toBe('image/webp');
+    expect((await local.request('/items/no-such-item/model.glb')).status).toBe(404);
+    expect((await local.request('/items/sofa/..%2F..%2Fpackage.json')).status).toBe(404);
+    expect((await local.request('/editor/x')).status).not.toBe(200);
   });
 
-  it('refuses an edit that breaks the plan, and saves nothing', async () => {
-    const { local, cookie, id, spec, orgId } = await setUp('pascal-refuse@example.com');
-    const door = spec.levels[0]!.openings.findIndex((opening) => opening.kind === 'door');
-    const response = await local.request(`/api/projects/${id}/pascal`, json({ base: spec, patch: [{ op: 'replace', path: `/levels/0/openings/${door}/width`, value: 0.3 }] }, cookie));
-    expect(response.status).toBe(422);
-    const saved = await new PgSpecStore(db).get(orgId, spec.specId);
-    expect(saved!.spec.levels[0]!.openings[door]!.width).toBe(spec.levels[0]!.openings[door]!.width);
-  });
-
-  it('asks about a clash with a change made elsewhere, and saves only when told to', async () => {
-    const { local, cookie, id, spec, orgId } = await setUp('pascal-clash@example.com');
-    const index = windowIn(spec);
-    const original = spec.levels[0]!.openings[index]!.width;
-    const elsewhere = structuredClone(spec);
-    elsewhere.levels[0]!.openings[index]!.width = original - 0.2;
-    await new PgSpecStore(db).put(orgId, { spec: elsewhere, furniture: {} });
-
-    const first = await local.request(`/api/projects/${id}/pascal`, json({ base: spec, patch: widthPatch(spec, original - 0.1) }, cookie));
-    expect(first.status).toBe(409);
-    expect(((await first.json()) as any).conflicts[0].path).toContain('width');
-    expect((await new PgSpecStore(db).get(orgId, spec.specId))!.spec.levels[0]!.openings[index]!.width).toBeCloseTo(original - 0.2);
-
-    const forced = await local.request(`/api/projects/${id}/pascal`, json({ base: spec, patch: widthPatch(spec, original - 0.1), force: true }, cookie));
-    expect(forced.status).toBe(200);
-    expect((await new PgSpecStore(db).get(orgId, spec.specId))!.spec.levels[0]!.openings[index]!.width).toBeCloseTo(original - 0.1);
-  });
-
-  it('merges a change elsewhere that does not clash', async () => {
-    const { local, cookie, id, spec, orgId } = await setUp('pascal-merge@example.com');
-    const windows = spec.levels[0]!.openings.flatMap((opening, index) => (opening.kind === 'window' ? [index] : []));
-    const elsewhere = structuredClone(spec);
-    elsewhere.levels[0]!.openings[windows[0]!]!.width -= 0.1;
-    await new PgSpecStore(db).put(orgId, { spec: elsewhere, furniture: {} });
-    const mineWidth = spec.levels[0]!.openings[windows[1]!]!.width - 0.1;
-    const response = await local.request(`/api/projects/${id}/pascal`, json({ base: spec, patch: [{ op: 'replace', path: `/levels/0/openings/${windows[1]}/width`, value: mineWidth }] }, cookie));
-    expect(response.status).toBe(200);
-    const saved = (await new PgSpecStore(db).get(orgId, spec.specId))!.spec.levels[0]!.openings;
-    expect(saved[windows[0]!]!.width).toBeCloseTo(elsewhere.levels[0]!.openings[windows[0]!]!.width);
-    expect(saved[windows[1]!]!.width).toBeCloseTo(mineWidth);
-  });
-
-  it('refuses a base from another plan, and another account cannot open this one', async () => {
-    const { local, cookie, id, spec } = await setUp('pascal-owner@example.com');
-    const other = { ...spec, specId: newId() };
-    expect((await local.request(`/api/projects/${id}/pascal`, json({ base: other, patch: [] }, cookie))).status).toBe(400);
-    const stranger = await setUp('pascal-stranger@example.com');
-    expect((await local.request(`/api/projects/${id}/pascal`, { headers: { cookie: stranger.cookie } })).status).toBe(404);
-    expect((await local.request(`/api/projects/${id}/pascal`)).status).toBe(401);
-  });
-
-  it('F-101: a signed link finds the project, and only for its owner', async () => {
-    const { local, cookie, id, spec } = await setUp('pascal-link@example.com');
-    const { url } = handoffLink('http://x/editor/', spec, 'key');
-    const fragment = url.slice(url.indexOf('#') + 1);
-    const opened = await local.request('/api/pascal/open', json({ fragment }, cookie));
-    expect(((await opened.json()) as any).projectId).toBe(id);
-    expect((await local.request('/api/pascal/open', json({ fragment: `${fragment}x` }, cookie))).status).toBe(404);
-    const stranger = await setUp('pascal-link2@example.com');
-    expect((await local.request('/api/pascal/open', json({ fragment }, stranger.cookie))).status).toBe(404);
-  });
-
-  it('serves the page under its own security rules, and refuses paths outside its folder', async () => {
-    const page = join(dir, 'pascal-page');
-    mkdirSync(join(page, 'icons'), { recursive: true });
-    writeFileSync(join(page, 'index.html'), '<title>3D editor</title>');
-    writeFileSync(join(page, 'icons', 'a.svg'), '<svg/>');
-    writeFileSync(join(dir, 'secret.txt'), 'secret');
-    const local = createApp(deps({ editorDir: page }));
-    const html = await local.request('/editor/some-project');
-    expect(await html.text()).toContain('3D editor');
-    expect(html.headers.get('content-security-policy')).toContain("'wasm-unsafe-eval'");
-    expect((await local.request('/icons/a.svg')).headers.get('content-type')).toBe('image/svg+xml');
-    expect(await (await local.request('/editor/..%2Fsecret.txt')).text()).not.toContain('secret');
-    expect((await createApp(deps()).request('/editor/x')).status).toBe(404);
-  });
 });

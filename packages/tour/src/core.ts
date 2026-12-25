@@ -4,8 +4,10 @@
  */
 import type { Material } from '@openarch3d/assets';
 import { pointInPolygon } from '@openarch3d/compiler-2d';
-import { doorBox, type ColliderBox, type Colliders, type DoorCollider } from '@openarch3d/compiler-3d/colliders';
+import { doorBox, inShaft, STEP_REACH, stairHeights, type ColliderBox, type Colliders, type DoorCollider, type StairClimb } from '@openarch3d/compiler-3d/colliders';
 import type { JsonPatchOp, Point, RoomType } from '@openarch3d/spec';
+import type { ServicesView } from '@openarch3d/services/three';
+import type { UtilitiesView } from '@openarch3d/services/city-three';
 
 export interface TourRoom {
   roomId: string;
@@ -19,6 +21,8 @@ export interface TourRoom {
   ceiling: string;
   /** The choices already stored in the spec, because that decides the shape of the patch. */
   finishes: { floor?: string; ceiling?: string } | null;
+  /** The flat, office or shop this room belongs to, when the building has more than one. */
+  unit?: string;
 }
 
 export interface TourLink {
@@ -46,10 +50,66 @@ export interface TourData {
   start: { levelId: string; x: number; y: number; yaw: number };
   levels: TourLevel[];
   colliders: Colliders;
+  /** F-255: the stairs that are walked, step by step, from one storey to the next. */
+  climbs?: StairClimb[];
   materials: Record<string, Material>;
   swatches: { floor: readonly string[]; ceiling: readonly string[] };
   /** Things placed in the home in the 3D editor. Their files travel beside this data. */
   objects?: TourObject[];
+  /** F-257: who made the scanned furniture shown, as its licence asks. */
+  credit?: string;
+  /** The district round the building (F-155): its model travels beside this data. */
+  site?: TourSite;
+  /** F-176: the weather and time of day to start in. */
+  mood?: string;
+  /** F-188: a scene written in three.js, which the walkthrough builds from its code. */
+  scene?: { animated: boolean; seed: number };
+  /** F-196: designed parts (a garden, a park) built from their stitched code and shown round the buildings. `offset` moves their plan metres into this tour's. */
+  dressing?: { animated: boolean; seed: number; offset: [number, number]; /** F-206: it furnishes the rooms; the catalogue furniture gives way. */ rich?: boolean; /** Only in these rooms, when named. */ rooms?: string[] };
+  /** F-190: what a buyer is told first: the welcome screen, and who to call. From the Marketing tab. */
+  listing?: TourListing;
+  /** F-199: the wiring and plumbing, cable by cable and pipe by pipe, shown through the walls by the toolbox's Services. */
+  services?: ServicesView;
+}
+
+/** F-190: the home as it is offered: its name, where it is, its price, and who sells it. All plain text. */
+export interface TourListing {
+  title: string;
+  tagline?: string;
+  address?: string;
+  price?: string;
+  contactName?: string;
+  phone?: string;
+  email?: string;
+}
+
+/** A district round the building, in the building's own plan coordinates. */
+export interface TourSite {
+  name: string;
+  buildingId: string;
+  /** Where the building stands in the district. The district model is moved back by this. */
+  origin: Point;
+  /** Outside ground the walker may cross. */
+  bounds: Point[][];
+  /** What stops the walker outside: other buildings, piers, railway fences. */
+  boxes: ColliderBox[];
+  /** Named roads and plots, for saying where the walker is. */
+  places: { name: string; polygon: Point[] }[];
+  /** F-185: where traffic, people and trains go. Left out of tours made before it. */
+  streets?: TourStreets;
+  /** F-184: the project's other designed buildings, which a click can open the walkthrough of. */
+  designed?: { buildingId: string; name: string; outline: Point[] }[];
+  /** F-200: the area's water, sewers, drains, power and the rest, under and along its roads, in this plan. */
+  utilities?: UtilitiesView;
+}
+
+/** F-185: the roads and rail lines near the walker, in the building's plan, for the life on them. */
+export interface TourStreets {
+  /** Which side of the road traffic keeps to. */
+  driveOn: 'left' | 'right';
+  roads: { name: string; kind: 'highway' | 'avenue' | 'street' | 'lane'; line: Point[]; width: number; footpath: number; lanes: number }[];
+  /** `height` is the top of the rails above the ground. */
+  rails: { name: string; kind: 'rail' | 'metro' | 'tram'; line: Point[]; tracks: number; height: number }[];
 }
 
 export interface TourObject {
@@ -66,11 +126,24 @@ export const EYE_HEIGHT = 1.65;
 export const CROUCH_EYE_HEIGHT = 1.1;
 export const WALK_SPEED = 1.6;
 export const SPRINT_SPEED = 3;
+/**
+ * F-179: how fast the walker goes, as a multiple of a walk: slow for looking at a room closely,
+ * fast for crossing an area of streets kilometres long. Shift still sprints at each.
+ */
+export const SPEEDS = [
+  { factor: 0.5, label: 'Slow' },
+  { factor: 1, label: 'Walk' },
+  { factor: 2, label: 'Fast' },
+  { factor: 5, label: 'Faster' },
+  { factor: 12, label: 'Fastest' },
+] as const;
+export const NORMAL_SPEED = 1;
 export const DOOR_REACH = 2;
 export const DOOR_SWING_SECONDS = 0.4;
 export const REACHABLE_DELAY_SECONDS = 0.5;
 
 const OUTSIDE = 'outside';
+const NONE: ReadonlySet<ColliderBox> = new Set();
 
 // F-072 Collision
 
@@ -147,6 +220,203 @@ export function movePlayer(
     }
   }
   return [x, y];
+}
+
+/**
+ * F-255: carry a walk over the stairs. `feet` is the height stood at. On a stair each short step goes to the highest
+ * part within reach, so the steps are climbed and come down by walking; a wall of steps, the gap between the flights or
+ * the drop at the edge of the floor above stops the walker, who slides along it. Off the stairs, nothing changes.
+ * @deterministic
+ */
+export function walkStairs(climbs: readonly StairClimb[], level: { levelId: string; elevation: number }, feet: number, from: Point, to: Point): { at: Point; feet: number; levelId: string } {
+  const still = { at: to, feet: level.elevation, levelId: level.levelId };
+  const near = climbs.filter((c) => c.lowerLevelId === level.levelId || c.upperLevelId === level.levelId || (feet > c.base - 0.1 && feet < c.base + c.frame.height + 0.1));
+  if (!near.some((c) => inShaft(c.frame, from) || inShaft(c.frame, to))) return still;
+  /** The height stood at after a step to `p`, null when it cannot be taken. */
+  const stand = (p: Point, z: number): number | null => {
+    const here = near.filter((c) => inShaft(c.frame, p));
+    if (here.length === 0) return Math.abs(z - level.elevation) <= STEP_REACH || near.some((c) => Math.abs(z - c.base) <= STEP_REACH || Math.abs(z - c.base - c.frame.height) <= STEP_REACH) ? z : null;
+    const within = here.flatMap((c) => stairHeights(c, p).map((h) => c.base + h)).filter((h) => Math.abs(h - z) <= STEP_REACH);
+    return within.length ? Math.max(...within) : null;
+  };
+  let [x, y] = from;
+  let z = feet;
+  const [dx, dy] = [to[0] - from[0], to[1] - from[1]];
+  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 0.05));
+  // Put down where no part of the stair is, such as by a link to the room: let them walk off it.
+  let lost = stand(from, z) === null;
+  for (let i = 0; i < steps; i++) {
+    for (const [mx, my] of [[dx / steps, dy / steps], [dx / steps, 0], [0, dy / steps]] as const) {
+      if (!mx && !my) continue;
+      const next = stand([x + mx, y + my], z);
+      if (next === null && !lost) continue;
+      x += mx;
+      y += my;
+      if (next !== null) {
+        z = next;
+        lost = false;
+      }
+      break;
+    }
+  }
+  const on = near.filter((c) => inShaft(c.frame, [x, y]) && z > c.base - 0.1 && z < c.base + c.frame.height + 0.1).sort((a, b) => b.base - a.base)[0];
+  if (on) return { at: [x, y], feet: z, levelId: z > on.base + on.frame.height / 2 + 0.05 ? on.upperLevelId : on.lowerLevelId };
+  return { at: [x, y], feet: level.elevation, levelId: level.levelId };
+}
+
+/** The ground storey, where the front door opens onto the street. */
+export function groundLevel(data: Pick<TourData, 'levels'>): TourLevel {
+  return data.levels.reduce((low, next) => (next.elevation < low.elevation ? next : low));
+}
+
+/**
+ * Where the walker may go on a level, and what stops them. On the ground storey of a building in a
+ * district, the street is walkable too, so the front door leads somewhere.
+ * @deterministic
+ */
+export function walkArea(data: TourData, level: TourLevel, doors: DoorSet, past: ReadonlySet<ColliderBox> | 'furniture' = NONE): { boxes: ColliderBox[]; bounds: Point[][] } {
+  const bounds = data.colliders.bounds.find((b) => b.levelId === level.levelId)?.polygons ?? [];
+  const swung = new Set(doors.doors.filter((door) => doors.fraction(door.openingId) > 0).map((door) => door.openingId));
+  const shut = doors.doors.filter((door) => !swung.has(door.openingId)).map((door) => doorBox(door, 0));
+  const onLevel = (box: { zMin: number }) => box.zMin >= level.elevation - 1e-6 && box.zMin < level.elevation + level.height - 1e-6;
+  const furniture = past === 'furniture' ? [] : (data.colliders.furniture ?? []).filter((box) => !past.has(box));
+  // F-263: a door that is open, or on its way, is walked past: its leaf never pins anyone in the doorway.
+  const boxes = [...data.colliders.walls.flatMap((wall) => wall.boxes), ...shut, ...furniture].filter(onLevel);
+  if (!data.site || level !== groundLevel(data)) return { boxes, bounds };
+  return { boxes: [...boxes, ...data.site.boxes], bounds: [...bounds, ...data.site.bounds] };
+}
+
+/** F-263: the shut door a walker is pressing against, which opens for them. @deterministic */
+export function doorAgainst(position: Point, delta: Point, doors: DoorSet, level: { elevation: number; height: number }): string | null {
+  const length = Math.hypot(delta[0], delta[1]);
+  if (length < 1e-9) return null;
+  const dir: Point = [delta[0] / length, delta[1] / length];
+  for (const door of doors.doors) {
+    if (door.zMin < level.elevation - 1e-6 || door.zMin >= level.elevation + level.height - 1e-6 || doors.isOpen(door.openingId)) continue;
+    const t = rayBox(position, dir, doorBox(door, 0));
+    if (t !== null && t <= PLAYER_RADIUS + 0.15 + length) return door.openingId;
+  }
+  return null;
+}
+
+const GRID = 0.1;
+const touches = (x: number, y: number, boxes: readonly ColliderBox[]) => boxes.some((box) => pushOut(x, y, PLAYER_RADIUS, box) !== null);
+
+/**
+ * F-263: the furniture that stands in the only way from a room's door to its other doors, or to its open floor. It is
+ * still drawn, and a walker passes it: a sofa an inch too long must not shut someone out of the next room.
+ * @deterministic
+ */
+export function furnitureInTheWay(data: Pick<TourData, 'levels' | 'colliders'>): Set<ColliderBox> {
+  const past = new Set<ColliderBox>();
+  for (const level of data.levels) {
+    const onLevel = (box: ColliderBox) => box.zMin >= level.elevation - 1e-6 && box.zMin < level.elevation + level.height - 1e-6;
+    const walls = data.colliders.walls.flatMap((wall) => wall.boxes).filter(onLevel);
+    const furniture = (data.colliders.furniture ?? []).filter(onLevel);
+    for (const room of level.rooms) {
+      const [xs, ys] = [room.polygon.map((p) => p[0]), room.polygon.map((p) => p[1])];
+      const [x0, y0, x1, y1] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+      const near = (box: ColliderBox) => {
+        const reach = Math.hypot(box.halfLength, box.halfThickness) + PLAYER_RADIUS;
+        return box.x + reach > x0 && box.x - reach < x1 && box.y + reach > y0 && box.y - reach < y1;
+      };
+      const here = furniture.filter(near);
+      if (here.length === 0) continue;
+      const solid = walls.filter(near);
+      const [w, h] = [Math.ceil((x1 - x0) / GRID), Math.ceil((y1 - y0) / GRID)];
+      const at = (i: number): Point => [x0 + ((i % w) + 0.5) * GRID, y0 + (Math.floor(i / w) + 0.5) * GRID];
+      // What each spot costs to stand in: nothing, or the pieces to pass; a wall is never passed.
+      const open = new Uint8Array(w * h);
+      const cost = new Uint8Array(w * h);
+      for (let i = 0; i < w * h; i++) {
+        const p = at(i);
+        if (!pointInPolygon(p, room.polygon) || touches(p[0], p[1], solid)) continue;
+        open[i] = 1;
+        cost[i] = touches(p[0], p[1], here) ? 1 : 0;
+      }
+      const beside = (i: number) => {
+        const x = i % w;
+        return [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w].filter((j) => j >= 0 && j < w * h && open[j] === 1);
+      };
+      const nearest = (p: Point) => {
+        let best = -1;
+        let least = 0.6;
+        for (let i = 0; i < w * h; i++) {
+          const q = at(i);
+          const gap = Math.hypot(q[0] - p[0], q[1] - p[1]);
+          if (open[i] === 1 && gap < least) [best, least] = [i, gap];
+        }
+        return best;
+      };
+      const ways = level.links
+        .filter((l) => l.a === room.roomId || l.b === room.roomId)
+        .map((l) => nearest([l.at[0] + l.normal[0] * 0.4 * (l.a === room.roomId ? 1 : -1), l.at[1] + l.normal[1] * 0.4 * (l.a === room.roomId ? 1 : -1)]))
+        .filter((i) => i >= 0);
+      if (ways.length === 0) continue;
+      // The largest stretch of open floor is somewhere to get to as well.
+      const seen = new Uint8Array(w * h);
+      let floor: number[] = [];
+      for (let i = 0; i < w * h; i++) {
+        if (open[i] !== 1 || cost[i] !== 0 || seen[i] === 1) continue;
+        const patch = [i];
+        seen[i] = 1;
+        for (let k = 0; k < patch.length; k++) 
+          for (const j of beside(patch[k]!)) {
+            if (cost[j] !== 0 || seen[j] !== 0) continue;
+            seen[j] = 1;
+            patch.push(j);
+          }
+        if (patch.length > floor.length) floor = patch;
+      }
+      // The way that passes least furniture, from the first door.
+      const least = new Float64Array(w * h).fill(Infinity);
+      const from = new Int32Array(w * h).fill(-1);
+      least[ways[0]!] = cost[ways[0]!]!;
+      let now = [ways[0]!];
+      let later: number[] = [];
+      while (now.length > 0) {
+        for (let k = 0; k < now.length; k++) {
+          for (const j of beside(now[k]!)) {
+            const next = least[now[k]!]! + cost[j]!;
+            if (next >= least[j]!) continue;
+            least[j] = next;
+            from[j] = now[k]!;
+            (cost[j] === 0 ? now : later).push(j);
+          }
+        }
+        now = later;
+        later = [];
+      }
+      const goals = [...ways.slice(1), ...(floor.length > 0 ? [floor[0]!] : [])];
+      for (const goal of goals) {
+        if (least[goal] === Infinity) continue;
+        for (let i = goal; i >= 0; i = from[i]!) {
+          if (cost[i] === 0) continue;
+          const p = at(i);
+          for (const box of here) if (pushOut(p[0], p[1], PLAYER_RADIUS, box)) past.add(box);
+        }
+      }
+    }
+  }
+  return past;
+}
+
+/** F-263: the nearest clear spot in the room, for someone left standing where furniture is. @deterministic */
+export function clearSpot(position: Point, boxes: readonly ColliderBox[], room: readonly Point[]): Point {
+  if (!touches(position[0], position[1], boxes)) return position;
+  for (let r = GRID; r < 8; r += GRID) {
+    const turns = Math.ceil((2 * Math.PI * r) / GRID);
+    for (let k = 0; k < turns; k++) {
+      const p: Point = [position[0] + r * Math.cos((2 * Math.PI * k) / turns), position[1] + r * Math.sin((2 * Math.PI * k) / turns)];
+      if (pointInPolygon(p, room as Point[]) && !touches(p[0], p[1], boxes)) return p;
+    }
+  }
+  return position;
+}
+
+/** The road or plot the walker is on, when outside the building. */
+export function placeAt(site: TourSite, position: Point): string | undefined {
+  return site.places.find((place) => pointInPolygon(position, place.polygon))?.name;
 }
 
 /** Every solid box on a level at this moment, including doors in their current position. */
@@ -249,6 +519,21 @@ export function doorInFocus(
 
 export function roomAt(level: TourLevel, position: Point): TourRoom | undefined {
   return level.rooms.find((room) => pointInPolygon(position, room.polygon));
+}
+
+const LANDING_STEP = 0.7;
+
+/**
+ * Where you arrive in a stair room: just inside its door, on the landing, and not in the middle
+ * of the flights. The room's centre when no door leads in.
+ * @deterministic
+ */
+export function stairLanding(level: TourLevel, stair: TourRoom): Point {
+  const link = level.links.find((candidate) => candidate.a === stair.roomId || candidate.b === stair.roomId);
+  if (!link) return stair.center;
+  const toward = link.a === stair.roomId ? 1 : -1;
+  const spot: Point = [link.at[0] + link.normal[0] * LANDING_STEP * toward, link.at[1] + link.normal[1] * LANDING_STEP * toward];
+  return pointInPolygon(spot, stair.polygon) ? spot : stair.center;
 }
 
 /** The rooms a player can walk to right now, through open doors only. @deterministic */
@@ -441,7 +726,9 @@ export function sampleSpline(spline: CameraSpline, t: number): CameraPose | null
     const still = Math.hypot(ahead[0] - position[0], ahead[1] - position[1]) < 0.3;
     return { position, lookAt: still ? leg.focal : ahead, roomId: leg.roomId };
   }
-  return { position: leg.points.at(-1)!, lookAt: leg.focal, roomId: leg.roomId, dwell: (local - TRAVEL_SHARE) / (1 - TRAVEL_SHARE) };
+  // A leg with no way to go, such as the room the route starts in, is all standing still.
+  const still = total > 0 ? (local - TRAVEL_SHARE) / (1 - TRAVEL_SHARE) : local;
+  return { position: leg.points.at(-1)!, lookAt: leg.focal, roomId: leg.roomId, dwell: Math.max(0, Math.min(1, still)) };
 }
 
 /** Visit every room, nearest door first. The seed only breaks ties between rooms at equal depth. */
