@@ -76,7 +76,7 @@ const app = createApp({
 const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' });
 const { page, close } = await launch({ downloadDir: join(data, 'dl') });
 
-const STEPS = ['map', 'brief', 'plan', 'electrical', 'plumbing', 'mechanical', 'services-3d', 'photos', 'cost', 'codes', 'marketing', 'exports'];
+const STEPS = ['map', 'brief', 'plan', 'electrical', 'plumbing', 'mechanical', 'services-3d', 'film', 'cost', 'codes', 'marketing', 'exports'];
 const panel = () => page.eval(`document.querySelector('.panel').innerText`) as Promise<string>;
 const say = async (words: string) => {
   await page.eval(`(() => { const t = document.querySelector('.chat-form textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ${JSON.stringify(words)}); t.dispatchEvent(new Event('input', { bubbles: true })); })()`);

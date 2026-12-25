@@ -100,7 +100,7 @@ To connect a local MCP client, run `pnpm mcp` from this folder as its command. T
 
 Done: the spec (v2: projects of several buildings, units and repeated levels), the 2D compiler, lint, the PDFs, the layout solver, the catalog, the 3D compiler, the
 tour, the MCP router, the agent loop, the database, the web app, the plan editor, MP4 videos, marketing
-files, share links, the command line and metrics. Realistic pictures are made by an image model through the gateway. Photo-real renders need Blender on the server (`OPENARCH3D_BLENDER_PATH`), and have not been run against real Blender. Not built: photo-real video, and S3 storage. Tool choice, writing and pictures have run through real LiteLLM against real Gemini. The product is planned for remote hosting on Postgres and
+files, share links, the command line and metrics. Realistic pictures are made by an image model through the gateway. The walkthrough film needs Blender on the server (`OPENARCH3D_BLENDER_PATH`). Not built: S3 storage. Tool choice, writing and pictures have run through real LiteLLM against real Gemini. The product is planned for remote hosting on Postgres and
 S3-compatible storage; see `docs/decisions.md`.
 
 ## License

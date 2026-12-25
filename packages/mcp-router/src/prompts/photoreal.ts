@@ -1,10 +1,10 @@
 /**
- * F-226: what the AI is told when it dresses a home in Blender for photo-real pictures, a 360° tour or
- * a film, and when it checks Blender's pictures of its work. The guidance (the look) may be edited for
+ * F-226: what the AI is told when it dresses a home in Blender for the walkthrough
+ * film, and when it checks Blender's pictures of its work. The guidance (the look) may be edited for
  * a project; the rules (what the script may touch, and the helpers it calls) are checked by the code.
  */
 
-export const DRESS_GUIDANCE = `Dress an existing, modelled home for a photograph.
+export const DRESS_GUIDANCE = `Dress an existing, modelled home for a film.
 Make it look lived in and real: refine materials by name (wood, stone, fabric, glass, metal), add small things where people would put them (books, a bowl, cushions, plants, a vase, towels, kitchen items, framed pictures on walls, a rug), and light it for the hour.`;
 
 export const DRESS_RULES = `Write the body of a Blender Python script. Units are metres, z is up.

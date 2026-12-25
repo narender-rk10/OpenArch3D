@@ -29,6 +29,11 @@
       "types": "./dist/real.d.ts",
       "default": "./dist/real.js"
     },
+    "./furniture": {
+      "workspace-source": "./src/furniture.ts",
+      "types": "./dist/furniture.d.ts",
+      "default": "./dist/furniture.js"
+    },
     "./library": {
       "workspace-source": "./src/library.ts",
       "types": "./dist/library.d.ts",

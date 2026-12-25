@@ -6,13 +6,13 @@ export const MAKING_EVENT = 'oa3d:making';
 /** The tools whose files the Marketing tab shows, as the person would name them. */
 export const MARKETING_JOBS: Record<string, string> = { create_marketing: 'Advert', compose_video: 'Video', create_pictures: 'Pictures' };
 
-/** Where the Photo-real step finds the Blender job it is to follow. */
-export const PHOTOS_KEY = (projectId: string) => `photos:${projectId}`;
-export function followPhotos(projectId: string, jobId: string): void {
+/** Where the film's page finds the Blender job it is to follow. */
+export const FILM_KEY = (projectId: string) => `film:${projectId}`;
+export function followFilm(projectId: string, jobId: string): void {
   try {
-    localStorage.setItem(PHOTOS_KEY(projectId), jobId);
+    localStorage.setItem(FILM_KEY(projectId), jobId);
   } catch {
-    /* private window: the pictures still show when the page is opened again */
+    /* private window: the film still shows when the page is opened again */
   }
 }
 

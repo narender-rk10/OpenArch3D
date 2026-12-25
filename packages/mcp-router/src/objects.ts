@@ -25,7 +25,7 @@ const downloads = () => (cache ??= new AssetCache({ dir: process.env[`${ENV_PREF
  * own folder. An older project's upstream library address is read from here when the same model is kept,
  * and downloaded only when it is not.
  */
-async function readObject(src: string, orgId: string, artifacts: ArtifactStore): Promise<Uint8Array | null> {
+export async function readObject(src: string, orgId: string, artifacts: ArtifactStore): Promise<Uint8Array | null> {
   const real = readReal(src);
   if (real) return real;
   const library = /^\/items\/([a-z0-9-]+)\/model\.glb$/.exec(src)?.[1];

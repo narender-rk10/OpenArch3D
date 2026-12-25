@@ -99,6 +99,32 @@ export function useBuild(project: Project, version: number, onFinished: () => vo
   return [view, refresh];
 }
 
+/** F-270: a picture of each part, taken in the walkthrough. The first look at a version waits while they are made. */
+function useDesignPictures(project: Project, version: number, ready: boolean) {
+  const [state, setState] = useState<{ pictures: Record<string, string>; making: boolean; problem?: string }>({ pictures: {}, making: false });
+  useEffect(() => {
+    if (!ready || !project.specId) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      try {
+        const next = await api<typeof state>(`/projects/${project.id}/design/pictures`);
+        if (stopped) return;
+        setState(next);
+        if (next.making) timer = setTimeout(ask, 3000);
+      } catch {
+        if (!stopped) setState((now) => ({ ...now, making: false, problem: 'The pictures did not load.' }));
+      }
+    };
+    void ask();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [project.id, project.specId, version, ready]);
+  return state;
+}
+
 function Swatches({ colours }: { colours: string[] }) {
   return (
     <span className="swatches large" aria-label={`Colours: ${colours.join(', ')}`}>
@@ -188,6 +214,7 @@ export function DesignTab({ project, version, onChanged, onProject }: { project:
     onChanged();
   }, [onChanged, onProject]);
   const [view] = useBuild(project, version, finished);
+  const shots = useDesignPictures(project, version, Boolean(view?.design && !live(view.board)));
   if (!view) return <div className="placeholder">Loading…</div>;
   const { board, design } = view;
   if (!board && !design)
@@ -264,15 +291,21 @@ export function DesignTab({ project, version, onChanged, onProject }: { project:
           )}
         </div>
       )}
+      {(shots.making || shots.problem) && (
+        <p className="muted small" role="status">
+          {shots.making ? 'Taking pictures of the rooms from the walkthrough. This takes about a minute the first time.' : shots.problem}
+        </p>
+      )}
       <div className="part-grid">
         {(board?.statuses.length ? board.statuses : (design?.parts ?? []).map((p): TaskStatus => ({ taskId: p.partId, kind: p.kind, title: p.title, state: (p.fallback ? 'fallback' : 'done') as State, calls: 0, ...(p.score !== undefined ? { score: p.score } : {}) })))
           .filter((s) => s.kind !== 'bible' || s.state !== 'kept')
           .map((status) => {
             const part = saved.get(status.taskId);
+            const picture = shots.pictures[status.taskId] ?? status.pictureUrl;
             const redoable = !live(board) && part && status.kind !== 'structure' && status.kind !== 'bible';
             return (
               <div key={status.taskId} className={`part-card state-${status.state}`}>
-                {status.pictureUrl ? <img src={status.pictureUrl} alt={status.title} /> : <div className={`part-picture kind-${status.kind}`} aria-hidden="true" />}
+                {picture ? <img src={picture} alt={status.title} /> : <div className={`part-picture kind-${status.kind}${shots.making ? ' making' : ''}`} aria-hidden="true" />}
                 <div className="part-body">
                   <div className="section-row">
                     <strong>{status.title}</strong>

@@ -5,7 +5,9 @@ import { extname, join, resolve, sep } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { DEFAULT_REGION, REGIONS, pricingNoteFor, searchPlaces } from '@openarch3d/assets';
+import { furnitureCatalogue } from '@openarch3d/assets/furniture';
 import { LIBRARY_DIR } from '@openarch3d/assets/library';
+import { unpackGlb } from '@openarch3d/compiler-3d';
 import { readSoundFile, soundFiles } from '@openarch3d/assets/sounds';
 import { PRICING_TABLES } from '@openarch3d/compiler-pdf';
 import { Accounts, PgJobStore, PgSpecStore, Projects, type Account, type Database } from '@openarch3d/db';
@@ -45,6 +47,7 @@ import {
   type ToolContext,
   restoreServices,
   aiUnavailable,
+  designPictures,
   servicesAsked,
   servicesData,
   servicesWithoutAi,
@@ -56,8 +59,13 @@ import {
   type CountryFactsCache,
   type SourcedFacts,
   BLENDER_FILM,
-  BLENDER_TOUR,
-  BLENDER_MARK,
+  codedRooms,
+  editFurniture,
+  FurnitureEditSchema,
+  homeFurniture,
+  ownModels,
+  readObject,
+  uploadedItem,
 } from '@openarch3d/mcp-router';
 import type { MediaEngine } from '@openarch3d/media';
 import type { PhotorealRunner, RenderClient } from '@openarch3d/render-client';
@@ -109,7 +117,7 @@ export interface StudioDeps {
   media?: MediaEngine | null;
   /** A photo-real renderer. Without it, render jobs explain that none is set up. */
   render?: RenderClient | null;
-  /** F-224: Blender on this machine, for photo-real pictures and films. */
+  /** F-224: Blender on this machine, for the walkthrough film. */
   photoreal?: PhotorealRunner | null;
   /** F-222: where what the AI said of each country is kept. Default: in memory. */
   countryFacts?: CountryFactsCache;
@@ -1128,45 +1136,22 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const pricingNote = facts ? `Rough ${facts.prices.currency} rates. ${factsSource(facts)}` : table ? [table.note, pricingNoteFor(region, table.currency), problem].filter(Boolean).join(' ') : undefined;
     return c.json({ report: result.value, options, ...(facts ? { source: factsSource(facts) } : problem ? { problem } : {}), ...(kind === 'cost' && pricingNote ? { pricingNote } : {}) });
   };
-  const TourFile = z.object({
-    quality: z.enum(['preview', 'final']),
-    spots: z.array(z.object({ id: z.string(), label: z.string(), level: z.string(), view: z.number().optional(), relative: z.string(), links: z.array(z.object({ to: z.string(), label: z.string(), u: z.number(), v: z.number() })) })),
-  });
-  /** A stored tour, with a signed link for each picture, or undefined when its file is gone or unreadable. */
-  const readTour = (orgId: string, relative: string, at: string) => {
-    try {
-      const parsed = TourFile.safeParse(JSON.parse(deps.artifacts.read(orgId, relative)?.toString('utf8') ?? 'null'));
-      if (!parsed.success) return undefined;
-      const spots = parsed.data.spots.map(({ relative: picture, ...spot }) => ({ ...spot, url: deps.artifacts.signedUrl(picture).url }));
-      return { at, quality: parsed.data.quality, spots };
-    } catch {
-      return undefined;
-    }
-  };
-  // F-224: photo-real pictures and a film, made in Blender; the page reads the job at /jobs/:id.
-  auth.post('/projects/:id/photos', async (c) => {
+  // F-224, F-268: the walkthrough film, made in Blender; the page reads the job at /jobs/:id.
+  auth.post('/projects/:id/film', async (c) => {
     const project = await withProject(c);
     if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
-    const body = z.object({ quality: z.enum(['preview', 'final']).default('preview'), make: z.enum(['pictures', 'tour', 'walkthrough', 'both']).default('pictures') }).safeParse(await c.req.json().catch(() => ({})));
+    const body = z.object({ quality: z.enum(['preview', 'final']).default('preview') }).safeParse(await c.req.json().catch(() => ({})));
     if (!body.success) return c.json({ error: { message: 'Those settings could not be read.' } }, 400);
-    return respond(c, await tool(c.get('account').orgId, 'make_photos', { specId: project.specId, ...body.data }));
+    return respond(c, await tool(c.get('account').orgId, 'make_film', { specId: project.specId, ...body.data }));
   });
-  // The latest photo-real pictures and film of a project, and whether Blender is here to make more.
-  auth.get('/projects/:id/photos', async (c) => {
+  // The latest film of a project, and whether Blender is here to make one.
+  auth.get('/projects/:id/film', async (c) => {
     const { orgId } = c.get('account');
     const project = await withProject(c);
     if (!project) return c.json({ error: { message: 'Project not found.' } }, 404);
     const outputs = project.specId ? await projects.outputs(orgId, project.specId) : [];
-    const photos = latestPictures(outputs).flatMap((output) => {
-      const [source, label] = splitPicture(output.format);
-      if (source !== 'photo' || !label.endsWith(BLENDER_MARK)) return [];
-      return [{ id: output.id, label: label.slice(0, -BLENDER_MARK.length), createdAt: output.createdAt, url: deps.artifacts.signedUrl(output.relative).url }];
-    }).reverse(); // Outputs come newest first; the pictures were made outside first, then room by room.
     const film = outputs.find((output) => output.kind === 'video' && output.format === BLENDER_FILM);
-    // F-225: the latest 360° tour, each spot's picture given a link of its own.
-    const tourOutput = outputs.find((output) => output.kind === 'tour' && output.format === BLENDER_TOUR);
-    const tour = tourOutput ? readTour(orgId, tourOutput.relative, tourOutput.createdAt) : undefined;
-    return c.json({ blender: Boolean(deps.photoreal), photos, ...(film ? { filmUrl: deps.artifacts.signedUrl(film.relative).url, filmAt: film.createdAt } : {}), ...(tour ? { tour } : {}) });
+    return c.json({ blender: Boolean(deps.photoreal), ...(film ? { filmUrl: deps.artifacts.signedUrl(film.relative).url, filmAt: film.createdAt } : {}) });
   });
   auth.get('/country/:id', async (c) => {
     const { facts, problem } = await factsFor(c.req.param('id'));
@@ -1287,6 +1272,15 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   });
 
   // The live board: every part with its state, picture and score, and the design as saved.
+  // F-270: a picture of each designed part, taken in the walkthrough. The page asks again while they are being made.
+  auth.get('/projects/:id/design/pictures', async (c) => {
+    const { orgId } = c.get('account');
+    const project = await withProject(c);
+    if (!project) return c.json({ error: 'Project not found.' }, 404);
+    if (!project.specId) return c.json({ pictures: {}, making: false });
+    return c.json(await designPictures(toolContext(orgId), project.specId));
+  });
+
   auth.get('/projects/:id/build', async (c) => {
     const { orgId } = c.get('account');
     const project = await withProject(c);
@@ -1695,6 +1689,10 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     return result.ok ? c.json(result.value) : c.json(result.value, 422);
   });
 
+  // F-269: what stands in the home, for the Edit page: placed by hand, or put there by the walkthrough itself.
+  const codedOf = async (orgId: string, specId: string) => codedRooms((await specs.getProject(orgId, specId))?.spec.design?.dressing);
+  const furnitureShown = async (orgId: string, current: NonNullable<Awaited<ReturnType<typeof buildingOf>>>) => homeFurniture(current, await codedOf(orgId, current.spec.specId));
+
   auth.get('/projects/:id/editor', async (c) => {
     const { orgId } = c.get('account');
     const project = await withProject(c);
@@ -1705,7 +1703,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const hasArea = Boolean((await specs.getProject(orgId, project.specId))?.spec.district);
     if (current.spec.levels.some((level) => level.walls.length === 0)) return c.json({ levels: null, ...(hasArea ? { hasArea } : {}) });
     const references = (current.spec.metadata.references ?? []).map((r) => ({ url: deps.artifacts.signedUrl(r.src).url, levelId: r.levelId, box: r.box, outline: r.outline }));
-    return c.json({ levels: editorView(current.spec), spec: current.spec, ...(references.length > 0 ? { references } : {}), ...(hasArea ? { hasArea } : {}) });
+    return c.json({ levels: editorView(current.spec), spec: current.spec, furniture: await furnitureShown(orgId, current), ...(references.length > 0 ? { references } : {}), ...(hasArea ? { hasArea } : {}) });
   });
 
   auth.post('/projects/:id/edit', async (c) => {
@@ -1716,6 +1714,13 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     if (!current) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
     const body = (await c.req.json().catch(() => null)) as { edit?: unknown; restore?: BuildingSpec } | null;
     try {
+      const moved = FurnitureEditSchema.safeParse(body?.edit);
+      if (moved.success) {
+        const made = await editFurniture(current, moved.data, { orgId, artifacts: deps.artifacts, coded: await codedOf(orgId, project.specId) });
+        const next = { spec: made.spec, furniture: current.furniture };
+        await specs.put(orgId, next);
+        return c.json({ spec: made.spec, furniture: await furnitureShown(orgId, next), notes: made.notes, ...(made.objectId ? { objectId: made.objectId } : {}) });
+      }
       let result: { spec: BuildingSpec; lint: unknown; notes?: string[] };
       if (body?.restore) {
         // Undo: a whole earlier version. It must be this same spec, and pass every check again.
@@ -1727,8 +1732,10 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
         result = editPlan(current.spec, parsed.data as PlanEdit);
       }
       // Furniture was placed for the old walls, so it is placed afresh next time it is needed.
-      await specs.put(orgId, { spec: result.spec, furniture: {} });
-      return c.json({ levels: editorView(result.spec), spec: result.spec, lint: result.lint, notes: result.notes ?? [] });
+      // An undo of placed furniture leaves the walls, and so what stands by them.
+      const next = { spec: result.spec, furniture: JSON.stringify(result.spec.levels) === JSON.stringify(current.spec.levels) ? current.furniture : {} };
+      await specs.put(orgId, next);
+      return c.json({ levels: editorView(result.spec), spec: result.spec, furniture: await furnitureShown(orgId, next), lint: result.lint, notes: result.notes ?? [] });
     } catch (error) {
       if (error instanceof SpecError) return c.json({ error: { message: error.message, ...(error.hint ? { hint: error.hint } : {}) } }, 422);
       throw error;
@@ -1741,8 +1748,26 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   auth.post('/objects', bodyLimit({ maxSize: MAX_OBJECT_BYTES, onError: (c) => c.json({ error: { message: 'That model is over 40 MB. Please choose a smaller one.' } }, 413) }), async (c) => {
     const bytes = new Uint8Array(await c.req.arrayBuffer());
     if (!isGlb(bytes)) return c.json({ error: { message: 'That is not a GLB model. Please choose a .glb file.' } }, 400);
+    try {
+      await uploadedItem(bytes);
+    } catch (error) {
+      if (error instanceof SpecError) return c.json({ error: { message: error.message, ...(error.hint ? { hint: error.hint } : {}) } }, 400);
+      return c.json({ error: { message: 'That model could not be read.', hint: 'Export it again as a single .glb file, with its textures inside.' } }, 400);
+    }
     const stem = objectStem((c.req.query('name') ?? 'model').replace(/\.glb$/i, ''));
     return c.json({ object: objectEntry(deps.artifacts.putOwned(c.get('account').orgId, 'objects', `${stem}.glb`, bytes)) });
+  });
+
+  // F-269: every piece that can be placed by hand: the person's own models, then the catalogue.
+  auth.get('/furniture', async (c) => c.json({ items: [...(await ownModels(c.get('account').orgId, deps.artifacts)), ...furnitureCatalogue()] }));
+  // A piece's model with its geometry unpacked, as the walkthrough gets it: the page has no decoder.
+  auth.get('/furniture/model', async (c) => {
+    const src = c.req.query('src') ?? '';
+    if (!/^(\/items\/[a-z0-9-]+\/model\.glb|\/real\/[a-z-]+\.glb|(https?:\/\/[^/]+)?\/api\/objects\/[a-z0-9-]+\.glb)$/.test(src)) return c.json({ error: { message: 'No such model.' } }, 404);
+    const raw = await readObject(src, c.get('account').orgId, deps.artifacts).catch(() => null);
+    if (!raw) return c.json({ error: { message: 'No such model.' } }, 404);
+    const bytes = await unpackGlb(new Uint8Array(raw));
+    return c.body(new Uint8Array(bytes) as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'model/gltf-binary', 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' });
   });
 
   auth.get('/objects/:file', (c) => {
@@ -1962,6 +1987,14 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
       'x-content-type-options': 'nosniff',
       'cache-control': 'public, max-age=86400',
     });
+  });
+
+  // F-269: pictures of the scanned pieces, for the furniture list.
+  app.get('/real/:file', async (c) => {
+    const file = c.req.param('file');
+    const data = /^[a-z-]+\.jpg$/.test(file) ? await staticFiles.read(join(LIBRARY_DIR, '..', '..', 'real', 'thumbs', file)) : null;
+    if (!data) return c.text('Not found.', 404);
+    return c.body(new Uint8Array(data.buffer, data.byteOffset, data.byteLength) as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'image/jpeg', 'x-content-type-options': 'nosniff', 'cache-control': 'public, max-age=86400' });
   });
 
   app.notFound((c) => {

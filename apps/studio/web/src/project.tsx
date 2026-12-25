@@ -12,14 +12,14 @@ import type { Layout2D } from '@openarch3d/compiler-2d';
 import type { ServicesView } from '@openarch3d/services/three';
 import { Brand } from './main.js';
 import { MarketingTab } from './marketing.js';
-import { PhotosTab } from './photos.js';
+import { FilmTab } from './film.js';
 import { BuyerLinkCard, ShareCard } from './share.js';
 import { ThemeSwitch } from './theme-switch.js';
 import { VersionsMenu } from './versions.js';
 import { ModelPicker, modelsChanged } from './models.js';
 import { shrinkPicture } from './pictures.js';
 import { ASK_EVENT, askAssistant, takeAsk, withAsk } from './ask.js';
-import { followPhotos, MARKETING_JOBS, startMaking } from './making.js';
+import { followFilm, MARKETING_JOBS, startMaking } from './making.js';
 import { BriefTab, DesignTab } from './design.js';
 import { MapTab } from './map-tab.js';
 import { formatMoney as money } from './money.js';
@@ -37,9 +37,9 @@ type DetailTile = import('./viewer.js').DetailTile;
 const SQFT_PER_M2 = 10.7639;
 /** F-197: one flow across the top, from what was asked to what is handed over. */
 /** After these succeed, what the tabs show is out of date. */
-const CHANGES_PLAN = new Set(['parse_brief', 'compile_plan', 'fix_plan', 'update_spec', 'furnish_room', 'edit_district', 'add_building', 'make_object', 'versions', 'plan_options', 'design_services', 'edit_services', 'design_utilities', 'edit_utilities']);
+const CHANGES_PLAN = new Set(['parse_brief', 'compile_plan', 'fix_plan', 'update_spec', 'furnish_room', 'arrange_furniture', 'edit_district', 'add_building', 'make_object', 'versions', 'plan_options', 'design_services', 'edit_services', 'design_utilities', 'edit_utilities']);
 /** F-233: after these, only the pages that show what was made look again; the model and walkthrough stay as they are. */
-const MAKES_FILES = new Set(['engineering_report', 'make_photos', 'create_marketing', 'compose_video', 'create_pictures', 'selling_details']);
+const MAKES_FILES = new Set(['engineering_report', 'make_film', 'create_marketing', 'compose_video', 'create_pictures', 'selling_details']);
 /** The steps that are worth opening before anything is built. */
 const BEFORE_BUILD = new Set(['map', 'brief', 'design', 'scene']);
 
@@ -177,7 +177,7 @@ function Chat({ project, onPlanChanged, onMade, onProject, onWalkthrough, onBuil
             if (data.ok && CHANGES_PLAN.has(data.name)) onPlanChanged();
             if (data.ok && MAKES_FILES.has(data.name)) {
               if (typeof data.jobId === 'string') {
-                if (data.name === 'make_photos') followPhotos(project.id, data.jobId);
+                if (data.name === 'make_film') followFilm(project.id, data.jobId);
                 else if (MARKETING_JOBS[data.name]) startMaking(project.id, { jobId: data.jobId, name: MARKETING_JOBS[data.name]! });
               }
               onMade();
@@ -953,7 +953,7 @@ export function ProjectPage({ id, tab: asked, go, status, email, onSignOut }: { 
   // F-208: what the project has, so the ribbon offers only the tools that apply to it.
   const [kinds, setKinds] = useState<ProjectKinds | null>(null);
   // F-242: the Brief step is only for starting; once something is built, its links open what was built: a township's map (F-261), else the plan.
-  const tab = wanted === 'brief' && project?.specId ? (kinds?.area ? 'map' : kinds?.scene && !kinds.building ? 'scene' : 'plan') : wanted === 'check' || wanted === 'services' ? 'electrical' : wanted === 'plan' && project && kinds?.area && !kinds.building ? 'map' : wanted;
+  const tab = wanted === 'brief' && project?.specId ? (kinds?.area ? 'map' : kinds?.scene && !kinds.building ? 'scene' : 'plan') : wanted === 'check' || wanted === 'services' ? 'electrical' : wanted === 'photos' ? 'film' : wanted === 'plan' && project && kinds?.area && !kinds.building ? 'map' : wanted;
   /** F-259: the building to walk into, chosen on the Map page. */
   const [walkInto, setWalkInto] = useState<{ buildingId: string; name: string } | null>(null);
   /** F-259: the assistant is at work, so an empty page says so. */
@@ -1200,9 +1200,9 @@ export function ProjectPage({ id, tab: asked, go, status, email, onSignOut }: { 
                     <EngineeringTab project={project} version={version + made} kind={tab} currency={status.regions.find((r) => r.id === project.region)?.currency ?? ''} regions={status.regions} />
                   </Suspense>
                 )}
-                {tab === 'plan' && <EditTab project={project} version={version} onChanged={onPlanChanged} sheet={(drawn) => <PlanSheet project={project} version={version} go={go} onDrawn={drawn} />} />}
+                {(tab === 'plan' || tab === 'furniture') && <EditTab project={project} version={version} furnishing={tab === 'furniture'} onFurnishing={(on) => go(`/s/${project.id}/${on ? 'furniture' : 'plan'}`)} onChanged={onPlanChanged} sheet={(drawn) => <PlanSheet project={project} version={version} go={go} onDrawn={drawn} />} />}
                 {tab === 'marketing' && <MarketingTab project={project} version={version + made} />}
-                {tab === 'photos' && <PhotosTab project={project} version={version + made} />}
+                {tab === 'film' && <FilmTab project={project} version={version + made} />}
                 {tab === '3d' && <ThreeTab project={project} version={version} onChanged={onPlanChanged} />}
                 {tab === 'tour' && <TourTab key="tour" project={project} version={version} into={walkInto} />}
                 {tab === 'services-walk' && <ServicesWalk project={project} version={version} />}

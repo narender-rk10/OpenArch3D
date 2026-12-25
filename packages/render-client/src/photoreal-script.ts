@@ -1,5 +1,5 @@
 /**
- * F-224: the program Blender runs for photo-real pictures and films. Ours, fixed: it loads the model the
+ * F-224: the program Blender runs for the walkthrough film. Ours, fixed: it loads the model the
  * plan engine made, sets the sky, sun, renderer and cameras, and writes the pictures. In between it runs a
  * "dressing" script, the materials, objects and lamps that make the rooms look lived in, which the AI
  * writes. That script is read first and refused if it imports anything but geometry and maths, names a
@@ -432,37 +432,15 @@ def free_eye(shot):
     return eye, target
 
 
-def panoramic(cam):
-    # A whole sphere round the eye, laid flat (equirectangular): the middle of the picture looks at the target.
-    cam.data.type = "PANO"
-    for owner in (cam.data, getattr(cam.data, "cycles", None)):
-        if owner is not None and hasattr(owner, "panorama_type"):
-            owner.panorama_type = "EQUIRECTANGULAR"
-            break
-
-
 if S["mode"] == "stills":
-    report["eyes"] = {}
-    doors = [o for o in scene.objects if o.name.startswith("door_")]
     for shot in S["shots"]:
-        pano = bool(shot.get("pano"))
         eye, target = free_eye(shot)
-        if pano:
-            # A 360 picture is level, and its doorways are open: they are where you go next.
-            target = [target[0], target[1], eye[2]]
-        for o in doors:
-            o.hide_render = pano
-        cam = camera_at(eye, target, shot.get("lens", 18))
-        if pano:
-            panoramic(cam)
+        camera_at(eye, target, shot.get("lens", 18))
         settings = scene.render.image_settings
-        settings.file_format = "JPEG" if pano else "PNG"
-        if pano:
-            settings.quality = 88
+        settings.file_format = "PNG"
         scene.view_settings.exposure = shot.get("exposure", 0.0)
-        scene.render.filepath = os.path.join(OUT, "shot-" + shot["id"] + (".jpg" if pano else ".png"))
+        scene.render.filepath = os.path.join(OUT, "shot-" + shot["id"] + ".png")
         bpy.ops.render.render(write_still=True)
-        report["eyes"][shot["id"]] = [round(v, 3) for v in eye]
         report["shots"].append(shot["id"])
         report["done"] = len(report["shots"])
         save_report()

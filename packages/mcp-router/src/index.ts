@@ -10,10 +10,11 @@ export * from './tools.js';
 export { writeStreets, type WrittenStreets } from './streets.js';
 export * from './objects.js';
 export * from './marketing.js';
+export { automaticFurniture, codedRooms, editFurniture, FurnitureEditSchema, homeFurniture, ownModels, uploadedItem, type FurnitureEdit, type HomeFurniture, type PlacedPiece } from './placed.js';
 export * from './metrics.js';
 export { AREA_BUDGET, boardOf, budgetFor, DEFAULT_BUDGET, type Board, type BuildInput } from './orchestrate.js';
 export { aiUnavailable, servicesAsked, servicesWithoutAi, designServices, editServices, restoreServices, servicesData, reportOf as servicesReport, type ServicesData, type ServicesReport } from './services.js';
 export { designUtilities, editUtilities, utilitiesData, utilitiesReport, type UtilitiesData, type UtilitiesReport } from './utilities.js';
 export * from './country.js';
-export { BLENDER_FILM, BLENDER_MARK, BLENDER_TOUR, type TourSpot } from './photoreal.js';
+export { BLENDER_FILM } from './photoreal.js';
 

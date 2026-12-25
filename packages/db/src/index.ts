@@ -389,8 +389,7 @@ export interface StoredMessage {
 export interface StoredOutput {
   id: string;
   specId: string;
-  /** A tour is a list of 360° pictures and the links between them (F-225), kept as one JSON file. */
-  kind: 'video' | 'marketing' | 'picture' | 'tour';
+  kind: 'video' | 'marketing' | 'picture';
   format: string;
   relative: string;
   createdAt: string;

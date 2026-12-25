@@ -1151,12 +1151,7 @@ describe('F-132 metrics endpoint', () => {
 
 describe('Objects, the furniture library and the World page', () => {
   describe('models', () => {
-    const glb = () => {
-      const bytes = new Uint8Array(40);
-      bytes.set(new TextEncoder().encode('glTF'));
-      bytes[4] = 2;
-      return bytes;
-    };
+    const glb = () => new Uint8Array(readFileSync('packages/assets/library/items/guitar/model.glb'));
     const signUp = async (local: ReturnType<typeof createApp>, email: string) => {
       const signup = await local.request('/api/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'a-long-enough-password' }) });
       return signup.headers.get('set-cookie')!.split(';')[0]!;
@@ -1170,6 +1165,15 @@ describe('Objects, the furniture library and the World page', () => {
       expect(added.object.name).toBe('my cat');
       expect((await local.request(added.object.url, { headers: { cookie: mine } })).status).toBe(200);
       expect((await local.request(added.object.url, { headers: { cookie: theirs } })).status).toBe(404);
+      // F-269: a file with nothing in it is no furniture, and nobody else is offered this one.
+      const empty = new Uint8Array(40);
+      empty.set([0x67, 0x6c, 0x54, 0x46, 2]);
+      expect((await local.request('/api/objects?name=x.glb', { method: 'POST', headers: { cookie: mine }, body: empty })).status).toBe(400);
+      const offered = async (cookie: string) => ((await (await local.request('/api/furniture', { headers: { cookie } })).json()) as { items: { category: string }[] }).items.filter((i) => i.category === 'mine').length;
+      expect([await offered(mine), await offered(theirs)]).toEqual([1, 0]);
+      const model = `/api/furniture/model?src=${encodeURIComponent(added.object.url)}`;
+      expect((await local.request(model, { headers: { cookie: mine } })).status).toBe(200);
+      expect((await local.request(model, { headers: { cookie: theirs } })).status).toBe(404);
       expect(((await (await local.request('/api/objects', { headers: { cookie: theirs } })).json()) as { objects: unknown[] }).objects).toEqual([]);
     });
 

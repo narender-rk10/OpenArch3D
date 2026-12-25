@@ -1,5 +1,5 @@
 /**
- * F-224: photo-real pictures and films made by Blender on this machine. Each run gets a throwaway folder
+ * F-224: the walkthrough film, and the small pictures the AI checks its work by, made by Blender on this machine. Each run gets a throwaway folder
  * and a time limit; Blender runs headless with factory settings, so no add-on or saved preference of the
  * person's is loaded. What it made is read back and the folder removed.
  */
@@ -20,8 +20,6 @@ export interface PhotorealShot {
   exposure?: number;
   /** Other places to stand, tried in turn when the first is inside furniture. */
   others?: { eye: Point3; target: Point3 }[];
-  /** A level 360° picture (equirectangular, JPEG) with its middle towards the target; doors left open. */
-  pano?: boolean;
 }
 
 export interface PhotorealRoom {
@@ -67,8 +65,6 @@ export interface PhotorealReport {
   dressing?: { by?: 'ai' | 'default'; refused?: string; refusedAi?: string; error?: string };
   sky?: { hour: number; cloud: number; elevation: number };
   shots?: string[];
-  /** Where each picture was taken from, after moving clear of furniture. */
-  eyes?: Record<string, Point3>;
   done?: number;
 }
 
@@ -149,7 +145,7 @@ export function createPhotorealRunner(opts: { blenderPath: string; workDir: stri
           const said = tail.split(/\r?\n/).filter((line) => /error|exception|traceback/i.test(line)).slice(-3).join(' ');
           throw new Error(`Blender stopped with exit code ${code}.${said ? ` ${said.slice(0, 400)}` : ''}`);
         }
-        const file = (s: PhotorealShot) => join(out, `shot-${s.id}.${s.pano ? 'jpg' : 'png'}`);
+        const file = (s: PhotorealShot) => join(out, `shot-${s.id}.png`);
         const shots = req.mode === 'stills' ? req.shots.filter((s) => existsSync(file(s))).map((s) => ({ id: s.id, label: s.label, image: readFileSync(file(s)) })) : [];
         const filmFile = req.mode === 'film' ? readdirSync(out).find((name) => /\.(mp4|mkv|avi)$/i.test(name)) : undefined;
         if (req.mode === 'stills' && shots.length === 0) throw new Error('Blender finished without writing a picture.');

@@ -8,3 +8,4 @@ export * from './scene.js';
 export * from './stair.js';
 export * from './models.js';
 export * from './views.js';
+export * from './join.js';

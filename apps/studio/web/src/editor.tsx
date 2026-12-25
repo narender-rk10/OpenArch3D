@@ -7,6 +7,8 @@ import { api, type Project } from './api.js';
 import { describeOpening, describeWall, plainProblem } from './edit-words.js';
 import { drawnSize, snapDraw, type DrawPoint, type ModelLevel, type ModelOpening, type ModelWall, type Point, type Selection } from './model-geometry.js';
 import type { Look, Section, Tool } from './model-view.js';
+import { cornersOf, fitAt, insideOf, planOf, sizeOf, type CatalogueItem, type HomeFurniture, type PlacedPiece, type Spot } from './furniture-fit.js';
+import { FurniturePanel, uploadModel } from './furniture-panel.js';
 import './model-editor.css';
 
 const ModelView = lazy(() => import('./model-view.js'));
@@ -28,11 +30,59 @@ function centroid(polygon: Point[]): Point {
   return [sum[0] / polygon.length, sum[1] / polygon.length];
 }
 
-const TOOLS: { id: Tool; label: string; hint: string; icon: ReactNode }[] = [
-  { id: 'select', label: 'Select', hint: 'Click a wall, door, window or room. Drag what is selected to move it.', icon: <path d="M5 3l14 8-6 1.500L10 19z" /> },
+/** F-270: a length in metres. It saves itself a moment after it was last changed, by typing or its arrows, not only when left. */
+function SizeField({ label, value, step, onSave }: { label: string; value: number; step: number; onSave: (next: number) => void }) {
+  const [text, setText] = useState(value.toFixed(2));
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const latest = useRef({ text, value, onSave });
+  latest.current = { text, value, onSave };
+  const typing = useRef(false);
+  const save = useCallback(() => {
+    clearTimeout(timer.current);
+    if (!typing.current) return;
+    typing.current = false;
+    const now = latest.current;
+    const next = now.text.trim() === '' ? NaN : Number(now.text);
+    if (Number.isFinite(next) && next >= 0 && Math.abs(next - now.value) > 0.004) now.onSave(next);
+    else setText(now.value.toFixed(2));
+  }, []);
+  // Changed elsewhere, or held to what is allowed. Not while it is being typed in.
+  useEffect(() => {
+    if (!typing.current) setText(value.toFixed(2));
+  }, [value]);
+  return (
+    <label className="me-field">
+      <span>{label}</span>
+      <span className="me-unit">
+        <input
+          type="number"
+          step={step}
+          min="0"
+          value={text}
+          onChange={(e) => {
+            typing.current = true;
+            setText(e.target.value);
+            latest.current.text = e.target.value;
+            clearTimeout(timer.current);
+            // An empty box is a number half typed.
+            if (e.target.value.trim() !== '') timer.current = setTimeout(save, 700);
+          }}
+          onKeyDown={(e) => e.key === 'Enter' && save()}
+          onBlur={save}
+        />
+        m
+      </span>
+    </label>
+  );
+}
+
+type PageTool = Tool | 'furniture';
+const TOOLS: { id: PageTool; label: string; hint: string; icon: ReactNode }[] = [
+  { id: 'select', label: 'Select', hint: 'Click a wall, door, window, room or piece of furniture. Drag what is selected to move it.', icon: <path d="M5 3l14 8-6 1.500L10 19z" /> },
   { id: 'door', label: 'Add door', hint: 'Click a wall to add a door.', icon: <path d="M6 21V3h12v18M3 21h18M14.500 12v1" /> },
   { id: 'window', label: 'Add window', hint: 'Click a wall to add a window.', icon: <path d="M4 4h16v16H4zM12 4v16M4 12h16" /> },
   { id: 'wall', label: 'Draw wall', hint: 'Click where the wall starts: on a wall, a corner or the floor.', icon: <path d="M3 6h18v12H3zM3 12h18M9 6v6M15 12v6" /> },
+  { id: 'furniture', label: 'Furniture', hint: 'Drag a piece from the list onto the model or the plan. Click one that is there to move it.', icon: <path d="M5 11V7a2 2 0 012-2h10a2 2 0 012 2v4M3 11h3v4h12v-4h3v7H3zM5 18v2M19 18v2" /> },
   { id: 'measure', label: 'Measure', hint: 'Click two points on the 3D model for the distance between them.', icon: <path d="M3 16L16 3l5 5L8 21zM7 12l2 2M10 9l2 2M13 6l2 2" /> },
 ];
 const ROOM_USES = RoomTypeSchema.options;
@@ -48,13 +98,29 @@ const LOOKS: { id: Look; label: string }[] = [
  * with its checks and areas. The server checks each change, and refuses any that would break the plan.
  * `sheet` is that drawing; it also says so when there is no plan to edit, and calls back once it has drawn one.
  */
-export function EditTab({ project, version, onChanged, sheet }: { project: Project; version: number; onChanged: () => void; sheet: (drawn: () => void) => ReactNode }) {
+export function EditTab({ project, version, onChanged, sheet, furnishing, onFurnishing }: {
+  project: Project;
+  version: number;
+  onChanged: () => void;
+  sheet: (drawn: () => void) => ReactNode;
+  /** F-270: opened from the Furniture tool, with its list out. */
+  furnishing: boolean;
+  onFurnishing: (on: boolean) => void;
+}) {
   const [levels, setLevels] = useState<Level[] | null | undefined>(undefined);
   const [levelIndex, setLevelIndex] = useState(0);
   const [selection, setSelection] = useState<Selection>(null);
   /** F-235: the 3D model, the flat plan or both, and how the model is shown. */
   const [canvas, setCanvas] = useState<Canvas>(() => (['3d', 'plan', 'both'].includes(localStorage.getItem('oa3d.canvas') ?? '') ? (localStorage.getItem('oa3d.canvas') as Canvas) : '3d'));
-  const [tool, setTool] = useState<Tool>('select');
+  const [tool, showTool] = useState<PageTool>(furnishing ? 'furniture' : 'select');
+  const setTool = (next: PageTool) => {
+    showTool(next);
+    if ((next === 'furniture') !== furnishing) onFurnishing(next === 'furniture');
+  };
+  useEffect(() => {
+    showTool((now) => (furnishing ? 'furniture' : now === 'furniture' ? 'select' : now));
+    if (furnishing) setCanvas((now) => (now === 'sheet' ? '3d' : now));
+  }, [furnishing]);
   const [draft, setDraft] = useState<Point[]>([]);
   const [look, setLook] = useState<Look>('shaded');
   const [section, setSection] = useState<Section>(null);
@@ -70,6 +136,13 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState<{ wallId: string; by: number } | { openingId: string; offset: number } | null>(null);
   const [rename, setRename] = useState('');
+  /** F-269: what stands in the rooms, and the piece in hand on its way there. */
+  const [furniture, setFurniture] = useState<HomeFurniture | null>(null);
+  const [placing, setPlacing] = useState<CatalogueItem | null>(null);
+  const [heldAt, setHeldAt] = useState<Spot | null>(null);
+  const [carry, setCarry] = useState<{ id: string; grip: Point; from: Point; spot: Spot | null } | null>(null);
+  const [uploads, setUploads] = useState(0);
+  const [dropping, setDropping] = useState(false);
   /** The picture the plan was read from, shown faded under it so the plan can be corrected against it. */
   const [references, setReferences] = useState<{ url: string; levelId: string; box: [number, number, number, number]; outline: [number, number, number, number] }[]>([]);
   const [showReference, setShowReference] = useState(true);
@@ -94,6 +167,8 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
       .then((result) => {
         if (!live) return;
         setLevels(result.levels);
+        setFurniture(result.furniture ?? null);
+        settled.current = result.furniture ?? null;
         setDistrictOnly(result.districtOnly === true);
         setReferences(result.references ?? []);
         spec.current = result.spec;
@@ -121,7 +196,11 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
   const layers = useMemo(() => (servicesView ? servicesChoices(servicesView) : []), [servicesView]);
   const shownServices = useMemo(() => (servicesView && services !== 'none' ? { view: servicesView, show: services } : null), [servicesView, services]);
 
-  const send = useCallback(
+  /** F-270: changes go to the server one after another, so one made while another is being saved is not lost. */
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const waiting = useRef(0);
+  const settled = useRef<HomeFurniture | null>(null);
+  const sendNow = useCallback(
     async (body: unknown, note: string | ((result: { levels: Level[] }) => string), step: 'edit' | 'undo' | 'redo' = 'edit'): Promise<boolean> => {
       setBusy(true);
       setProblem(null);
@@ -129,35 +208,57 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
       const previous = spec.current;
       try {
         const result = await api(`/projects/${project.id}/edit`, body);
-        setLevels(result.levels);
+        // Furniture moved by hand comes back on its own: the walls are as they were.
+        if (result.levels) setLevels(result.levels);
+        if (result.furniture) {
+          settled.current = result.furniture;
+          // With more on the way, what is on the screen is already ahead of this answer.
+          if (waiting.current <= 1) setFurniture(result.furniture);
+        }
         spec.current = result.spec;
+        const drawn: Level[] = result.levels ?? levels ?? [];
         if (step === 'undo') future.current.push(previous);
         else history.current.push(previous);
         if (step === 'edit') future.current = [];
         // F-235: a room just parted off is picked, to be named.
-        const made = step === 'edit' ? (result.levels as Level[]).flatMap((l) => l.rooms).find((r) => /^room-added-/.test(r.roomId) && !(levels ?? []).some((l) => l.rooms.some((old) => old.roomId === r.roomId))) : undefined;
+        const made = step === 'edit' ? drawn.flatMap((l) => l.rooms).find((r) => /^room-added-/.test(r.roomId) && !(levels ?? []).some((l) => l.rooms.some((old) => old.roomId === r.roomId))) : undefined;
         if (made) setRename(made.label);
         // What was selected may be gone: a wall taken out, or an undo.
         setSelection((now) => {
           if (made) return { kind: 'room', id: made.roomId };
+          if (result.objectId) return { kind: 'object', id: result.objectId };
           if (!now) return now;
-          const has = (result.levels as Level[]).some((l) => (now.kind === 'wall' ? l.walls.some((w) => w.wallId === now.id) : now.kind === 'opening' ? l.openings.some((o) => o.openingId === now.id) : l.rooms.some((r) => r.roomId === now.id)));
+          if (now.kind === 'object') return (result.furniture as HomeFurniture | undefined)?.objects.some((o) => o.objectId === now.id) ? now : null;
+          const has = drawn.some((l) => (now.kind === 'wall' ? l.walls.some((w) => w.wallId === now.id) : now.kind === 'opening' ? l.openings.some((o) => o.openingId === now.id) : l.rooms.some((r) => r.roomId === now.id)));
           return has ? now : null;
         });
-        setSaved([typeof note === 'string' ? note : note(result), ...(result.notes ?? [])].join(' '));
+        setSaved([typeof note === 'string' ? note : note({ levels: drawn }), ...(result.notes ?? [])].join(' '));
         ownEdits.current++;
         onChanged();
         return true;
       } catch (error) {
         const failure = error as Error & { hint?: string };
         setProblem({ message: failure.message, ...(failure.hint ? { hint: failure.hint } : {}) });
+        // Shown before it was saved, and not saved: back to what is.
+        if (settled.current) setFurniture(settled.current);
         return false;
       } finally {
-        setBusy(false);
+        waiting.current--;
+        if (waiting.current === 0) setBusy(false);
         setDrag(null);
       }
     },
     [project.id, onChanged, levels],
+  );
+  const send = useCallback(
+    (...change: Parameters<typeof sendNow>): Promise<boolean> => {
+      waiting.current++;
+      setBusy(true);
+      const done = queue.current.then(() => sendNow(...change));
+      queue.current = done;
+      return done;
+    },
+    [sendNow],
   );
 
   if (!project.specId) return <div className="placeholder">You can edit the plan by hand once there is one.</div>;
@@ -184,6 +285,76 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
   const selectedWall = selection?.kind === 'wall' ? wallOf(selection.id) : undefined;
   const selectedOpening = selection?.kind === 'opening' ? level.openings.find((o) => o.openingId === selection.id) : undefined;
   const selectedRoom = selection?.kind === 'room' ? level.rooms.find((r) => r.roomId === selection.id) : undefined;
+
+  const pieces = (furniture?.objects ?? []).filter((o) => o.levelId === level.levelId);
+  const selectedPiece = selection?.kind === 'object' ? pieces.find((o) => o.objectId === selection.id) : undefined;
+  const inRoom = (roomId: string) => {
+    const polygon = level.rooms.find((r) => r.roomId === roomId)?.polygon;
+    return polygon ? pieces.filter((o) => insideOf(planOf(o), polygon)) : [];
+  };
+  const writtenRooms = (furniture?.coded ?? []).flatMap((id) => level.rooms.find((r) => r.roomId === id)?.label ?? []);
+  const roomOfPiece = (o: PlacedPiece) => level.rooms.find((r) => insideOf(planOf(o), r.polygon));
+  const arranged = (spec.current as { decor?: { arranged?: string[] } } | null)?.decor?.arranged ?? [];
+  const place = (item: CatalogueItem, spot: Spot) => {
+    setPlacing(null);
+    setHeldAt(null);
+    return send({ edit: { type: 'placeObject', src: item.src, levelId: level.levelId, ...spot } }, `${item.name} added.`);
+  };
+  /** From the keyboard: into the room that is picked, or the biggest, to be nudged from there. */
+  const putInRoom = (item: CatalogueItem) => {
+    const room = selectedRoom ?? (selectedPiece && roomOfPiece(selectedPiece)) ?? [...level.rooms].sort((a, b) => b.area - a.area)[0];
+    if (room) void place(item, fitAt(level, item, centroid(room.polygon)));
+  };
+  const moveObject = (objectId: string, spot: Spot) => send({ edit: { type: 'setObject', objectId, ...spot } }, 'Moved.');
+  const setPiece = (change: { position?: PlacedPiece['position']; turn?: number; scale?: PlacedPiece['scale'] }, note: string) => {
+    if (!selectedPiece) return;
+    const { objectId } = selectedPiece;
+    // Seen at once; the server's answer follows.
+    const { position, turn, scale } = change;
+    setFurniture((now) => now && { ...now, objects: now.objects.map((o) => (o.objectId === objectId ? { ...o, ...(position ? { position } : {}), ...(scale ? { scale } : {}), ...(turn !== undefined ? { rotation: [0, turn, 0] as PlacedPiece['rotation'] } : {}) } : o)) });
+    void send({ edit: { type: 'setObject', objectId, ...change } }, note);
+  };
+  /** One side of a piece made longer or shorter: 0 its width, 1 its height, 2 its length. */
+  const resize = (side: 0 | 1 | 2, to: number) => {
+    if (!selectedPiece) return;
+    const scale = [...selectedPiece.scale] as PlacedPiece['scale'];
+    scale[side] = Math.min(10, Math.max(0.1, to / (selectedPiece.size?.[side] ?? 0.5)));
+    const grown = { size: sizeOf({ ...selectedPiece, scale }), on: selectedPiece.on ?? 'floor' };
+    setPiece({ scale, position: fitAt(level, grown, planOf(selectedPiece), selectedPiece.rotation[1], selectedPiece.on === 'ceiling' ? undefined : selectedPiece.position[1]).position }, 'Resized.');
+  };
+  const turnBy = (degrees: number) => {
+    if (!selectedPiece) return;
+    const full = Math.PI * 2;
+    const turn = (((selectedPiece.rotation[1] + (degrees * Math.PI) / 180) % full) + full) % full;
+    // Beside a wall its corners would swing into it, so it steps clear.
+    const position = selectedPiece.on === 'floor' ? fitAt(level, { size: sizeOf(selectedPiece), on: 'floor' }, planOf(selectedPiece), turn, selectedPiece.position[1]).position : selectedPiece.position;
+    setPiece({ turn, position }, 'Turned.');
+  };
+  const copyPiece = () => {
+    if (!selectedPiece) return;
+    // Beside the first one, whichever way it faces.
+    const [x, y] = planOf(selectedPiece);
+    const step = sizeOf(selectedPiece)[0] + 0.05;
+    const beside = ([1, -1] as const).map((way): Point => [x + Math.cos(selectedPiece.rotation[1]) * step * way, y + Math.sin(selectedPiece.rotation[1]) * step * way]);
+    const home = roomOfPiece(selectedPiece);
+    const at = beside.find((p) => home && insideOf(p, home.polygon)) ?? [x + 0.3, y - 0.3];
+    void send({ edit: { type: 'copyObject', objectId: selectedPiece.objectId, position: [at[0], selectedPiece.position[1], -at[1]] } }, 'Copied.');
+  };
+  const addUpload = async (file: File) => {
+    setProblem(null);
+    setBusy(true);
+    try {
+      const item = await uploadModel(file);
+      setUploads((n) => n + 1);
+      setTool('furniture');
+      setPlacing(item);
+      setSaved('');
+    } catch (error) {
+      setProblem({ message: (error as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const pointAlong = (wall: Wall, at: number): Point => {
     const total = length(wall);
@@ -219,7 +390,22 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
     dragStart.current = { pointer: alongOf(wall, toPlan(event)), origin: opening.offset };
     setDrag({ openingId: opening.openingId, offset: opening.offset });
   };
+  const startPiece = (event: ReactPointerEvent, o: PlacedPiece) => {
+    event.stopPropagation();
+    setSelection({ kind: 'object', id: o.objectId });
+    if (busy) return;
+    (event.target as Element).setPointerCapture(event.pointerId);
+    const p = toPlan(event);
+    setCarry({ id: o.objectId, grip: [planOf(o)[0] - p[0], planOf(o)[1] - p[1]], from: [event.clientX, event.clientY], spot: null });
+  };
   const onMove = (event: ReactPointerEvent) => {
+    if (carry) {
+      const o = pieces.find((piece) => piece.objectId === carry.id);
+      if (!o || (!carry.spot && Math.hypot(event.clientX - carry.from[0], event.clientY - carry.from[1]) <= 4)) return;
+      const p = toPlan(event);
+      setCarry({ ...carry, spot: fitAt(level, { size: sizeOf(o), on: o.on ?? 'floor' }, [p[0] + carry.grip[0], p[1] + carry.grip[1]], o.rotation[1], o.position[1]) });
+      return;
+    }
     if (!drag || !dragStart.current) return;
     const p = toPlan(event);
     if ('wallId' in drag) {
@@ -233,6 +419,12 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
     }
   };
   const onUp = () => {
+    if (carry) {
+      const { id, spot } = carry;
+      if (spot) void moveObject(id, spot).finally(() => setCarry(null));
+      else setCarry(null);
+      return;
+    }
     const finished = drag;
     dragStart.current = null;
     if (!finished) return;
@@ -291,6 +483,7 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
     else setDraft(next);
   };
   const remove = () => {
+    if (selectedPiece) return void send({ edit: { type: 'removeObject', objectId: selectedPiece.objectId } }, `${selectedPiece.name} removed.`);
     if (selectedOpening) void send({ edit: { type: 'removeOpening', openingId: selectedOpening.openingId } }, 'Removed.');
     else if (selectedWall?.type === 'interior') void send({ edit: { type: 'removeWall', wallId: selectedWall.wallId } }, (result) => (result.levels.reduce((n, l) => n + l.rooms.length, 0) < levels.reduce((n, l) => n + l.rooms.length, 0) ? 'Wall taken out. The two rooms are one.' : 'Wall taken out.'));
   };
@@ -316,11 +509,21 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
       event.preventDefault();
       return;
     }
+    if (selectedPiece && !event.ctrlKey && !event.metaKey) {
+      const by = ({ ArrowUp: [0, 0.05], ArrowDown: [0, -0.05], ArrowRight: [0.05, 0], ArrowLeft: [-0.05, 0] } as Record<string, Point>)[event.key];
+      const [x, up, z] = selectedPiece.position;
+      if (by) setPiece({ position: [x + by[0], up, z - by[1]] }, 'Moved 5 cm.');
+      else if (event.key.toLowerCase() === 'r') turnBy(event.shiftKey ? -45 : 45);
+      else if (event.key.toLowerCase() === 'c') copyPiece();
+      if (by || /^[rc]$/i.test(event.key)) return event.preventDefault();
+    }
     const step = event.key === 'ArrowUp' || event.key === 'ArrowRight' ? 1 : event.key === 'ArrowDown' || event.key === 'ArrowLeft' ? -1 : 0;
     if (step && (selectedWall || selectedOpening)) nudge(step);
     else if (event.key === 'Escape') {
       setTool('select');
       setSelection(null);
+      setPlacing(null);
+      setHeldAt(null);
       dropDraft();
     } else if (event.key === 'Delete' || event.key === 'Backspace') remove();
     else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') (event.shiftKey ? redo : undo)();
@@ -345,7 +548,7 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
     return { ...wall, start: shift(wall.start), end: shift(wall.end) };
   };
 
-  const item = (kind: 'wall' | 'opening' | 'room', id: string, name: string, size: string) => (
+  const item = (kind: NonNullable<Selection>['kind'], id: string, name: string, size: string) => (
     <li key={id}>
       <button type="button" className="me-item" aria-pressed={selection?.kind === kind && selection.id === id} onClick={() => pick({ kind, id })}>
         <span>{name}</span>
@@ -356,24 +559,7 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
   const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
   /** A size typed in: sent when it is left or Enter is pressed, and only if it changed. */
   const size = (label: string, value: number, step: number, save: (next: number) => void) => (
-    <label className="me-field" key={`${label}-${selection?.id}-${value}`}>
-      <span>{label}</span>
-      <span className="me-unit">
-        <input
-          type="number"
-          step={step}
-          min="0"
-          defaultValue={value.toFixed(2)}
-          disabled={busy}
-          onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
-          onBlur={(e) => {
-            const next = Number(e.currentTarget.value);
-            if (Number.isFinite(next) && Math.abs(next - value) > 0.004) save(next);
-          }}
-        />
-        m
-      </span>
-    </label>
+    <SizeField key={`${label}-${selection?.id}`} label={label} value={value} step={step} onSave={save} />
   );
   const current = TOOLS.find((t) => t.id === tool)!;
   // Measuring needs the model; the plan alone has nothing to click for it.
@@ -435,6 +621,19 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
         <div className="me-sheet">{sheet(() => undefined)}</div>
       ) : (
       <div className="me-body">
+        {tool === 'furniture' ? (
+          <aside className="me-side me-browser furniture" aria-label="Furniture to add">
+            <FurniturePanel
+              placing={placing}
+              uploads={uploads}
+              coded={writtenRooms}
+              onHold={(next) => { setPlacing(next); setSelection(null); }}
+              onPut={putInRoom}
+              onUpload={(file) => void addUpload(file)}
+              onClose={() => { setTool('select'); setPlacing(null); setHeldAt(null); }}
+            />
+          </aside>
+        ) : (
         <aside className="me-side me-browser" aria-label="What the building is made of">
           {levels.some((l) => l.elevation < level.elevation) && canvas !== 'plan' && (
             <label className="me-check">
@@ -455,6 +654,11 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
             <summary>Rooms <span className="muted">{level.rooms.length}</span></summary>
             <ul>{level.rooms.map((r) => item('room', r.roomId, r.label, `${r.area.toFixed(1)} m²`))}</ul>
           </details>
+          <details open>
+            <summary>Furniture <span className="muted">{pieces.length}</span></summary>
+            <ul>{pieces.map((o) => item('object', o.objectId, o.name, roomOfPiece(o)?.label ?? 'Outside'))}</ul>
+            {writtenRooms.length > 0 && <p className="muted small">The assistant designed the furniture in {writtenRooms.join(', ')}. It shows in the walkthrough only. To change it, tell the assistant.</p>}
+          </details>
           <details>
             <summary>Doors <span className="muted">{level.openings.filter((o) => o.kind === 'door').length}</span></summary>
             <ul>{level.openings.filter((o) => o.kind === 'door').map((o) => item('opening', o.openingId, cap(describeOpening(level, o.openingId).replace(/^the /, '')), `${o.width.toFixed(2)} m`))}</ul>
@@ -468,8 +672,24 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
             <ul>{level.walls.map((w) => item('wall', w.wallId, cap(describeWall(level, w.wallId).replace(/^the /, '')), `${length(w).toFixed(2)} m`))}</ul>
           </details>
         </aside>
+        )}
 
-        <div className="me-canvas">
+        <div
+          className={`me-canvas ${dropping ? 'dropping' : ''}`}
+          onDragOver={(e) => {
+            if (![...e.dataTransfer.types].includes('Files')) return;
+            e.preventDefault();
+            setDropping(true);
+          }}
+          onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDropping(false)}
+          onDrop={(e) => {
+            const file = e.dataTransfer.files[0];
+            if (!file) return;
+            e.preventDefault();
+            setDropping(false);
+            void addUpload(file);
+          }}
+        >
           {problem &&
             (() => {
               const plain = plainProblem(problem, level);
@@ -493,7 +713,11 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
                   levelIndex={levelIndex}
                   alone={alone}
                   selection={selection}
-                  tool={tool}
+                  tool={tool === 'furniture' ? 'select' : tool}
+                  furniture={furniture}
+                  placing={busy ? null : placing}
+                  onPlace={(spot) => placing && void place(placing, spot)}
+                  onMoveObject={moveObject}
                   draft={draft}
                   look={look}
                   section={section}
@@ -589,6 +813,43 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
                   </g>
                 );
               })}
+              {(furniture?.fixed ?? []).filter((f) => f.levelId === level.levelId).map((f, i) => (
+                <polygon key={`fixed-${i}`} className="pe-object fixed" points={cornersOf([f.at[0], f.at[1]], f.turn, f.size[0], f.size[2]).map((p) => `${p[0]},${Y(p[1])}`).join(' ')} />
+              ))}
+              {/* What lies flat or stands low first, so a chair on a rug can still be picked. */}
+              {[...pieces].sort((a, b) => a.position[1] + sizeOf(a)[1] - b.position[1] - sizeOf(b)[1]).map((o) => {
+                const spot = carry?.id === o.objectId ? carry.spot : null;
+                const at: Point = spot ? [spot.position[0], -spot.position[2]] : planOf(o);
+                const corners = cornersOf(at, spot?.turn ?? o.rotation[1], sizeOf(o)[0], Math.max(0.08, sizeOf(o)[2]));
+                return (
+                  <g key={o.objectId}>
+                    <polygon className={`pe-object ${selection?.kind === 'object' && selection.id === o.objectId ? 'selected' : ''}`} points={corners.map((p) => `${p[0]},${Y(p[1])}`).join(' ')} onPointerDown={(event) => startPiece(event, o)}>
+                      <title>{o.name}</title>
+                    </polygon>
+                    {/* Its front. */}
+                    <line className="pe-front" x1={corners[0]![0]} y1={Y(corners[0]![1])} x2={corners[1]![0]} y2={Y(corners[1]![1])} />
+                  </g>
+                );
+              })}
+              {placing && (
+                <g>
+                  {heldAt && <polygon className="pe-object selected held" points={cornersOf([heldAt.position[0], -heldAt.position[2]], heldAt.turn, placing.size[0], Math.max(0.08, placing.size[2])).map((p) => `${p[0]},${Y(p[1])}`).join(' ')} />}
+                  <rect
+                    className="pe-draw"
+                    x={minX - MARGIN}
+                    y={minY - MARGIN}
+                    width={maxX - minX + MARGIN * 2}
+                    height={maxY - minY + MARGIN * 2}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onPointerMove={(event) => setHeldAt(fitAt(level, placing, toPlan(event)))}
+                    onPointerLeave={() => setHeldAt(null)}
+                    onPointerUp={(event) => {
+                      event.stopPropagation();
+                      if (!busy) void place(placing, fitAt(level, placing, toPlan(event)));
+                    }}
+                  />
+                </g>
+              )}
               {tool === 'wall' &&
                 (() => {
                   const path = planHover ? [...draft, planHover.at] : draft;
@@ -626,7 +887,7 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
           <div className="me-dock">
             <div className="me-tools" role="toolbar" aria-label="Tools">
               {tools.map((t) => (
-                <button key={t.id} type="button" className="me-tool" aria-pressed={tool === t.id} title={t.hint} onClick={() => { setTool(tool === t.id ? 'select' : t.id); dropDraft(); }}>
+                <button key={t.id} type="button" className="me-tool" aria-pressed={tool === t.id} title={t.hint} onClick={() => { setTool(tool === t.id ? 'select' : t.id); setPlacing(null); setHeldAt(null); dropDraft(); }}>
                   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     {t.icon}
                   </svg>
@@ -640,7 +901,7 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
               )}
             </div>
             <span className="me-status small" role="status" aria-live="polite">
-              {busy ? 'Checking…' : tool === 'wall' && draft.length > 0 ? 'Click the next point. It ends when it meets a wall, or click the last point again. Esc starts over.' : tool !== 'select' ? current.hint : saved || current.hint}
+              {busy ? 'Checking…' : placing ? `Click where ${placing.name} goes, or drag it there. Esc puts it back.` : tool === 'wall' && draft.length > 0 ? 'Click the next point. It ends when it meets a wall, or click the last point again. Esc starts over.' : tool !== 'select' && !(tool === 'furniture' && saved) ? current.hint : saved || current.hint}
             </span>
           </div>
         </div>
@@ -692,6 +953,25 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
               </div>
             </>
           )}
+          {selectedPiece && (
+            <>
+              <h2>{selectedPiece.name}</h2>
+              <p className="muted small">
+                {roomOfPiece(selectedPiece)?.label ?? 'Outside the rooms'}
+                {selectedPiece.auto ? '. Placed automatically: change it, and the furniture of this room is yours to arrange.' : ''}
+              </p>
+              {size('Width', sizeOf(selectedPiece)[0], 0.05, (to) => resize(0, to))}
+              {size('Length', sizeOf(selectedPiece)[2], 0.05, (to) => resize(2, to))}
+              {size('Height', sizeOf(selectedPiece)[1], 0.05, (to) => resize(1, to))}
+              {size('Above floor', selectedPiece.position[1], 0.05, (up) => setPiece({ position: [selectedPiece.position[0], up, selectedPiece.position[2]] }, 'Moved.'))}
+              <div className="me-buttons">
+                <button className="button small" title="Turn (R)" onClick={() => turnBy(45)}>Turn 45°</button>
+                <button className="button small" title="Copy (C)" onClick={copyPiece}>Copy</button>
+                <button className="button small danger" title="Remove (Delete)" onClick={remove}>Remove</button>
+              </div>
+              <p className="muted small">Drag it to move it. The arrow keys move it 5 cm, R turns it.</p>
+            </>
+          )}
           {selectedRoom && (
             <form
               onSubmit={(event) => {
@@ -714,9 +994,16 @@ export function EditTab({ project, version, onChanged, sheet }: { project: Proje
               </label>
               <dl>
                 <dt>Area</dt><dd>{selectedRoom.area.toFixed(1)} m²</dd>
+                <dt>Furniture</dt><dd>{inRoom(selectedRoom.roomId).length}</dd>
               </dl>
               <div className="me-buttons">
                 <button className="button small" disabled={busy || !rename.trim() || rename.trim() === selectedRoom.label}>Rename</button>
+                <button type="button" className="button small" onClick={() => setTool('furniture')}>Add furniture</button>
+                {arranged.includes(selectedRoom.roomId) && (
+                  <button type="button" className="button small" disabled={busy} title="Takes out what you placed in this room" onClick={() => void send({ edit: { type: 'resetRoom', roomId: selectedRoom.roomId } }, 'The automatic furniture is back.')}>
+                    Furnish it automatically
+                  </button>
+                )}
               </div>
             </form>
           )}

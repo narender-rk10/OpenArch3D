@@ -123,10 +123,10 @@ const HexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'must be a colour s
 const Vector3Schema = z.tuple([finite, finite, finite]);
 /**
  * An object file is a model in the 3D editor's own furniture library (`/items/<name>/model.glb`, served by
- * this site), or one uploaded to this site. Projects saved before the library moved here still name the
+ * this site), one of the walkthrough's scanned pieces (`/real/<piece>.glb`), or one uploaded here. Projects saved before the library moved here still name the
  * upstream library's storage address, and stay valid.
  */
-const OBJECT_SRC = /^(\/items\/[a-z0-9-]+\/model\.glb$|https:\/\/byrpxoiotywskoojsrzd\.supabase\.co\/storage\/v1\/object\/public\/items\/|https?:\/\/[^/]+\/api\/objects\/)/;
+const OBJECT_SRC = /^(\/items\/[a-z0-9-]+\/model\.glb$|\/real\/[a-z-]+\.glb$|\/api\/objects\/[a-z0-9-]+\.glb$|https:\/\/byrpxoiotywskoojsrzd\.supabase\.co\/storage\/v1\/object\/public\/items\/|https?:\/\/[^/]+\/api\/objects\/)/;
 const MAX_EDITOR_LAYER_CHARS = 2_000_000;
 
 /** One thing standing in the home, such as a sofa, a person or a pet. Coordinates: +x east, +y up, +z south, from the level's floor. */
@@ -140,13 +140,19 @@ export const DecorObjectSchema = z.strictObject({
   scale: Vector3Schema,
   /** Corrections that seat the model on the floor at its real size. */
   model: z.strictObject({ offset: Vector3Schema, rotation: Vector3Schema, scale: Vector3Schema }),
+  /** F-269: its width, height and depth in metres, before `scale`; it stands with its foot at `position` and faces +z. */
+  size: Vector3Schema.optional(),
+  /** F-269: what it stands on or hangs from, so that moving it keeps it there. */
+  on: z.enum(['floor', 'wall', 'ceiling']).optional(),
 });
 
 /** How the home looks. It changes nothing about the building, its checks or its drawings. */
 export const DecorSchema = z.strictObject({
   /** Paint per wall, by face as the 3D editor names them. For a wall running east, face a looks south and face b north. */
   wallColors: z.record(z.string(), z.strictObject({ a: HexColorSchema.optional(), b: HexColorSchema.optional() })).optional(),
-  objects: z.array(DecorObjectSchema).optional(),
+  objects: z.array(DecorObjectSchema).max(1000).optional(),
+  /** F-269: rooms arranged by hand. Their loose furniture is all in `objects`; none is put there automatically. */
+  arranged: z.array(SlugSchema).max(500).optional(),
   /** Everything else the 3D editor needs to reopen as it was left. Only the editor reads it. */
   editor: z
     .strictObject({

@@ -1,6 +1,6 @@
 import { defaultFurnishing, localItem } from '@openarch3d/assets';
 import { area, areaSchedule, compilePlan, PAPER_MM, planFrame, renderSVG, type Layout2D } from '@openarch3d/compiler-2d';
-import { placeFurniture } from '@openarch3d/compiler-3d';
+import { isLoose, placeFurniture } from '@openarch3d/compiler-3d';
 import { accentOf, copyProblems, cropPlanSvg, factLines, isSafeImage, marketingHtml, SOCIAL_SIZE, WORDS, type AdLevel, type AdOptions, type MarketingCopy, type MarketingFacts, type MarketingFormat, type MarketingImages, type MarketingLanguage, type MediaEngine, type PhotoRequest } from '@openarch3d/media';
 import { SpecError, type BuildingSpec } from '@openarch3d/spec';
 import { type ImageLlm } from './llm.js';
@@ -30,6 +30,11 @@ export function withDefaultFurniture(current: SpecRecord): SpecRecord {
       if (unique.length === 0) continue;
       furniture[room.roomId] = { levelId: layout.level.levelId, placed: placeFurniture(room, unique, { layout }).placed };
     }
+  }
+  // F-269: in a room arranged by hand only the fixtures are left; its loose furniture is among the placed objects.
+  for (const roomId of current.spec.decor?.arranged ?? []) {
+    const room = furniture[roomId];
+    if (room) furniture[roomId] = { ...room, placed: room.placed.filter((item) => !isLoose(item.itemId)) };
   }
   return { spec: current.spec, furniture };
 }

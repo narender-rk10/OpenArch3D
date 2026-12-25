@@ -331,6 +331,7 @@ h2,
 }
 .part-body {
   display: grid;
+  align-content: start;
   gap: 6px;
   padding: 12px 14px 14px;
 }
@@ -484,7 +485,7 @@ h2,
 .part-card {
   grid-template-rows: auto auto;
 }
-.part-picture:not(.kind-site):not(.kind-building) {
+.part-picture:not(.kind-site):not(.kind-building):not(.making) {
   height: 10px;
 }
 
@@ -1209,7 +1210,7 @@ label:has(> input[type='radio']):not(.field) {
   }
 }
 
-/* A row of choices, one pressed (F-224: shared by Services, Interiors, Engineering and Photo-real). */
+/* A row of choices, one pressed (F-224: shared by Services, Interiors, Engineering and Walkthrough film). */
 .segmented {
   display: inline-flex;
   border: 1px solid var(--line);

@@ -1,0 +1,58 @@
+/* F-224: the walkthrough film. Tokens only, so both themes work. */
+.film {
+  display: grid;
+  gap: 16px;
+  max-width: 1200px;
+}
+.film-head h2 {
+  margin: 0 0 4px;
+  font-family: var(--serif);
+  font-weight: 600;
+  font-size: 1.5rem;
+}
+.film-head p {
+  margin: 0;
+  max-width: 72ch;
+}
+.film h3 {
+  margin: 0 0 8px;
+  font-family: var(--serif);
+  font-weight: 600;
+}
+.film-running p {
+  margin: 10px 0 0;
+}
+.film-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--sunken);
+  overflow: hidden;
+}
+.film-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.6s ease;
+}
+.film-made {
+  padding: 14px 16px;
+}
+.film-made video {
+  display: block;
+  width: 100%;
+  max-height: 70vh;
+  border-radius: 12px;
+  background: #000;
+  margin-bottom: 10px;
+}
+.film-log ol {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .film-bar span {
+    transition: none;
+  }
+}

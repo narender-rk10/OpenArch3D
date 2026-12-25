@@ -4,7 +4,7 @@ import { buildingSpec, parseSpec } from '@openarch3d/spec';
 import { describe, expect, it } from 'vitest';
 import type { Llm } from '../src/llm.js';
 import { compilePlan, pointInPolygon } from '@openarch3d/compiler-2d';
-import { filmPath, makePhotoreal, MOOD_SKY, photorealRooms, photorealShots, sceneBrief } from '../src/photoreal.js';
+import { filmPath, makeFilm, MOOD_SKY, photorealRooms, photorealShots, sceneBrief } from '../src/photoreal.js';
 
 const spec = buildingSpec(parseSpec(JSON.parse(readFileSync(new URL('../../../examples/03-2br-90m2/spec.json', import.meta.url), 'utf8'))));
 const layouts = compilePlan(spec);
@@ -40,7 +40,7 @@ const fakeAi = (answers: object[]) => {
   return { llm, seen };
 };
 
-describe('F-224: photo-real pictures in Blender, dressed and checked by the AI', () => {
+describe('F-224, F-268: the walkthrough film in Blender, dressed and checked by the AI', () => {
   it('pictures the outside and each lived-in room, standing in a corner inside it', () => {
     const shots = photorealShots(layouts);
     expect(shots[0]!.id).toBe('exterior');
@@ -82,9 +82,8 @@ describe('F-224: photo-real pictures in Blender, dressed and checked by the AI',
 
   it('makes the walkthrough on its own, with progress frame by frame', async () => {
     const { runner, asked } = fakeBlender();
-    const made = await makePhotoreal(runner, null, { source: 'x.glb', layouts, mood: 'sunny' }, { preset: 'preview', film: true, pictures: false, rounds: 0 }, () => undefined);
+    const made = await makeFilm(runner, null, { source: 'x.glb', layouts, mood: 'sunny' }, { preset: 'preview', rounds: 0 }, () => undefined);
     expect(asked.map((r) => r.mode)).toEqual(['stills', 'film']);
-    expect(made.photos).toEqual([]);
     expect(made.film).toBeDefined();
   });
 
@@ -95,7 +94,7 @@ describe('F-224: photo-real pictures in Blender, dressed and checked by the AI',
     expect(brief).toContain('furn-fabric');
   });
 
-  it('has the AI dress the rooms, look at small pictures and correct itself, then renders at full size', async () => {
+  it('has the AI dress the rooms, look at small pictures and correct itself, then films it', async () => {
     const { runner, asked } = fakeBlender();
     const { llm, seen } = fakeAi([
       { script: 'add_box("Table", (1, 1, 1), (2, 2, 0))', notes: 'A table.' },
@@ -103,14 +102,13 @@ describe('F-224: photo-real pictures in Blender, dressed and checked by the AI',
       { ok: true, problems: [], script: 'add_box("Table", (1, 1, 0.7), (2, 2, 0))' },
     ]);
     const shares: number[] = [];
-    const made = await makePhotoreal(runner, llm, { source: 'x.glb', layouts, mood: 'evening' }, { preset: 'preview', film: true, rounds: 2 }, (s) => shares.push(s));
-    // A look at the model, two checks, the pictures, the film.
-    expect(asked.map((r) => `${r.mode}:${r.width}`)).toEqual(['stills:64', 'stills:480', 'stills:480', 'stills:1200', 'film:854']);
+    const made = await makeFilm(runner, llm, { source: 'x.glb', layouts, mood: 'evening' }, { preset: 'preview', rounds: 2 }, (s) => shares.push(s));
+    // A look at the model, two checks, the film.
+    expect(asked.map((r) => `${r.mode}:${r.width}`)).toEqual(['stills:64', 'stills:480', 'stills:480', 'film:854']);
     expect(asked[3]!.dressing).toBe('add_box("Table", (1, 1, 0.7), (2, 2, 0))');
-    expect(asked[4]!.engine).toBe('eevee');
+    expect(asked[3]!.engine).toBe('eevee');
     expect(asked[1]!.hour).toBe(MOOD_SKY.evening.hour);
     expect(seen[1]!.images!.length).toBe(4);
-    expect(made.photos.length).toBe(photorealShots(layouts).length);
     expect(made.film).toBeDefined();
     expect(made.log.map((l) => l.by)).toEqual(['ai', 'ai', 'ai']);
     expect(made.log[1]!.problems).toEqual(['The table floats.']);
@@ -123,7 +121,7 @@ describe('F-224: photo-real pictures in Blender, dressed and checked by the AI',
       { script: 'import os; os.remove("x")', notes: 'x' },
       { ok: false, problems: [], script: 'import os; os.remove("x")' },
     ]);
-    const made = await makePhotoreal(runner, llm, { source: 'x.glb', layouts, mood: 'sunny' }, { preset: 'preview', film: false, rounds: 1 }, () => undefined);
+    const made = await makeFilm(runner, llm, { source: 'x.glb', layouts, mood: 'sunny' }, { preset: 'preview', rounds: 1 }, () => undefined);
     expect(seen[1]!.system).toContain('imports os');
     expect(made.log.some((l) => l.by === 'default' && /built-in look/.test(l.note ?? ''))).toBe(true);
   });
@@ -131,9 +129,9 @@ describe('F-224: photo-real pictures in Blender, dressed and checked by the AI',
   it('uses the built-in look when there is no AI or it fails', async () => {
     const { runner, asked } = fakeBlender();
     const broken: Llm = { complete: async () => Promise.reject(new Error('The free limit for today is used up')) };
-    const made = await makePhotoreal(runner, broken, { source: 'x.glb', layouts, mood: 'sunny' }, { preset: 'final', film: false, rounds: 2 }, () => undefined);
+    const made = await makeFilm(runner, broken, { source: 'x.glb', layouts, mood: 'sunny' }, { preset: 'final', rounds: 2 }, () => undefined);
     expect(made.log[0]!.note).toContain('free limit');
     expect(asked.at(-1)!.dressing).toBeNull();
-    expect(asked.at(-1)!.width).toBe(1920);
+    expect(asked.at(-1)!.width).toBe(1280);
   });
 });

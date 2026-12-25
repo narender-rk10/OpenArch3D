@@ -37,7 +37,7 @@ export interface RouterOptions {
   /** F-228: the country's tables for sizing wiring and plumbing. */
   serviceRules?: ServiceRulesLookup | undefined;
   regionId?: string | undefined;
-  /** F-224: Blender for photo-real pictures. */
+  /** F-224: Blender for the walkthrough film. */
   photoreal?: PhotorealRunner | null | undefined;
   /** F-233: the project's own pictures, so an advert made from the chat uses them too. */
   pictures?: ToolContext['pictures'];

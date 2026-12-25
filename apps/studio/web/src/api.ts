@@ -97,6 +97,7 @@ export const TOOL_LABELS: Record<string, string> = {
   fix_plan: 'Fixing plan problems',
   build_3d: 'Building the 3D model',
   furnish_room: 'Placing furniture',
+  arrange_furniture: 'Arranging the furniture',
   export_pdf: 'Preparing the PDF',
   create_tour: 'Creating the walkthrough',
   walkthrough_view: 'Showing it',
@@ -123,6 +124,6 @@ export const TOOL_LABELS: Record<string, string> = {
   engineering_report: 'Working out the engineering',
   design_utilities: 'Planning the utilities',
   edit_utilities: 'Changing the utilities',
-  make_photos: 'Starting the photo-real pictures',
+  make_film: 'Starting the walkthrough film',
   selling_details: 'Keeping the selling details',
 };

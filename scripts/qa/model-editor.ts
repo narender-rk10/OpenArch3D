@@ -12,7 +12,10 @@ import { Database } from '@openarch3d/db';
 import { ArtifactStore } from '@openarch3d/mcp-router';
 import { createApp } from '@openarch3d/studio';
 // @ts-expect-error a plain script with no types
-import { launch, sleep } from './cdp.mjs';
+import { launch, sleep as pause } from './cdp.mjs';
+
+/** A furnished home takes a software renderer most of a second to draw, and a click must land on what is drawn. */
+const sleep = (ms: number) => pause(ms * 3) as Promise<void>;
 
 const data = mkdtempSync(join(tmpdir(), 'qa-model-'));
 const shots = resolve(process.argv[2] ?? join(data, 'shots'));
@@ -68,7 +71,8 @@ try {
     return page.waitFor(`!!document.querySelector('.me-3d-host canvas') && document.querySelectorAll('.me-tag.room').length > 3`, 15000);
   };
   check('the Plan page opens on the 3D model', await open());
-  await sleep(700);
+  // The furniture's models arrive one by one.
+  await sleep(2000);
 
   if (half !== 'look') {
     await page.shot(join(shots, '1-model.png'));
@@ -77,11 +81,13 @@ try {
     await choose('Look from', 'top');
     await sleep(900);
     const living = await spot(`(t) => t.textContent.startsWith('Living')`);
-    await click(living.x, living.y + 40);
+    // On bare floor: a click on the rug or a chair picks that (F-269).
+    await click(living.x - 60, living.y + 60);
     check('a room is picked by clicking it', (await props()).includes('Room name'), await props());
 
     await item('Wall between the hall and the living');
-    await sleep(200);
+    // A furnished home takes a software renderer a while to draw, and the label comes with the picture.
+    await sleep(1500);
     check('a wall picked in the list shows its size', /Inside wall/.test(await props()), await props());
     const wall = await spot(`(t) => t.classList.contains('size')`);
     await page.shot(join(shots, '2-wall-picked.png'));
@@ -178,7 +184,7 @@ try {
     await choose('Look from', 'top');
     await sleep(900);
     await item("WC's outside wall");
-    await sleep(150);
+    await sleep(1500);
     const outside = await spot(`(t) => t.classList.contains('size')`);
     const count = (await plan())[0]!.openings.length;
     await press('Add window');

@@ -264,7 +264,7 @@ const TYPES: Record<string, string> = {
 const ONE_DAY_SECONDS = 24 * 3600;
 
 /** Files that can always be made again from the saved project, so old versions of them may go. */
-const REMAKEABLE = /^(scene\.glb|colliders\.json|scene-stats\.json|tour\.html|district\.glb|project\.glb|project-tiles\.json|project-tile-[a-z0-9_]+\.glb|masterplan\.svg|plan-[a-z0-9-]+\.(svg|dxf)|model(-[a-z0-9-]+)?\.ifc)$/;
+const REMAKEABLE = /^(scene\.glb|colliders\.json|scene-stats\.json|tour\.html|district\.glb|project\.glb|project-tiles\.json|project-tile-[a-z0-9_]+\.glb|masterplan\.svg|plan-[a-z0-9-]+\.(svg|dxf)|design-[0-9a-f]{10}\.jpg|model(-[a-z0-9-]+)?\.ifc)$/;
 
 /**
  * Generated files, on local disk for now. An S3-compatible store replaces this behind the same
@@ -300,6 +300,12 @@ export class ArtifactStore {
       this.clearOld(join(this.dir, 'org', safeSegment(orgId), safeSegment(specId)), (file) => file === name);
     }
     return { ...this.signedUrl(relative, ttlSeconds), relative, reused };
+  }
+
+  /** The file `made` would hand back, when it is there already. */
+  existing(orgId: string, specId: string, name: string, key: string, ttlSeconds = ONE_DAY_SECONDS): { url: string; expiresAt: string; relative: string } | null {
+    const relative = `org/${safeSegment(orgId)}/${safeSegment(specId)}/v-${key.slice(0, 20)}-${name}`;
+    return isFile(join(this.dir, ...relative.split('/'))) ? { ...this.signedUrl(relative, ttlSeconds), relative } : null;
   }
 
   /**

@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import { defaultFurnishing, localItem, REGIONS, search, type CatalogItem } from '@openarch3d/assets';
-import { areaSchedule, compileDistrict, pointAlong, compilePlan as compileLayouts, dimension, renderDistrictSVG, renderLevelSVG, toDXF, type Layout2D } from '@openarch3d/compiler-2d';
+import { area as polygonArea, areaSchedule, compileDistrict, pointAlong, compilePlan as compileLayouts, dimension, renderDistrictSVG, renderLevelSVG, toDXF, type Layout2D } from '@openarch3d/compiler-2d';
 import { addFurniture, buildBuilding, buildDistrictScene, drawView, standardViews, buildRecipe, exportGLB, placedMesh, recipeMaterial, extractColliders, placeFurniture, sceneStats, type SceneGraph } from '@openarch3d/compiler-3d';
 import { specToIfc } from '@openarch3d/compiler-ifc';
 import { buildClientDeck, buildDrawingSet, buildSpecBook, costSummary, drawingSetPaper, PRICING_TABLES } from '@openarch3d/compiler-pdf';
 import { buildCadFiles } from '@openarch3d/compiler-cad';
 import { buildVideoManifest, copyProblems, cropPlanSvg, isAdTemplate, planAd, VIDEO_TEMPLATES, type MarketingCopy, type MediaEngine, type VideoAspect, type VideoSegment } from '@openarch3d/media';
 import { failedVerdict, judgePreview, PRESET_GPU_SECONDS, type PhotorealRunner, type RenderCamera, type RenderClient, type Verdict } from '@openarch3d/render-client';
-import { BLENDER_FILM, BLENDER_MARK, BLENDER_TOUR, makePhotoreal } from './photoreal.js';
+import { BLENDER_FILM, makeFilm } from './photoreal.js';
 import { buildFromRectangles, solveDistrict, solveLayout } from '@openarch3d/solver';
 import {
   applyOps,
@@ -48,6 +48,7 @@ import { buildTourData } from '@openarch3d/tour/data';
 import type { TourListing } from '@openarch3d/tour/core';
 import { applyDesign, stitchSceneParts } from '@openarch3d/orchestrator';
 import { gatherObjects } from './objects.js';
+import { arrangeFurniture, codedRooms, storeysOf, withPlaced, type FurnitureAsk } from './placed.js';
 import { loadScanPack } from '@openarch3d/assets/scans';
 import { buildAreaTour, buildTourSite } from '@openarch3d/tour/site';
 import { standaloneHtml } from '@openarch3d/tour/standalone';
@@ -101,14 +102,14 @@ export interface ToolContext {
   serviceRules?: ServiceRulesLookup | undefined;
   /** F-222: the project's country, when the caller knows it. */
   regionId?: string | undefined;
-  /** F-224: Blender on this machine, for photo-real pictures and films. Absent until it is set up. */
+  /** F-224: Blender on this machine, for the walkthrough film. Absent until it is set up. */
   photoreal?: PhotorealRunner | null | undefined;
 }
 
 export interface OutputRecord {
   orgId: string;
   specId: string;
-  kind: 'video' | 'marketing' | 'picture' | 'tour';
+  kind: 'video' | 'marketing' | 'picture';
   format: string;
   relative: string;
 }
@@ -694,6 +695,81 @@ async function mediaInput(ctx: ToolContext, input: z.infer<typeof SpecRef>) {
 
 const LONG_LINK_SECONDS = 7 * 24 * 3600;
 
+/** F-270: at most this many rooms are photographed for the Design page. */
+const DESIGN_ROOMS = 16;
+const designPicturesMaking = new Map<string, Promise<unknown>>();
+const designPicturesFailed = new Map<string, string>();
+
+/**
+ * F-270: a picture of each designed part for the Design page, taken in the walkthrough itself, so it shows what is
+ * really there. No model is called. They are taken once for each version of the project, in the background: `making`
+ * says they are on their way, and `problem` that they could not be taken.
+ */
+export async function designPictures(ctx: ToolContext, specId: string): Promise<{ pictures: Record<string, string>; making: boolean; problem?: string }> {
+  const project = (await ctx.specs.getProject(ctx.orgId, specId))?.spec;
+  const parts = project?.design?.parts ?? [];
+  if (!project || project.buildings.length === 0 || parts.length === 0) return { pictures: {}, making: false };
+  if (!ctx.media) return { pictures: {}, making: false, problem: 'Pictures need Google Chrome on the server.' };
+  const current = await ensureSolved(ctx, await record(ctx, { specId }));
+  const key = await fingerprint(ctx, current, { designPictures: 1 });
+  const layouts = compilePlan(current.spec).filter((l) => !l.copyOf);
+  const rooms = layouts.flatMap((l) => l.rooms);
+  const shots = new Map<string, string>();
+  for (const { partId, kind } of parts) {
+    // A finish is chosen for a kind of room, and shown on the biggest of that kind.
+    const type = partId.replace(/^interior-/, '');
+    if (kind === 'interior') {
+      const room = rooms.filter((r) => r.type === type).sort((a, b) => polygonArea(b.polygon) - polygonArea(a.polygon))[0];
+      if (room) shots.set(partId, room.roomId);
+    } else if (kind === 'room') {
+      const room = rooms.find((r) => partId === `room-${r.roomId}`);
+      if (room) shots.set(partId, room.roomId);
+    } else if (kind === 'exterior' || kind === 'building') shots.set(partId, fromOutside(layouts));
+  }
+  const wanted = [...new Set(shots.values())].slice(0, DESIGN_ROOMS);
+  if (wanted.length === 0) return { pictures: {}, making: false };
+  const id = `${ctx.orgId}/${specId}/${key}`;
+  const relative = (shot: string) => `design-${createHash('sha256').update(shot).digest('hex').slice(0, 10)}.jpg`;
+  const saved = (shot: string) => ctx.artifacts.existing(ctx.orgId, specId, relative(shot), key, LONG_LINK_SECONDS);
+  const pictures = Object.fromEntries([...shots].flatMap(([partId, shot]) => (saved(shot) ? [[partId, saved(shot)!.url]] : [])));
+  const missing = wanted.filter((shot) => !saved(shot));
+  if (missing.length === 0) return { pictures, making: false };
+  const problem = designPicturesFailed.get(id);
+  if (problem) {
+    // Said once; opening the page again tries again.
+    designPicturesFailed.delete(id);
+    return { pictures, making: false, problem };
+  }
+  if (!designPicturesMaking.has(id)) {
+    const media = ctx.media;
+    const work = (async () => {
+      const { tourHtml } = await mediaInput(ctx, { specId });
+      const photos = await media.photos(tourHtml, missing.map((shot) => ({ shot, label: shot })), { width: 960, height: 600 });
+      for (const photo of photos) await ctx.artifacts.made(ctx.orgId, specId, relative(photo.label), key, () => photo.jpeg);
+      if (photos.length < missing.length) designPicturesFailed.set(id, 'Some pictures could not be taken.');
+    })()
+      .catch((error: unknown) => {
+        designPicturesFailed.set(id, error instanceof SpecError ? error.message : 'The pictures could not be taken.');
+        ctx.log({ level: 'warn', orgId: ctx.orgId, message: 'Design pictures failed.', error: String(error) });
+      })
+      .finally(() => designPicturesMaking.delete(id));
+    designPicturesMaking.set(id, work);
+  }
+  return { pictures, making: true };
+}
+
+/** Where to stand to see the whole building from its front corner. */
+function fromOutside(layouts: readonly Layout2D[]): string {
+  const points = layouts.flatMap((l) => l.rooms.flatMap((r) => r.polygon));
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const top = Math.max(...layouts.map((l) => l.level.elevation + l.level.height));
+  const back = Math.max(x1 - x0, y1 - y0, top) * 0.9;
+  const at = (...n: number[]) => n.map((v) => v.toFixed(2)).join(',');
+  return `from:${at(x1 + back * 0.6, y0 - back, Math.max(2.2, top * 0.75))},${at((x0 + x1) / 2, (y0 + y1) / 2, top * 0.45)}`;
+}
+
 type Dressing = NonNullable<NonNullable<ProjectSpec['design']>['dressing']>;
 
 /** F-258: a room as a visitor sees it, inside its real walls and daylight, for the AI to judge its own work by. */
@@ -715,12 +791,12 @@ async function tourPage(ctx: ToolContext, current: SpecRecord, mode: 'free' | 'g
   const dressing = preview ?? (elsewhere ? applyDesign(project, current.spec.building!.buildingId).design?.dressing : project?.design?.dressing);
   // A garden or a street written for it is the view already; furnished rooms alone still look out on the photograph.
   const outside = project?.design?.parts.some((p) => p.kind === 'site' && p.code && !p.fallback) ?? false;
-  const home = dressedHome(current, dressing?.rich ? dressing.rooms ?? 'all' : [], scene);
+  const home = dressedHome(current, codedRooms(dressing), scene);
   const built = home.scene;
   const glb = await exportGLB(built, { draco: false, embedTextures: 'auto' });
   const objects = { ...(await gatherObjects(current.spec, ctx.orgId, ctx.artifacts, ctx.log)), ...home.files, ...realFiles(dressing?.code) };
-  const bare = buildTourData(current.spec, built);
-  const scanned = home.objects.length > 0 || realPiecesIn(dressing?.code ?? '').length > 0;
+  const bare = buildTourData(storeysOf(current.spec), built);
+  const scanned = home.objects.length > 0 || bare.objects?.some((o) => o.src.startsWith('/real/')) || realPiecesIn(dressing?.code ?? '').length > 0;
   const data = scanned ? { ...bare, objects: [...(bare.objects ?? []), ...home.objects], credit: REAL_CREDIT } : bare;
   const origin = project?.district ? (current.spec.building?.origin ?? [0, 0]) : [0, 0];
   const site = project?.district ? buildTourSite(project, current.spec.building!.buildingId) : null;
@@ -1494,7 +1570,11 @@ export const TOOLS: Record<string, ToolDefinition> = {
       // Built only when something is not kept yet; the stats are kept beside the model.
       let built: ReturnType<typeof scene> | undefined;
       const build = () => (built ??= scene(input.furnish ? withDefaultFurniture(current) : current));
-      const glb = await ctx.artifacts.made(ctx.orgId, specId, 'scene.glb', key, async () => (await exportGLB(build(), { draco: input.draco, embedTextures: 'auto' })).bytes);
+      const glb = await ctx.artifacts.made(ctx.orgId, specId, 'scene.glb', key, async () => {
+        const { bytes } = await exportGLB(build(), { draco: input.draco, embedTextures: 'auto' });
+        // F-269: with the furniture placed by hand. A packed file is for downloads that read only our own shapes.
+        return input.draco ? bytes : withPlaced(bytes, current.spec, ctx);
+      });
       const colliders = await ctx.artifacts.made(ctx.orgId, specId, 'colliders.json', key, () => canonicalJson(extractColliders(build())));
       const stats = await ctx.artifacts.made(ctx.orgId, specId, 'scene-stats.json', key, () => JSON.stringify(sceneStats(build())));
       return {
@@ -1502,6 +1582,18 @@ export const TOOLS: Record<string, ToolDefinition> = {
         collidersUrl: colliders.url,
         stats: JSON.parse(ctx.artifacts.read(ctx.orgId, stats.relative)!.toString('utf8')),
       };
+    },
+  },
+  arrange_furniture: {
+    description: 'Add, move, remove or list single pieces of furniture (sofa, piano, the user\'s uploaded models). list gives each room\'s pieces and all names.',
+    input: SpecRef.extend({ action: z.enum(['list', 'add', 'move', 'remove']), item: z.string().max(200).optional(), room: z.string().max(200).optional().describe('Where it is, or goes for add'), toRoom: z.string().max(200).optional(), middle: z.boolean().optional().describe('Not against a wall') }),
+    output: z.object({ done: z.string(), notes: z.array(z.string()), rooms: z.array(z.object({ room: z.string(), pieces: z.array(z.string()) })), catalogue: z.array(z.string()).optional() }),
+    async run(input, ctx) {
+      const current = await ensureSolved(ctx, await record(ctx, input));
+      const project = (await ctx.specs.getProject(ctx.orgId, current.spec.specId))?.spec;
+      const { spec, ...told } = await arrangeFurniture(current, input as FurnitureAsk, { orgId: ctx.orgId, artifacts: ctx.artifacts, coded: codedRooms(project?.design?.dressing) });
+      if (spec) await ctx.specs.put(ctx.orgId, { spec, furniture: current.furniture });
+      return told;
     },
   },
   furnish_room: {
@@ -1666,9 +1758,9 @@ export const TOOLS: Record<string, ToolDefinition> = {
       return { job };
     },
   },
-  make_photos: {
-    description: 'Photo-real pictures, 360° tour or film in Blender, dressed by AI. A job for get_render.',
-    input: SpecRef.extend({ quality: z.enum(['preview', 'final']).default('preview'), make: z.enum(['pictures', 'tour', 'walkthrough', 'both']).default('pictures') }),
+  make_film: {
+    description: 'Realistic walkthrough film through every room, made in Blender and dressed by AI. A job for get_render.',
+    input: SpecRef.extend({ quality: z.enum(['preview', 'final']).default('preview') }),
     output: z.object({ job: JobSchema }),
     async run(input, ctx) {
       const runner = ctx.photoreal;
@@ -1680,40 +1772,27 @@ export const TOOLS: Record<string, ToolDefinition> = {
       const layouts = compilePlan(current.spec);
       if (!lintPlan(layouts, spec).passed) throw new SpecError('LINT_FAIL', "Fix the plan's lint errors first.", { hint: 'Call fix_plan.' });
       const glb = await exportGLB(scene(withDefaultFurniture(current)), { draco: false, embedTextures: 'auto' });
-      const model = ctx.artifacts.put(ctx.orgId, spec.specId, 'photoreal-source.glb', glb.bytes);
+      const model = ctx.artifacts.put(ctx.orgId, spec.specId, 'photoreal-source.glb', await withPlaced(glb.bytes, spec, ctx));
       const source = ctx.artifacts.localPath(ctx.orgId, model.relative)!;
       const quality = input.quality as 'preview' | 'final';
       const job = ctx.jobs.enqueue(ctx.orgId, 'render', { ...meta(ctx, spec), provider: 'blender', preset: quality }, async (report) => {
-        const made = await makePhotoreal(
+        const made = await makeFilm(
           runner,
           ctx.llm,
           { source, layouts, mood: spec.render?.mood ?? 'sunny', ...(spec.render?.sunIntensity !== undefined ? { sunIntensity: spec.render.sunIntensity } : {}) },
-          { preset: quality, film: input.make === 'walkthrough' || input.make === 'both', pictures: input.make === 'pictures' || input.make === 'both', tour: input.make === 'tour', rounds: 2 },
+          { preset: quality, rounds: 2 },
           (share) => report(share),
         );
-        // Kept with the project's outputs, so the Photo-real step, Output and the brochure all find them.
-        const photos = [];
-        for (const p of made.photos) {
-          const stored = ctx.artifacts.put(ctx.orgId, spec.specId, `photo-${p.id}.png`, p.image, LONG_LINK_SECONDS);
-          await ctx.onOutput?.({ orgId: ctx.orgId, specId: spec.specId, kind: 'picture', format: `photo|${p.label}${BLENDER_MARK}`, relative: stored.relative });
-          photos.push({ id: p.id, label: p.label, url: stored.url });
-        }
         const film = made.film ? ctx.artifacts.put(ctx.orgId, spec.specId, 'walkthrough-film.mp4', made.film, LONG_LINK_SECONDS) : undefined;
         if (film) await ctx.onOutput?.({ orgId: ctx.orgId, specId: spec.specId, kind: 'video', format: BLENDER_FILM, relative: film.relative });
-        // F-225: each 360° picture on its own, and the tour (names, links, which picture) as one file.
-        if (made.tour?.length) {
-          const spots = made.tour.map(({ image, ...spot }) => ({ ...spot, relative: ctx.artifacts.put(ctx.orgId, spec.specId, `tour-${spot.id}.jpg`, image, LONG_LINK_SECONDS).relative }));
-          const tour = ctx.artifacts.put(ctx.orgId, spec.specId, 'room-tour.json', JSON.stringify({ quality, mood: spec.render?.mood ?? 'sunny', spots }), LONG_LINK_SECONDS);
-          await ctx.onOutput?.({ orgId: ctx.orgId, specId: spec.specId, kind: 'tour', format: BLENDER_TOUR, relative: tour.relative });
-        }
         metrics.count('render_jobs_total', { provider: 'blender', status: 'succeeded' });
-        return { photos, ...(film ? { filmUrl: film.url } : {}), ...(made.tour ? { tourRooms: made.tour.length } : {}), device: made.device, log: made.log, quality, mood: spec.render?.mood ?? 'sunny' };
+        return { ...(film ? { filmUrl: film.url } : {}), device: made.device, log: made.log, quality, mood: spec.render?.mood ?? 'sunny' };
       });
       return { job };
     },
   },
   get_render: {
-    description: 'Read a job from export_pdf, make_photos, create_marketing, queue_render, compose_video, run_plan or redo_part.',
+    description: 'Read a job from export_pdf, make_film, create_marketing, queue_render, compose_video, run_plan or redo_part.',
     input: z.object({ jobId: z.string() }),
     output: z.object({ job: JobSchema }),
     async run(input, ctx) {

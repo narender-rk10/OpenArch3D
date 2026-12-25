@@ -43,7 +43,7 @@ export const PROMPTS: readonly PromptEntry[] = [
   { id: 'review', about: 'Judges pictures of a written scene against the request.', guidance: REVIEW_GUIDANCE, rules: REVIEW_RULES },
   { id: 'services', about: 'Where switches, sockets, lights and fixtures go, from your words.', guidance: SERVICES_GUIDANCE, rules: SERVICES_RULES },
   { id: 'utilities', about: 'Where water, sewage, power and the other plants go.', guidance: UTILITIES_GUIDANCE, rules: UTILITIES_RULES },
-  { id: 'dress', about: 'The script that adds objects, materials and lamps before photo-real pictures, a 360° tour or a film.', guidance: DRESS_GUIDANCE, rules: DRESS_RULES },
+  { id: 'dress', about: 'The script that adds objects, materials and lamps before the walkthrough film.', guidance: DRESS_GUIDANCE, rules: DRESS_RULES },
   { id: 'dress-check', about: 'The AI looks at small renders of its dressing and corrects its script. Sent after the dressing prompt.', guidance: DRESS_CHECK_GUIDANCE, rules: DRESS_CHECK_RULES },
   { id: 'country', about: 'Rules and prices of a country, asked once per country and then kept for every project.', guidance: plan.COUNTRY_GUIDANCE, rules: plan.COUNTRY_RULES },
   {

@@ -1,5 +1,5 @@
 /**
- * F-224: photo-real pictures and a walkthrough film, made by Blender on this machine and dressed by the AI.
+ * F-224, F-268: the walkthrough film, made by Blender on this machine and dressed by the AI.
  * The plan engine keeps every wall, door and window where the plan says; the AI only writes the dressing
  * (materials, lived-in objects, lamps), looks at the pictures Blender makes, and corrects its script. Our own
  * dressing is used when the AI cannot answer, or its script is refused.
@@ -26,22 +26,12 @@ export const MOOD_SKY: Record<Mood, { hour: number; cloud: number }> = {
   night: { hour: 22, cloud: 0.1 },
 };
 
-/** Size and quality of each stage. Checks are small, so the AI's rounds stay quick. */
-export const PHOTO_PRESETS = {
-  check: { width: 480, height: 300, samples: 16 },
-  preview: { width: 1200, height: 750, samples: 48 },
-  final: { width: 1920, height: 1200, samples: 256 },
-} as const;
+/** The pictures the AI checks its work by. Small, so its rounds stay quick. */
+const CHECK_PICTURES = { width: 480, height: 300, samples: 16 };
 export const FILM_PRESETS = {
   preview: { width: 854, height: 480, samples: 12, fps: 24, maxMetres: 60 },
   final: { width: 1280, height: 720, samples: 32, fps: 24, maxMetres: 120 },
 } as const;
-/** 360° pictures, twice as wide as high. */
-export const PANO_PRESETS = {
-  preview: { width: 2560, height: 1280, samples: 32 },
-  final: { width: 4096, height: 2048, samples: 128 },
-} as const;
-
 const EYE = 1.45;
 const WALK = 0.2; // metres between film keys; with 6 frames between them at 24 fps, a walk of 0.8 m/s
 const LOOK_KEYS = 12; // a look round a room: 12 keys, 3 s
@@ -258,172 +248,6 @@ export function filmPath(layouts: Layout2D[], maxMetres: number): { points: Poin
   };
 }
 
-/** A place the 360° tour stands, and the doors (or stairs) from it to the others. */
-export interface TourPlanSpot {
-  id: string;
-  label: string;
-  level: string;
-  /** The room's id as its furniture is named (furniture_<room>_…); absent outside. */
-  room?: string;
-  shot: PhotorealShot;
-  links: { to: string; label: string; through: Point3 }[];
-}
-/** A spot as the viewer gets it: where its links sit on its picture, as fractions across and down. */
-export interface TourSpot {
-  id: string;
-  label: string;
-  level: string;
-  /** Where to look on arriving: across the picture towards the room's furniture. */
-  view?: number;
-  links: { to: string; label: string; u: number; v: number }[];
-}
-
-const NOT_TOURED = new Set(['shaft', 'duct', 'lift', 'parking']);
-const MAX_SPOTS = 16;
-
-/**
- * F-225: where a 360° tour stands. One spot in each room of every storey drawn once (a repeated storey is
- * shown once), and one outside the front door. Spots are linked through the doors between rooms and by the
- * stairs between storeys; every picture faces the same way (along +x), so turning is kept from one to the next.
- */
-export function tourPlan(layouts: Layout2D[]): TourPlanSpot[] {
-  const levels = [...baseLevels(layouts)].sort((a, b) => a.level.elevation - b.level.elevation);
-  const spots: TourPlanSpot[] = [];
-  const byRoom = new Map<string, TourPlanSpot>();
-  const used = new Map<string, number>();
-  const name = (label: string, level: string) => {
-    const twice = levels.length > 1 && levels.some((l) => l.level.name !== level && l.rooms.some((r) => r.label === label));
-    const base = twice ? `${label}, ${level}` : label;
-    const n = (used.get(base) ?? 0) + 1;
-    used.set(base, n);
-    return n > 1 ? `${base} ${n}` : base;
-  };
-  const shotAt = (id: string, label: string, eye: Point3, others: Point3[], exposure: number): PhotorealShot => {
-    const face = (p: Point3): Point3 => [p[0] + 1, p[1], p[2]];
-    return { id, label, eye, target: face(eye), others: others.map((p) => ({ eye: p, target: face(p) })), lens: 18, exposure, pano: true };
-  };
-
-  for (const layout of levels) {
-    const z = layout.level.elevation + EYE;
-    const links = doors(layout);
-    for (const room of layout.rooms) {
-      const b = box(room.polygon);
-      if (NOT_TOURED.has(room.type) || (b.x1 - b.x0) * (b.y1 - b.y0) < 1.5) continue;
-      const centre: Point = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
-      // The middle of the room sees all of it; if a bed or a table stands there, a step in from each door, then
-      // the corners.
-      const doorsIn = links.filter((d) => d.a === room.roomId || d.b === room.roomId).map((d) => {
-        const dx = centre[0] - d.center[0];
-        const dy = centre[1] - d.center[1];
-        const len = Math.hypot(dx, dy) || 1;
-        const k = Math.min(1.1, len * 0.6);
-        return [d.center[0] + (dx / len) * k, d.center[1] + (dy / len) * k] as Point;
-      });
-      const corners: Point[] = [[b.x0 + 0.6, b.y0 + 0.6], [b.x1 - 0.6, b.y0 + 0.6], [b.x1 - 0.6, b.y1 - 0.6], [b.x0 + 0.6, b.y1 - 0.6]];
-      const places = [centre, ...doorsIn, ...corners].filter((p) => pointInPolygon(p, room.polygon)).map((p): Point3 => [p[0], p[1], z]);
-      if (places.length === 0) continue;
-      const id = safeId(`${layout.level.levelId}-${room.roomId}`);
-      const spot: TourPlanSpot = { id, label: name(room.label, layout.level.name), level: layout.level.name, room: safeId(room.roomId), shot: shotAt(id, room.label, places[0]!, places.slice(1), 0.2), links: [] };
-      byRoom.set(`${layout.level.levelId}/${room.roomId}`, spot);
-      spots.push(spot);
-    }
-    // Through each door between two rooms that both have a spot, both ways; the door's middle is at 1.05 m.
-    for (const d of links) {
-      if (!d.a || !d.b) continue;
-      const a = byRoom.get(`${layout.level.levelId}/${d.a}`);
-      const b = byRoom.get(`${layout.level.levelId}/${d.b}`);
-      if (!a || !b) continue;
-      const through: Point3 = [d.center[0], d.center[1], layout.level.elevation + 1.05];
-      if (!a.links.some((l) => l.to === b.id)) a.links.push({ to: b.id, label: b.label, through });
-      if (!b.links.some((l) => l.to === a.id)) b.links.push({ to: a.id, label: a.label, through });
-    }
-  }
-
-  // Up and down the stairs: a stair room linked to the one above it where their boxes overlap.
-  for (let i = 0; i + 1 < levels.length; i++) {
-    const [lower, upper] = [levels[i]!, levels[i + 1]!];
-    for (const s of lower.rooms.filter((r) => r.type === 'stair')) {
-      const sb = box(s.polygon);
-      const above = upper.rooms.find((r) => {
-        const ub = box(r.polygon);
-        return r.type === 'stair' && ub.x0 < sb.x1 && sb.x0 < ub.x1 && ub.y0 < sb.y1 && sb.y0 < ub.y1;
-      });
-      const down = byRoom.get(`${lower.level.levelId}/${s.roomId}`);
-      const up = above && byRoom.get(`${upper.level.levelId}/${above.roomId}`);
-      if (!down || !up) continue;
-      const [dx, dy] = [(sb.x0 + sb.x1) / 2, (sb.y0 + sb.y1) / 2];
-      down.links.push({ to: up.id, label: `Upstairs: ${up.label}`, through: [dx + 0.4, dy, upper.level.elevation + 0.6] });
-      up.links.push({ to: down.id, label: `Downstairs: ${down.label}`, through: [dx - 0.4, dy, lower.level.elevation + 0.6] });
-    }
-  }
-
-  // Outside, a few steps from the front door, looking at it.
-  const ground = levels[0];
-  const entry = ground && doors(ground).find((d) => (d.a === null) !== (d.b === null));
-  const inside = entry && byRoom.get(`${ground.level.levelId}/${(entry.a ?? entry.b)!}`);
-  if (ground && entry && inside) {
-    const c = inside.shot.eye;
-    const dx = entry.center[0] - c[0];
-    const dy = entry.center[1] - c[1];
-    const len = Math.hypot(dx, dy) || 1;
-    const eye: Point3 = [entry.center[0] + (dx / len) * 3.5, entry.center[1] + (dy / len) * 3.5, ground.level.elevation + 1.6];
-    const through: Point3 = [entry.center[0], entry.center[1], ground.level.elevation + 1.05];
-    const outside: TourPlanSpot = { id: 'outside', label: 'Outside', level: ground.level.name, shot: shotAt('outside', 'Outside', eye, [], 0), links: [{ to: inside.id, label: inside.label, through }] };
-    inside.links.push({ to: 'outside', label: 'Outside', through });
-    spots.unshift(outside);
-  }
-
-  // The front of the tour first, then rooms in the order the doors lead to them.
-  const order: string[] = [];
-  const queue = spots.length ? [spots[0]!.id] : [];
-  const at = new Map(spots.map((s) => [s.id, s]));
-  while (queue.length) {
-    const id = queue.shift()!;
-    if (order.includes(id)) continue;
-    order.push(id);
-    for (const l of at.get(id)!.links) queue.push(l.to);
-  }
-  for (const s of spots) if (!order.includes(s.id)) order.push(s.id);
-  const kept = new Set(order.slice(0, MAX_SPOTS));
-  return order.filter((id) => kept.has(id)).map((id) => {
-    const s = at.get(id)!;
-    return { ...s, links: s.links.filter((l) => kept.has(l.to)) };
-  });
-}
-
-/**
- * Where each link sits on a spot's 360° picture, from where Blender really stood (it may have stepped clear
- * of furniture). The picture's middle looks along +x; across is the turn to the right, down is from straight up.
- */
-export function tourSpots(plan: TourPlanSpot[], eyes: Record<string, Point3> = {}, inventory: NonNullable<PhotorealReport['inventory']> = []): TourSpot[] {
-  const across = (dx: number, dy: number) => Number(((((0.5 - Math.atan2(dy, dx) / (2 * Math.PI)) % 1) + 1) % 1).toFixed(4));
-  return plan.map((s) => {
-    const eye = eyes[s.id] ?? s.shot.eye;
-    const links = s.links.map((l) => {
-      const dx = l.through[0] - eye[0];
-      const dy = l.through[1] - eye[1];
-      const dz = l.through[2] - eye[2];
-      const v = 0.5 - Math.atan2(dz, Math.hypot(dx, dy)) / Math.PI;
-      return { to: l.to, label: l.label, u: across(dx, dy), v: Number(v.toFixed(4)) };
-    });
-    // Face the furniture on arriving, bigger pieces counting more: a room seen from its middle is otherwise
-    // as likely to open on a bare corner.
-    let fx = 0;
-    let fy = 0;
-    for (const o of s.room ? inventory.filter((o) => o.name.startsWith(`furniture_${s.room}_`)) : []) {
-      const dx = o.at[0]! - eye[0];
-      const dy = o.at[1]! - eye[1];
-      const len = Math.hypot(dx, dy);
-      if (len < 0.3) continue;
-      const weight = (o.size[0] ?? 0) * (o.size[1] ?? 0);
-      fx += (dx / len) * weight;
-      fy += (dy / len) * weight;
-    }
-    const view = Math.hypot(fx, fy) > 0.05 ? across(fx, fy) : undefined;
-    return { id: s.id, label: s.label, level: s.level, ...(view !== undefined ? { view } : {}), links };
-  });
-}
-
 /** Ours: finer materials by name, soft light from each ceiling, lamps lit after dark, a plant or two. */
 export const DEFAULT_DRESSING = String.raw`
 night = HOUR < 7 or HOUR > 18.5
@@ -512,48 +336,39 @@ export function sceneBrief(rooms: PhotorealRoom[], report: PhotorealReport, mood
   return [`Mood: ${mood}, hour ${hour}.`, 'Rooms:', ...roomLines, `Materials in the model (assign or refine by these names): ${materials.join(', ')}.`, 'Object names start with wall_, floor_, ceiling_, door_, frame_, window_, roof_, furniture_<room>_.'].join('\n');
 }
 
-export interface PhotorealOptions {
+export interface FilmOptions {
   preset: 'preview' | 'final';
-  film: boolean;
-  /** False for the walkthrough film alone. Default true. */
-  pictures?: boolean;
-  /** Rounds of the AI looking at the pictures and correcting its script. */
+  /** Rounds of the AI looking at small pictures of its work and correcting its script. */
   rounds: number;
-  /** A 360° picture in each room, linked through the doors (F-225). */
-  tour?: boolean;
 }
 
-export interface PhotorealOutcome {
-  photos: { id: string; label: string; image: Uint8Array }[];
+export interface FilmOutcome {
+  /** Absent when the plan has no way to walk through it. */
   film?: Uint8Array;
-  /** The 360° tour: each spot's picture (JPEG) and its links. */
-  tour?: (TourSpot & { image: Uint8Array })[];
   device: string;
   /** What happened, in order, for the person to read. */
   log: { step: string; by: 'ai' | 'default'; problems?: string[]; note?: string }[];
 }
 
-/**
- * Make the pictures (and the film): look at the model, have the AI dress it and correct itself on small
- * renders, then render at full quality. Every step the AI cannot do falls back to our own dressing.
- */
-/** How Blender's pictures and film are named among the project's outputs. */
-export const BLENDER_MARK = ' (Blender)';
+/** How the film is named among the project's outputs. */
 export const BLENDER_FILM = 'Photo-real walkthrough (Blender)';
-export const BLENDER_TOUR = 'Photo-real 360° room tour (Blender)';
 
-export async function makePhotoreal(
+/**
+ * Make the walkthrough film: look at the model, have the AI dress it and correct itself on small pictures that
+ * only it sees, then film the walk. Every step the AI cannot do falls back to our own dressing.
+ */
+export async function makeFilm(
   runner: PhotorealRunner,
   llm: Llm | null,
   input: { source: string; layouts: Layout2D[]; mood: Mood; sunIntensity?: number },
-  options: PhotorealOptions,
+  options: FilmOptions,
   progress: (share: number, note: string) => void,
-): Promise<PhotorealOutcome> {
+): Promise<FilmOutcome> {
   const rooms = photorealRooms(input.layouts);
   const shots = photorealShots(input.layouts);
   const sky = MOOD_SKY[input.mood];
   const base = { source: input.source, hour: sky.hour, cloud: sky.cloud, mood: input.mood, rooms, defaultDressing: DEFAULT_DRESSING, ...(input.sunIntensity ? { sunIntensity: input.sunIntensity } : {}) };
-  const log: PhotorealOutcome['log'] = [];
+  const log: FilmOutcome['log'] = [];
   const stills = (size: { width: number; height: number; samples: number }, dressing: string | null, which: PhotorealShot[], maxSeconds: number, share: [number, number]): Promise<Awaited<ReturnType<PhotorealRunner['render']>>> =>
     runner.render({ ...base, mode: 'stills', engine: 'cycles', ...size, shots: which, dressing, maxSeconds } satisfies PhotorealRequest, (done, of) => progress(share[0] + ((share[1] - share[0]) * done) / Math.max(1, of), `Picture ${Math.min(done + 1, of)} of ${of}`));
 
@@ -573,7 +388,7 @@ export async function makePhotoreal(
       for (let round = 0; round < options.rounds; round++) {
         const from = 0.15 + round * 0.2;
         progress(from, `Checking the AI's work, round ${round + 1}`);
-        const tried = await stills(PHOTO_PRESETS.check, script, checkShots, 900, [from, from + 0.12]);
+        const tried = await stills(CHECK_PICTURES, script, checkShots, 900, [from, from + 0.12]);
         const d = tried.report.dressing ?? {};
         const problems = [d.refusedAi ?? d.refused, d.error ? `The script failed: ${d.error}` : undefined].filter((x): x is string => Boolean(x));
         const images = tried.shots.map((s) => `data:image/png;base64,${Buffer.from(s.image).toString('base64')}`);
@@ -597,67 +412,24 @@ export async function makePhotoreal(
     log.push({ step: 'Dressed the rooms', by: 'default', note: 'No AI is set up, so the built-in look was used.' });
   }
 
-  // What is left, shared out by how long each part takes.
-  const outcome: PhotorealOutcome = { photos: [], device: look.report.device ?? '', log };
-  const pictures = options.pictures !== false;
-  const parts = [pictures && (['pictures', 1] as const), options.tour && (['tour', 1.5] as const), options.film && (['film', 3] as const)].filter((p) => p !== false && p !== undefined);
-  const total = parts.reduce((sum, [, w]) => sum + w, 0) || 1;
-  const shares = new Map<string, [number, number]>();
-  let at = 0.6;
-  for (const [part, w] of parts) {
-    shares.set(part, [at, at + (0.39 * w) / total]);
-    at += (0.39 * w) / total;
-  }
+  const outcome: FilmOutcome = { device: look.report.device ?? '', log };
 
-  // 3. The pictures at full quality.
-  if (pictures) {
-    const size = PHOTO_PRESETS[options.preset];
-    progress(0.6, 'Rendering the pictures');
-    const made = await stills(size, script, shots, options.preset === 'final' ? 5400 : 1800, shares.get('pictures')!);
+  // 3. The walk through, in EEVEE, which is many times faster than Cycles for hundreds of frames.
+  const f = FILM_PRESETS[options.preset];
+  const path = filmPath(input.layouts, f.maxMetres);
+  if (!path) {
+    log.push({ step: 'Film', by: 'default', note: 'The plan has no doors to walk through, so no film was made.' });
+  } else {
+    progress(0.6, 'Rendering the walkthrough');
+    const made = await runner.render(
+      { ...base, mode: 'film', engine: 'eevee', width: f.width, height: f.height, samples: f.samples, shots: [], film: { ...path, step: Math.round((WALK / 0.8) * f.fps), fps: f.fps, lens: 16, exposure: 0.5 }, dressing: script, maxSeconds: options.preset === 'final' ? 7200 : 3600 },
+      (done, of) => progress(0.6 + (0.39 * done) / Math.max(1, of), `Frame ${done} of ${of}`),
+    );
     const d = made.report.dressing ?? {};
-    if (d.refusedAi) log.push({ step: 'Final pictures', by: 'default', note: `${d.refusedAi} The built-in look was used.` });
-    if (d.error) log.push({ step: 'Final pictures', by: d.by ?? 'default', note: `Part of the dressing failed (${d.error.slice(0, 160)}); the rest was kept.` });
-    outcome.photos = made.shots;
+    if (d.refusedAi) log.push({ step: 'Film', by: 'default', note: `${d.refusedAi} The built-in look was used.` });
+    if (d.error) log.push({ step: 'Film', by: d.by ?? 'default', note: `Part of the dressing failed (${d.error.slice(0, 160)}); the rest was kept.` });
+    if (made.film) outcome.film = made.film;
     outcome.device = made.report.device ?? outcome.device;
-  }
-
-  // 4. A 360° picture in each room, linked through the doors (F-225).
-  if (options.tour) {
-    const plan = tourPlan(input.layouts);
-    if (plan.length === 0) {
-      log.push({ step: 'Room tour', by: 'default', note: 'The plan has no rooms to stand in, so no tour was made.' });
-    } else {
-      const share = shares.get('tour')!;
-      progress(share[0], 'Rendering the 360° tour');
-      const made = await runner.render(
-        { ...base, mode: 'stills', engine: 'cycles', ...PANO_PRESETS[options.preset], shots: plan.map((s) => s.shot), dressing: script, maxSeconds: options.preset === 'final' ? 7200 : 2700 },
-        (done, of) => progress(share[0] + ((share[1] - share[0]) * done) / Math.max(1, of), `Room ${Math.min(done + 1, of)} of ${of}`),
-      );
-      const images = new Map(made.shots.map((s) => [s.id, s.image]));
-      const spots = tourSpots(plan.filter((s) => images.has(s.id)), made.report.eyes, look.report.inventory);
-      // A link to a room whose picture failed goes nowhere: drop it.
-      const have = new Set(spots.map((s) => s.id));
-      outcome.tour = spots.map((s) => ({ ...s, links: s.links.filter((l) => have.has(l.to)), image: images.get(s.id)! }));
-      outcome.device = made.report.device ?? outcome.device;
-    }
-  }
-
-  // 5. The walk through, in EEVEE, which is many times faster than Cycles for hundreds of frames.
-  if (options.film) {
-    const f = FILM_PRESETS[options.preset];
-    const path = filmPath(input.layouts, f.maxMetres);
-    if (!path) {
-      log.push({ step: 'Film', by: 'default', note: 'The plan has no doors to walk through, so no film was made.' });
-    } else {
-      const [from, to] = shares.get('film')!;
-      progress(from, 'Rendering the walkthrough');
-      const film = await runner.render(
-        { ...base, mode: 'film', engine: 'eevee', width: f.width, height: f.height, samples: f.samples, shots: [], film: { ...path, step: Math.round((WALK / 0.8) * f.fps), fps: f.fps, lens: 16, exposure: 0.5 }, dressing: script, maxSeconds: options.preset === 'final' ? 7200 : 3600 },
-        (done, of) => progress(from + ((to - from) * done) / Math.max(1, of), `Frame ${done} of ${of}`),
-      );
-      if (film.film) outcome.film = film.film;
-      if (!pictures && !options.tour) outcome.device = film.report.device ?? outcome.device;
-    }
   }
   progress(1, 'Done');
   return outcome;

@@ -119,13 +119,13 @@ describe('a large home', () => {
 });
 
 describe('F-090 tool registry', () => {
-  it('keeps the tool list flat: 31 tools plus get_spec and update_spec', () => {
+  it('keeps the tool list flat', () => {
     expect(Object.keys(TOOLS).sort()).toEqual(
       [
-        'parse_brief', 'check_feasibility', 'compile_plan', 'fix_plan', 'build_3d', 'furnish_room', 'export_pdf',
+        'parse_brief', 'check_feasibility', 'compile_plan', 'fix_plan', 'build_3d', 'arrange_furniture', 'furnish_room', 'export_pdf',
         'create_tour', 'queue_render', 'get_render', 'compose_video', 'create_marketing', 'create_pictures', 'get_spec', 'update_spec',
         'edit_district', 'make_object', 'versions', 'write_scene', 'export_ifc', 'plan_project', 'run_plan', 'redo_part', 'plan_options',
-        'design_services', 'edit_services', 'get_services', 'design_utilities', 'edit_utilities', 'engineering_report', 'make_photos',
+        'design_services', 'edit_services', 'get_services', 'design_utilities', 'edit_utilities', 'engineering_report', 'make_film',
         'export_cad', 'add_building',
       ].sort(),
     );
@@ -182,7 +182,7 @@ describe('over MCP', () => {
   it('lists all 33 tools with input and output schemas', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(33);
+    expect(tools).toHaveLength(34);
     for (const tool of tools) {
       expect(tool.description, tool.name).toBeTruthy();
       expect(tool.inputSchema.type, tool.name).toBe('object');
@@ -621,7 +621,7 @@ describe('over HTTP', () => {
   it('a real MCP client with the token can call a tool', async () => {
     const client = new Client({ name: 'test', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${TOKEN}` } } }));
-    expect((await client.listTools()).tools).toHaveLength(33);
+    expect((await client.listTools()).tools).toHaveLength(34);
     const result = await client.callTool({ name: 'compile_plan', arguments: { spec: load('01-studio-40m2') } });
     expect(result.isError).toBeFalsy();
     await client.close();

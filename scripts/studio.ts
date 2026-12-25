@@ -58,7 +58,7 @@ try {
     render,
     // F-222: what the AI said of each country, kept so it is asked once.
     countryFacts: folderFactsCache(join(dataDir, 'country')),
-    // F-224: photo-real pictures and films, when Blender is installed here.
+    // F-224: the walkthrough film, when Blender is installed here.
     photoreal: blenderPath ? createPhotorealRunner({ blenderPath, workDir: join(dataDir, 'renders') }) : null,
     ...(metricsToken ? { metricsToken } : {}),
     secureCookies: publicUrl.startsWith('https://'),
