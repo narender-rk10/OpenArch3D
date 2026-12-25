@@ -249,6 +249,7 @@ export class FileSpecStore extends ProjectSpecStore {
 const TYPES: Record<string, string> = {
   svg: 'image/svg+xml',
   dxf: 'application/dxf',
+  dwg: 'application/acad',
   ifc: 'application/x-step',
   pdf: 'application/pdf',
   glb: 'model/gltf-binary',
@@ -256,6 +257,8 @@ const TYPES: Record<string, string> = {
   html: 'text/html; charset=utf-8',
   mp4: 'video/mp4',
   png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
 };
 
 const ONE_DAY_SECONDS = 24 * 3600;

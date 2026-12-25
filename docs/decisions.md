@@ -105,14 +105,14 @@ F-017, F-140 and F-141 are in `features-proposed.md`.
 
 | Topic | Gap in the build sheet | Decision |
 | --- | --- | --- |
-| LLM provider | Not named | The owner chose LiteLLM, with Gemini for now, and a bring-your-own option. See F-142 in `features-proposed.md`. |
-| Default model | Not named | `gemini/gemini-3.6-flash`, which Google labels stable, in `deploy/litellm.config.yaml`. Editing that file changes it. |
+| LLM provider | Not named | The owner chose LiteLLM as the one address for every provider (F-247), and a bring-your-own option. See F-142 in `features-proposed.md`. |
+| Default model | Not named | `gemini/gemini-3.6-flash`, which Google labels stable, in `.env`. Each account can choose another in the studio. |
 | Structured output | Providers differ | The router sends plain `json_object` with the schema in the prompt, then validates locally. LiteLLM's `response_schema` extension would tie it to LiteLLM. |
 | Tool count | The PRD says 12, and the table lists 14 | 14: the 12 plus `get_spec` and `update_spec`, as the PRD's text says. |
 | Spec input | Contracts pass the whole spec each time | Tools also accept `specId`, so a chat does not resend the spec on every turn. |
 | Solving | Who calls F-017 is not stated | Tools that need geometry run it once when a spec has no walls, and save the result. |
 | `compile_plan` output | `layout` is singular | An array, one per level. `svgUrl` and `dxfUrl` are the first level, and `levels` lists them all. |
-| Furniture | The schema has no field for it | Stored beside the spec. It is not in the handoff link or the spec's diff. |
+| Furniture | The schema has no field for it | Stored beside the spec. It is not in the spec's diff. |
 | Tour link | F-098 encodes state in the URL | The studio that would read it is not built, so the tour page is generated and served from a signed link. |
 | Render and video | No provider exists yet | `queue_render` and `compose_video` return a failed job saying so, rather than pretending. |
 | Storage | Postgres and S3 are decided, but not built | Local files behind `SpecStore` and `ArtifactStore`, and an in-process `JobQueue`. **Jobs do not survive a restart.** |
@@ -283,7 +283,9 @@ Uploaded models are GLB files of up to 40 MB, kept per organization. Library mod
 
 ## AI 3D models
 
-The editor can make a model from a sentence through Tripo, chosen because it charges per model from a $1 top-up, with no monthly plan, and does not charge for failures. `ModelGenerator` keeps the service swappable. Set `OPENARCH3D_MODEL_GEN_API_KEY` to turn it on. Each organization is limited to 20 models a day by default, counted in memory, so a restart resets the count.
+**Taken out on 2026-12-23 (F-246): no page offered it. The assistant designs objects itself (`make_object`).** The notes below are kept in case it returns.
+
+The editor could make a model from a sentence through Tripo, chosen because it charges per model from a $1 top-up, with no monthly plan, and does not charge for failures. `ModelGenerator` keeps the service swappable. Set `OPENARCH3D_MODEL_GEN_API_KEY` to turn it on. Each organization is limited to 20 models a day by default, counted in memory, so a restart resets the count.
 
 **Before offering this to customers, get Tripo's written consent or check it with them.** Its terms (updated 11 July 2025, section 3.2) bar making its model service available to third parties, including end users, without it. Those terms give ownership of outputs to paid users, but do not define "paid user", so it is unclear whether buying API credits counts. Result: fine for the owner's own testing; not cleared for sale.
 
@@ -398,3 +400,15 @@ Still images and fly-overs from Blender stay possible later, as another engine c
 | Cost | A budget of model calls per run, 60 by default. A spent budget skips what is left; nothing half-made is saved. Options A–E come from the solver, so they cost nothing. | Predictable cost at any scope. |
 | When the solver finds no layout | The brief is loosened one step at a time, each written into the assumptions: a roomier site (only an assumed one), "must be next to" read as "best next to", the entrance taken into the hallway, small storage left out, open plans as wide doors, then no adjacency at all. | Seen live with Gemini 4 Neon: its room lists often had an entrance beside a hallway, which the solver cannot place. |
 | The look | Warm paper, a serif for headings from the system's own fonts (the page's security policy loads none from outside), black pill buttons, one numbered flow across the top. | After drafted.ai's workflow and calm feel, in our own design. |
+
+## One gateway for every AI provider (F-247, 2026-12-23)
+
+| Question | Decision | Why |
+|---|---|---|
+| How providers are reached | Only through LiteLLM, run on the same machine by `scripts/litellm.ts`. The direct route to Google was removed. | The owner wants one address for all of them, and no account with a reselling service. |
+| Where the models come from | LiteLLM asks each provider that has a key for its list; its catalogue adds abilities, prices and the models of providers without a key. Nothing is named in our code. | A model released today is offered today. |
+| Which providers | Any that LiteLLM knows and one API key turns on. `NAME_API_KEY` in `.env` is enough. Azure, Vertex and Bedrock need accounts and regions as well, so they are left out. | Adding one is a line in `.env`. |
+| How it is run | Python in `.tools/litellm`, not Docker. A release is a week old before it is installed. | Docker needs far more memory; a bad release is found before it reaches us. |
+| What LiteLLM is given | The master key, the providers' keys and system settings. Not the database address or the signing key. | It has no use for them. |
+| When the list can be short | LiteLLM reads the first 50 models of a provider. When a list is a full page, the catalogue fills in the rest. | Google lists 75. |
+| Refusals | No other model is tried by itself; the message says what is wrong. | Another model can cost more, and the account chose this one. |

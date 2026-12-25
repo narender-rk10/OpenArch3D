@@ -10,3 +10,4 @@ export * from './schema.js';
 export * from './validate.js';
 export * from './project.js';
 export * from './parts.js';
+export * from './title.js';

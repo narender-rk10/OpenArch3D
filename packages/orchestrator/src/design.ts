@@ -8,6 +8,8 @@ import { StyleBibleSchema, type StyleBible } from '@openarch3d/spec';
 import { z } from 'zod';
 import { OutOfBudget } from './run.js';
 
+export { BIBLE_SYSTEM, INTERIOR_SYSTEM, EXTERIOR_SYSTEM, COPY_SYSTEM, CRITIC_SYSTEM } from './prompts.js';
+
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'must be a colour such as #a1b2c3');
 
 export { StyleBibleSchema };
@@ -53,12 +55,6 @@ export const FALLBACK_BIBLE: StyleBible = {
 export const FALLBACK_INTERIOR: Interior = { wall: '#f2efe9', floor: 'oak-floor', ceiling: 'paint-white', furniture: 'simple, comfortable furniture for everyday use', mood: 'calm' };
 export const FALLBACK_EXTERIOR: Exterior = { facade: '#ece7df', trim: '#2f3437', notes: '' };
 
-export const BIBLE_SYSTEM = `You are the art director of an architecture studio. From the brief and the reference pictures, write the project's style bible: the rules every designer of its parts follows so they look like one project.
-- summary: two sentences on the look and feel.
-- palette: 4 to 8 hex colours taken from the pictures (walls, floors, wood, metal, accents), lightest first.
-- materials, windows, roofs, era, furniture, light: short and concrete, as seen in the pictures.
-If there are no pictures, derive it from the brief.`;
-
 /** The bible as words for a task's prompt. */
 export function bibleText(bible: StyleBible): string {
   return [
@@ -69,20 +65,20 @@ export function bibleText(bible: StyleBible): string {
   ].join('\n');
 }
 
-export const INTERIOR_SYSTEM = `You are an interior designer. Choose the finishes and the furniture for one type of room in a home or building, following the style bible and the reference pictures. Use the palette's colours for the walls. floor is one of: ${SWATCHES.floor.join(', ')}. ceiling is one of: ${SWATCHES.ceiling.join(', ')} (paint-moisture for wet rooms). furniture is one sentence an assistant can furnish the room from (what pieces, what materials, where).`;
-
-export const EXTERIOR_SYSTEM = `You are an architect choosing the exterior of a building, following the style bible and the reference pictures: the colour of its outside walls (facade) and of its window frames and trims (trim), from the palette or close to it.`;
-
-export const COPY_SYSTEM = `You write marketing words for a property, from its facts only. headline at most 8 words, tagline one sentence, features at most 6 short phrases. Never state a price, an area, a count or a place that is not in the facts.`;
-
-export const CRITIC_SYSTEM = `You are an architectural visualisation art director. You get pictures of one part of a project, then the project's reference pictures. Judge how well the part matches the references and the style bible: materials, palette, proportions, detail and realism. Reply with JSON only: {"score": 0-10, "fixes": ["..."]}. 7 or more means it is good enough to keep. fixes are at most 4 concrete changes (what, where, how), most important first.`;
-
-export const CriticSchema = z.object({ score: z.number().min(0).max(10), fixes: z.array(z.string().max(400)).max(6).default([]) });
+export const CriticSchema = z.object({ score: z.number().min(0).max(10), fixes: z.array(z.string().max(400)).max(6).default([]), /** F-261: what is right and must survive the fixes. */ keep: z.array(z.string()).optional() });
 export type Critique = z.infer<typeof CriticSchema>;
 
 /** The scene contract for a built part: one piece standing on its own ground, the host places it. */
 export function sitePrompt(what: string, size: [number, number], bible: StyleBible): string {
   return `${what}.\nIt is one part of a larger project, built around [0, 0] and fitting within ${Math.round(size[0])} m east-west by ${Math.round(size[1])} m north-south. The host places it, so do not add a ground plane larger than that area, sky, sun or a camera. Keep any building out of a ${Math.round(Math.min(size[0], size[1]) * 0.35)} m square at the centre unless the part is the building itself.\n${bibleText(bible)}`;
+}
+
+/** F-261: one thing in an area, such as a merry-go-round, made on its own so it gets a whole answer's detail. */
+export function featurePrompt(feature: { name: string; what: string }, size: number, bible: StyleBible): string {
+  return `${feature.name}: ${feature.what || 'as it is in real life'}.
+Build this one thing and nothing round it, centred on [0, 0], about ${Math.round(size)} m across, standing on the ground at y = 0, at its real proportions and with its real parts (structure, platform, canopy, seats, rails, lamps, trims). It is looked at from two metres away: no part is a plain box where the real one is shaped.
+If it moves in real life, it moves: return update(dt, t) and turn or swing only the parts that do, slowly and smoothly, with a few people on it moving along with it. The host places it: add no ground plane, sky, sun or camera. Name no variable top, parent, self or location: those names are refused.
+${bibleText(bible)}`;
 }
 
 export interface Refined<T> {

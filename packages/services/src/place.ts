@@ -133,3 +133,24 @@ export function snapToWall(layout: Layout2D, p: Point, depth = INSET): Point {
   const room = roomAt(layout, p);
   return room ? snapToFace(room, p, depth) : p;
 }
+
+/** Where a device's floor is, and the way out of the wall it hangs on, so a basin backs onto its wall in every 3D view. */
+export function wallPlacer(layouts: readonly Layout2D[]) {
+  const floors = new Map(layouts.map((l) => [l.level.levelId, { elevation: l.level.elevation, walls: wallLines(l) }]));
+  return (mark: { levelId: string; at: readonly [number, number] }): { floor: number; facing: number; back: number } => {
+    const level = floors.get(mark.levelId);
+    let best = { away: Infinity, facing: -Math.PI / 2, back: 0 };
+    for (const w of level?.walls ?? []) {
+      const [dx, dy] = [w.b[0] - w.a[0], w.b[1] - w.a[1]];
+      const l2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((mark.at[0] - w.a[0]) * dx + (mark.at[1] - w.a[1]) * dy) / l2));
+      const [ox, oy] = [mark.at[0] - w.a[0] - dx * t, mark.at[1] - w.a[1] - dy * t];
+      const away = Math.hypot(ox, oy);
+      // Square to the wall, on the side the device stands.
+      const l = Math.sqrt(l2);
+      const side = -dy * ox + dx * oy >= 0 ? 1 : -1;
+      if (away < best.away) best = { away, facing: Math.atan2((dx / l) * side, (-dy / l) * side), back: Math.max(0, away - w.thickness / 2) };
+    }
+    return { floor: level?.elevation ?? 0, facing: best.facing, back: best.back };
+  };
+}

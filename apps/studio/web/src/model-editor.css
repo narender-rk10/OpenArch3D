@@ -1,0 +1,461 @@
+/* F-235: the model editor. The canvas takes the page; the lists and sizes stand beside it. */
+.project.project .tab-body:has(> .model-editor) {
+  padding: 0;
+  overflow: hidden;
+}
+.editor.model-editor {
+  --me-bg: #eceae5;
+  --me-edge: #2a2723;
+  --me-pick: #c2571a;
+  --me-cut: #4a443c;
+  --me-paper: #ffffff;
+  height: 100%;
+  gap: 0;
+  outline: none;
+  container-type: size;
+}
+:root[data-theme='dark'] .model-editor {
+  --me-bg: #24211d;
+  --me-edge: #0e0d0b;
+  --me-pick: #ff9d5c;
+  --me-cut: #d8cfc0;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .model-editor {
+    --me-bg: #24211d;
+    --me-edge: #0e0d0b;
+    --me-pick: #ff9d5c;
+    --me-cut: #d8cfc0;
+  }
+}
+.me-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.me-top select,
+.me-top .button {
+  min-height: 40px;
+}
+.me-cut {
+  width: 130px;
+  min-height: 40px;
+  accent-color: var(--accent);
+}
+.me-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr) 232px;
+}
+.me-side {
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  background: var(--surface);
+  font-size: 14px;
+}
+.me-browser {
+  border-right: 1px solid var(--line);
+}
+.me-props {
+  border-left: 1px solid var(--line);
+}
+.me-props h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.me-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+}
+.me-side details {
+  border-top: 1px solid var(--line);
+}
+.me-side summary {
+  min-height: 40px;
+  line-height: 40px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.me-side ul {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.me-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.me-item .muted {
+  flex: none;
+}
+.me-item:hover {
+  background: var(--sunken);
+}
+.me-item[aria-pressed='true'] {
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.me-props dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+}
+.me-props dt {
+  color: var(--muted);
+}
+.me-props dd {
+  margin: 0;
+  text-align: right;
+}
+.me-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+form .me-field {
+  flex-direction: column;
+  align-items: stretch;
+}
+.me-field input {
+  min-height: 40px;
+  min-width: 0;
+}
+.me-unit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.me-unit input {
+  width: 84px;
+  text-align: right;
+}
+.me-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.me-buttons .button {
+  min-height: 40px;
+}
+.me-canvas {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+.me-views {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  background: var(--me-bg);
+}
+.me-views.both {
+  grid-template-columns: 1fr 1fr;
+}
+.me-3d {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.me-3d-host {
+  position: absolute;
+  inset: 0;
+}
+.me-3d-host canvas {
+  display: block;
+  touch-action: none;
+}
+.me-plan {
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 12px 92px;
+}
+.me-views.both .me-plan {
+  border-left: 1px solid var(--line);
+}
+.me-plan .plan-editor {
+  display: block;
+  height: 100%;
+  max-height: none;
+}
+.pe-ghost {
+  fill: none;
+  stroke: var(--me-pick);
+  opacity: 0.7;
+  pointer-events: none;
+}
+.pe-ghost-end {
+  fill: var(--me-pick);
+  pointer-events: none;
+}
+.pe-draw {
+  fill: transparent;
+  cursor: crosshair;
+  touch-action: none;
+}
+/* F-236: the finished drawing, its checks and areas, read down the page. */
+.me-sheet {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+}
+.me-tags {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.me-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.me-tag.room {
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  color: var(--ink);
+}
+.me-tag.size {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+  font-size: 13px;
+}
+.me-orient {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+.me-cube-box {
+  width: 64px;
+  height: 64px;
+  margin: 14px 0;
+  perspective: 420px;
+}
+.me-cube {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+}
+.me-face {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: 600 12px/1 inherit;
+  font-size: 12px;
+  cursor: pointer;
+  backface-visibility: hidden;
+}
+.me-face:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.me-face.top { transform: rotateX(90deg) translateZ(32px); }
+.me-face.south { transform: translateZ(32px); }
+.me-face.north { transform: rotateY(180deg) translateZ(32px); }
+.me-face.east { transform: rotateY(90deg) translateZ(32px); }
+.me-face.west { transform: rotateY(-90deg) translateZ(32px); }
+.me-orient-row {
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.me-orient-row > * {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.me-orient-row select:not([multiple]):not([size]) {
+  width: 96px;
+  padding: 0 30px 0 12px;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  background-position: right 10px center;
+}
+.me-orient-row [aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.me-dock {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.me-dock > * {
+  pointer-events: auto;
+}
+.me-tools {
+  display: flex;
+  max-width: 100%;
+  overflow-x: auto;
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.me-tool {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.me-tool:hover {
+  background: var(--sunken);
+}
+.me-tool[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.me-status {
+  order: -1;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--ink);
+  text-align: center;
+}
+.me-problem {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  left: 12px;
+  right: 190px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+}
+/* A narrow page: the model first, then what is picked, then the list, scrolling together. */
+@container (max-width: 860px) {
+  .me-body {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  .me-canvas {
+    flex: none;
+    height: max(380px, 62cqh);
+  }
+  .me-side {
+    flex: none;
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+  .me-props {
+    order: 1;
+  }
+  .me-browser {
+    order: 2;
+  }
+  .me-canvas {
+    order: 0;
+  }
+  .me-views.both {
+    grid-template-columns: none;
+    grid-template-rows: 1fr 1fr;
+  }
+  .me-problem {
+    right: 12px;
+    z-index: 3;
+  }
+  .me-top {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .me-top > * {
+    flex: none;
+  }
+  .me-top .spacer,
+  .me-cube-box {
+    display: none;
+  }
+  .me-status {
+    display: none;
+  }
+  .me-tool {
+    padding: 0 10px;
+  }
+}
+/* F-242: full screen, or the whole window where that is refused: the editor with its lists and tools. */
+.editor.model-editor.model-editor:fullscreen,
+.editor.model-editor.model-editor.fills-window {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: var(--bg);
+}
+.editor.model-editor.model-editor.fills-window {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  height: 100dvh;
+}
+.me-top .me-full {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  padding: 0;
+  flex: none;
+}

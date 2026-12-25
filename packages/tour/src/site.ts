@@ -2,11 +2,16 @@ import { compileDistrict, offsetLine, VIADUCT_DECK, type DistrictPlan } from '@o
 import { buildDistrictScene, viaductPiers, type SceneGraph } from '@openarch3d/compiler-3d';
 import type { ColliderBox } from '@openarch3d/compiler-3d/colliders';
 import { partTree, pointSegmentDistance, polygonCentroid, type Point, type ProjectSpec } from '@openarch3d/spec';
+import { computeUtilities } from '@openarch3d/services';
+import type { UtilitiesView } from '@openarch3d/services/city-three';
 import { DoorSet, groundLevel, movePlayer, walkArea, type TourData, type TourSite, type TourStreets } from './core.js';
 
 /** Outside walls stand this thick, and this high, for the walker. */
 const SOLID = 0.3;
 const TALL = 1000;
+
+/** A walker is checked against every one of these at each step. */
+const MOST_WALLS = 12_000;
 
 const round = (n: number) => {
   const r = Math.round(n * 1e4) / 1e4;
@@ -33,8 +38,8 @@ const ring = (polygon: readonly Point[]) => polygon.map((p, i) => [p, polygon[(i
 const STREETS_REACH = 1500;
 const MOST_ROADS = 300;
 const MOST_RAILS = 40;
-/** Countries that keep left, by the currency a project is budgeted in. Without one, traffic keeps left. */
-const KEEP_RIGHT = new Set(['USD', 'EUR', 'CAD', 'BRL', 'CNY', 'AED', 'SAR', 'RUB', 'KRW', 'MXN', 'CHF', 'SEK', 'NOK', 'PLN', 'TRY']);
+/** Currencies of countries where traffic keeps left. Any other known currency is a country that keeps right. Without a currency, traffic keeps left. */
+const KEEP_LEFT = new Set(['GBP', 'INR', 'AUD', 'NZD', 'JPY', 'SGD', 'MYR', 'THB', 'IDR', 'HKD', 'MOP', 'ZAR', 'KES', 'TZS', 'UGX', 'ZMW', 'MWK', 'MZN', 'BWP', 'NAD', 'SZL', 'LSL', 'PKR', 'BDT', 'LKR', 'NPR', 'BTN', 'MVR', 'MUR', 'SCR', 'FJD', 'PGK', 'SBD', 'TOP', 'WST', 'JMD', 'BSD', 'BBD', 'TTD', 'GYD', 'SRD', 'XCD', 'BND', 'KYD', 'BMD', 'FKP', 'SHP', 'GIP']);
 
 /** F-185: the roads and lines nearest `from`, in the building's plan, for traffic, people and trains. */
 function streetsOf(plan: DistrictPlan, local: (p: Point) => Point, from: Point, currency?: string): TourStreets {
@@ -66,11 +71,11 @@ function streetsOf(plan: DistrictPlan, local: (p: Point) => Point, from: Point, 
       // The rails' tops, as the district's model draws them: on ballast, or on the viaduct's deck.
       height: round((rail.level === 'elevated' ? VIADUCT_DECK : 0.35) + 0.34),
     }));
-  return { driveOn: currency && KEEP_RIGHT.has(currency.toUpperCase()) ? 'right' : 'left', roads, rails };
+  return { driveOn: currency && !KEEP_LEFT.has(currency.toUpperCase()) ? 'right' : 'left', roads, rails };
 }
 
 /** Where the walker may go and what stops them, round one building of a district, in that building's plan. */
-function siteOf(plan: DistrictPlan, buildingId: string, origin: Point, designed: readonly Designed[] = [], currency?: string): TourSite {
+function siteOf(plan: DistrictPlan, buildingId: string, origin: Point, designed: readonly Designed[] = [], currency?: string, project?: ProjectSpec): TourSite {
   const local = (p: Point): Point => [round(p[0] - origin[0]), round(p[1] - origin[1])];
   const boxes: ColliderBox[] = [];
   // F-173: the other designed buildings of the project stand solid, as their own walkthroughs are theirs.
@@ -78,6 +83,11 @@ function siteOf(plan: DistrictPlan, buildingId: string, origin: Point, designed:
   // Every other building is a solid block until it is designed.
   for (const parcel of plan.parcels) {
     if (parcel.footprint) for (const [a, b] of ring(parcel.footprint)) boxes.push(edgeBox(local(a), local(b)));
+  }
+  // F-260: so do the buildings a map says are there. They could be walked through.
+  for (const { outline } of plan.context?.buildings ?? []) {
+    if (boxes.length > MOST_WALLS) break;
+    for (const [a, b] of ring(outline)) boxes.push(edgeBox(local(a), local(b), 0.1));
   }
   for (const pier of viaductPiers(plan)) for (const [a, b] of ring(pier)) boxes.push(edgeBox(local(a), local(b)));
   // Objects standing in the street, such as a parked truck or a kiosk. Those up on a viaduct are out of reach.
@@ -108,6 +118,29 @@ function siteOf(plan: DistrictPlan, buildingId: string, origin: Point, designed:
     places: [...roads, ...plan.parcels.map((p) => ({ name: p.name, polygon: p.polygon.map(local) }))],
     streets: streetsOf(plan, local, origin, currency),
     designed: designed.map((b) => ({ buildingId: b.buildingId, name: b.name, outline: b.outline.map(local) })),
+    ...utilitiesOf(plan, project, local),
+  };
+}
+
+/** Most streetlights, hydrants and other small things carried to the walkthrough, so a city's tour stays light. */
+const MOST_MARKS = 6000;
+
+/** F-200: the area's mains and plants, in the walkthrough's plan, for the toolbox's Services to show under the roads. */
+function utilitiesOf(plan: DistrictPlan, project: ProjectSpec | undefined, local: (p: Point) => Point): { utilities?: UtilitiesView } {
+  const u = project?.district?.utilities;
+  if (!u) return {};
+  const calc = computeUtilities(plan, u);
+  const at3 = (p: readonly number[]): [number, number, number] => {
+    const [x, y] = local([p[0]!, p[1]!]);
+    return [x, y, round(p[2]!)];
+  };
+  const small = calc.marks.filter((m) => !m.facilityId);
+  const step = Math.max(1, Math.ceil(small.length / MOST_MARKS));
+  return {
+    utilities: {
+      runs: calc.runs.map((r) => ({ network: r.network, role: r.role, color: r.color, dia: r.dia, path3: r.path3.map(at3) })),
+      marks: [...calc.marks.filter((m) => m.facilityId), ...small.filter((_, i) => i % step === 0)].map((m) => ({ network: m.network, kind: m.kind, at: local(m.at), color: m.color, label: m.label, ...(m.height !== undefined ? { height: m.height } : {}), ...(m.facilityId ? { facilityId: m.facilityId } : {}) })),
+    },
   };
 }
 
@@ -120,7 +153,7 @@ export function buildTourSite(project: ProjectSpec, buildingId: string): { site:
   const plan = compileDistrict(project);
   const building = project.buildings.find((b) => b.buildingId === buildingId);
   if (!plan || !building || !plan.parcels.some((p) => p.buildingId === buildingId)) return null;
-  return { site: siteOf(plan, buildingId, building.origin, designedOutlines(project, buildingId), project.constraints?.budget?.currency), scene: buildDistrictScene(plan, project.specId, project.catalog) };
+  return { site: siteOf(plan, buildingId, building.origin, designedOutlines(project, buildingId), project.constraints?.budget?.currency, project), scene: buildDistrictScene(plan, project.specId, project.catalog) };
 }
 
 interface Designed {
@@ -150,7 +183,7 @@ export function buildAreaTour(project: ProjectSpec): TourData | null {
   if (!plan) return null;
   // The middle of the area: a map import's [0, 0] is its south-west corner.
   const middle = polygonCentroid(plan.boundary);
-  const site = siteOf(plan, '', [0, 0], designedOutlines(project), project.constraints?.budget?.currency);
+  const site = siteOf(plan, '', [0, 0], designedOutlines(project), project.constraints?.budget?.currency, project);
   // Life on the streets round the middle, where the walk starts, rather than round the map's corner.
   site.streets = streetsOf(plan, (p) => [round(p[0]), round(p[1])], middle, project.constraints?.budget?.currency);
   const data: TourData = {

@@ -46,22 +46,6 @@ export const SlugSchema = z
 export const JobTypeSchema = z.enum(['render', 'video', 'export', 'publish', 'design']);
 export const JobStatusSchema = z.enum(['queued', 'running', 'succeeded', 'failed', 'cancelled']);
 
-export function jobSchema<T extends z.ZodType>(result: T) {
-  return z.strictObject({
-    jobId: UlidSchema,
-    type: JobTypeSchema,
-    status: JobStatusSchema,
-    progress: z.number().min(0).max(1),
-    createdAt: z.iso.datetime(),
-    updatedAt: z.iso.datetime(),
-    result: result.optional(),
-    error: z
-      .strictObject({ code: ErrorCodeSchema, message: z.string(), retryable: z.boolean() })
-      .optional(),
-    meta: z.record(z.string(), z.string()),
-  });
-}
-
 export interface Job<T> {
   jobId: string;
   type: 'render' | 'video' | 'export' | 'publish' | 'design';

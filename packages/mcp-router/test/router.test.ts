@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type Server as HttpServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -7,7 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { CreateMessageRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { buildingSpec, parseSpec, serializeSpec, SpecError, type BuildingSpec } from '@openarch3d/spec';
+import { buildingSpec, parseSpec, serializeSpec, type BuildingSpec } from '@openarch3d/spec';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   ArtifactStore,
@@ -16,13 +16,9 @@ import {
   completeJson,
   createHttp,
   createMcpServer,
-  decodeState,
-  encodeState,
   extractJson,
   FileSpecStore,
-  FRAGMENT_BUDGET,
   GatewayLlm,
-  handoffLink,
   JobQueue,
   llmFromEnv,
   loadConfig,
@@ -36,8 +32,6 @@ import {
 } from '../src/index.js';
 
 const EXAMPLES = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'examples');
-// A building fixture has goldens under expected/; a district-only fixture such as 07-township is tested on its own.
-const fixtures = readdirSync(EXAMPLES, { withFileTypes: true }).filter((e) => e.isDirectory() && existsSync(join(EXAMPLES, e.name, 'expected'))).map((e) => e.name).sort();
 const load = (name: string): BuildingSpec => buildingSpec(parseSpec(JSON.parse(readFileSync(join(EXAMPLES, name, 'spec.json'), 'utf8'))));
 
 const KEY = 'test-signing-key';
@@ -125,13 +119,14 @@ describe('a large home', () => {
 });
 
 describe('F-090 tool registry', () => {
-  it('keeps the tool list flat: 25 tools plus get_spec and update_spec', () => {
+  it('keeps the tool list flat: 31 tools plus get_spec and update_spec', () => {
     expect(Object.keys(TOOLS).sort()).toEqual(
       [
         'parse_brief', 'check_feasibility', 'compile_plan', 'fix_plan', 'build_3d', 'furnish_room', 'export_pdf',
         'create_tour', 'queue_render', 'get_render', 'compose_video', 'create_marketing', 'create_pictures', 'get_spec', 'update_spec',
         'edit_district', 'make_object', 'versions', 'write_scene', 'export_ifc', 'plan_project', 'run_plan', 'redo_part', 'plan_options',
-        'design_services', 'edit_services', 'get_services',
+        'design_services', 'edit_services', 'get_services', 'design_utilities', 'edit_utilities', 'engineering_report', 'make_photos',
+        'export_cad', 'add_building',
       ].sort(),
     );
   });
@@ -184,10 +179,10 @@ describe('over MCP', () => {
     return { client, server };
   };
 
-  it('lists all 27 tools with input and output schemas', async () => {
+  it('lists all 33 tools with input and output schemas', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(27);
+    expect(tools).toHaveLength(33);
     for (const tool of tools) {
       expect(tool.description, tool.name).toBeTruthy();
       expect(tool.inputSchema.type, tool.name).toBe('object');
@@ -211,6 +206,7 @@ describe('over MCP', () => {
     const calls: [string, Record<string, unknown>][] = [
       ['compile_plan', { spec }],
       ['check_feasibility', { specId }],
+      ['engineering_report', { specId, kind: 'fire' }],
       ['build_3d', { specId }],
       ['furnish_room', { specId, roomId: 'living' }],
       ['export_pdf', { specId, type: 'drawing' }],
@@ -580,58 +576,6 @@ describe('the whole conversation', () => {
   });
 });
 
-describe('F-081 handoff link', () => {
-  it.each(fixtures)('%s round-trips byte-identically', (name) => {
-    const spec = load(name);
-    expect(serializeSpec(decodeState(encodeState(spec, KEY), KEY).spec)).toBe(serializeSpec(spec));
-  });
-
-  it('keeps extra state', () => {
-    expect(decodeState(encodeState(load('01-studio-40m2'), KEY, { view: 'tour' }), KEY).extra).toEqual({ view: 'tour' });
-  });
-
-  it('accepts the fragment form from a URL', () => {
-    const spec = load('01-studio-40m2');
-    expect(decodeState(`#s=${encodeState(spec, KEY)}`, KEY).spec.specId).toBe(spec.specId);
-  });
-
-  it('a tampered fragment throws SPEC_INVALID', () => {
-    const encoded = encodeState(load('01-studio-40m2'), KEY);
-    const flipped = `${encoded[0] === 'A' ? 'B' : 'A'}${encoded.slice(1)}`;
-    for (const bad of [flipped, encoded.slice(0, -2), 'garbage', '', `${encoded}x`]) {
-      expect(() => decodeState(bad, KEY), bad.slice(0, 12)).toThrow(SpecError);
-    }
-    expect(() => decodeState(encoded, 'another-key')).toThrow(/signature/);
-  });
-
-  it('a validly signed but invalid spec is still refused', () => {
-    const broken = { ...load('01-studio-40m2'), units: 'cubits' } as unknown as BuildingSpec;
-    expect(() => decodeState(encodeState(broken, KEY), KEY)).toThrow(/invalid spec/);
-  });
-
-  it('is deterministic', () => {
-    const spec = load('03-2br-90m2');
-    expect(encodeState(spec, KEY)).toBe(encodeState(spec, KEY));
-  });
-
-  it('a small spec stays in the fragment, and an over-budget one falls back to an id', () => {
-    const small = load('01-studio-40m2');
-    small.levels = [{ ...small.levels[0]!, walls: [], openings: [] }];
-    small.program.rooms = [small.program.rooms[0]!];
-    expect(handoffLink(`${BASE}/e`, small, KEY)).toMatchObject({ form: 'fragment' });
-    const big = load('04-duplex-180m2');
-    big.metadata.brief = Array.from({ length: 4000 }, (_, i) => (i * 7919).toString(36)).join(' ');
-    const link = handoffLink(`${BASE}/e`, big, KEY);
-    expect(link.form).toBe('id');
-    expect(link.url.length).toBeLessThan(FRAGMENT_BUDGET);
-    expect(link.url).toContain(big.specId);
-  });
-
-  it('never puts state in a query string', () => {
-    expect(handoffLink(`${BASE}/e`, load('01-studio-40m2'), KEY).url).not.toContain('?');
-  });
-});
-
 describe('F-133 signing and boot safety', () => {
   it('refuses to boot in production without a signing key', () => {
     expect(() => loadSigningKey({ NODE_ENV: 'production' })).toThrow(/OPENARCH3D_SIGNING_KEY must be set/);
@@ -677,7 +621,7 @@ describe('over HTTP', () => {
   it('a real MCP client with the token can call a tool', async () => {
     const client = new Client({ name: 'test', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${TOKEN}` } } }));
-    expect((await client.listTools()).tools).toHaveLength(27);
+    expect((await client.listTools()).tools).toHaveLength(33);
     const result = await client.callTool({ name: 'compile_plan', arguments: { spec: load('01-studio-40m2') } });
     expect(result.isError).toBeFalsy();
     await client.close();
@@ -785,8 +729,9 @@ describe('the LLM layer', () => {
       calls++;
       return { status: 429, body: {} };
     });
-    const error = await new GatewayLlm({ baseUrl: 'http://gw', model: 'm' }, fetchImpl, 1).complete({ system: '', user: '' }).catch((e) => e);
-    expect(calls).toBe(3);
+    const error = await new GatewayLlm({ baseUrl: 'http://gw', model: 'm', rateLimitRetries: 4, rateLimitWaitMs: 1 }, fetchImpl, 1).complete({ system: '', user: '' }).catch((e) => e);
+    // The first try and four waits, F-213.
+    expect(calls).toBe(5);
     expect(error.code).toBe('UPSTREAM_RATE_LIMIT');
     expect(error.retryable).toBe(true);
   });
@@ -1006,112 +951,13 @@ describe('F-170 make_object', () => {
   });
 });
 
-describe('F-172 a real place in chat', () => {
-  const answer = {
-    elements: [
-      { type: 'way', id: 1, tags: { highway: 'primary', name: 'Main Road' }, geometry: [{ lat: 19.02, lon: 72.835 }, { lat: 19.02, lon: 72.845 }] },
-      { type: 'way', id: 2, tags: { building: 'yes', 'building:levels': '12' }, geometry: [[19.0193, 72.8392], [19.0193, 72.8394], [19.0195, 72.8394], [19.0195, 72.8392], [19.0193, 72.8392]].map(([lat, lon]) => ({ lat, lon })) },
-    ],
-  };
-
-  it('imports the map round a point as a district, with its credit, and will not replace one', async () => {
+describe('F-261 no real map', () => {
+  it('does not take a map any more, and reaches no map server', async () => {
     const asked: string[] = [];
-    const ctx = { ...context(), fetch: (async (url: string, init: { body: string }) => {
-      asked.push(`${url} ${decodeURIComponent(init.body)}`);
-      return new Response(JSON.stringify(answer), { status: 200 });
-    }) as unknown as typeof fetch };
-    const out = await value('edit_district', { map: { lat: 19.02, lng: 72.84, size: 600, name: 'Dadar' } }, ctx);
-    expect(asked[0]).toContain('overpass');
-    expect(asked[0]).toMatch(/way\["building"\]\(19\.017/);
-    const stored = (await ctx.specs.getProject('org-a', out.specId))!.spec;
-    expect(stored.district!.name).toBe('Dadar');
-    expect(stored.district!.context!.buildings[0]!.height).toBeCloseTo(38.4);
-    expect(stored.district!.context!.source).toMatch(/OpenStreetMap/);
-    expect(out.masterPlanUrl).toContain('masterplan.svg');
-    const again = await failure('edit_district', { specId: out.specId, map: { lat: 19.02, lng: 72.84, name: 'Dadar' } }, ctx);
-    expect(again.message).toMatch(/already has a district/);
-  });
-
-  it('keeps an area once read, so importing it again needs no map server', async () => {
-    const asked: string[] = [];
-    const ctx = { ...context(), fetch: (async (url: string) => {
-      asked.push(url);
-      return new Response(JSON.stringify(answer), { status: 200 });
-    }) as unknown as typeof fetch };
-    await value('edit_district', { map: { lat: 19.02, lng: 72.84, size: 600, name: 'Dadar' } }, ctx);
-    const second = await value('edit_district', { map: { lat: 19.02, lng: 72.84, size: 600, name: 'Dadar again' } }, ctx);
-    expect(asked).toHaveLength(1);
-    expect((await ctx.specs.getProject('org-a', second.specId))!.spec.district!.context!.buildings).toHaveLength(1);
-  });
-
-  it('asks the next server when one is busy, including one that answers with only a note', async () => {
-    const asked: string[] = [];
-    const ctx = { ...context(), fetch: (async (url: string) => {
-      asked.push(url);
-      if (asked.length === 1) return new Response('busy', { status: 429 });
-      if (asked.length === 2) return new Response(JSON.stringify({ elements: [], remark: 'runtime error: Query timed out' }), { status: 200 });
-      return new Response(JSON.stringify(answer), { status: 200 });
-    }) as unknown as typeof fetch };
-    const out = await value('edit_district', { map: { lat: 19.02, lng: 72.84, size: 700, name: 'Dadar' } }, ctx);
-    expect(asked).toHaveLength(3);
-    expect(new Set(asked).size).toBe(3);
-    expect(out.specId).toBeTruthy();
-  });
-
-  // F-177: a road and a railway across the box asked for, wherever it is.
-  const across = (body: string) => {
-    const [south, west, north, east] = /\(([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)\)/.exec(body)!.slice(1).map(Number) as [number, number, number, number];
-    const mid = (south + north) / 2;
-    return {
-      elements: [
-        { type: 'way', id: Math.round(west * 1e4), tags: { highway: 'primary', name: 'Station Road' }, geometry: [{ lat: mid, lon: west }, { lat: mid, lon: east }] },
-        { type: 'way', id: Math.round(south * 1e4) + 7, tags: { railway: 'rail' }, geometry: [{ lat: south, lon: (west + east) / 2 }, { lat: north, lon: (west + east) / 2 }] },
-      ],
-    };
-  };
-
-  it('imports the land from one place to another, in pieces, with every building asked for', async () => {
-    const asked: string[] = [];
-    const ctx = { ...context(), fetch: (async (_url: string, init: { body: string }) => {
-      const body = decodeURIComponent(init.body);
-      asked.push(body);
-      return new Response(JSON.stringify(across(body)), { status: 200 });
-    }) as unknown as typeof fetch };
-    // Kalyan station to Gol Maidan, Ulhasnagar: about 4 km apart.
-    const out = await value('edit_district', { map: { lat: 19.2353, lng: 73.1306, to: { lat: 19.222, lng: 73.164 }, name: 'Kalyan to Ulhasnagar' } }, ctx);
-    expect(asked.length).toBeGreaterThan(1);
-    expect(asked.every((q) => q.includes('way["building"]'))).toBe(true);
-    const area = (await ctx.specs.getProject('org-a', out.specId))!.spec.district!;
-    const [width, depth] = area.boundary[2]!;
-    expect(width).toBeGreaterThan(3500);
-    expect(width).toBeLessThan(5000);
-    expect(depth).toBeGreaterThan(1500);
-    expect(area.scale).toBe('city');
-  });
-
-  it('imports a whole region with its major roads, rail and water only, in a few pieces', async () => {
-    const asked: string[] = [];
-    const ctx = { ...context(), fetch: (async (_url: string, init: { body: string }) => {
-      const body = decodeURIComponent(init.body);
-      asked.push(body);
-      return new Response(JSON.stringify(across(body)), { status: 200 });
-    }) as unknown as typeof fetch };
-    const out = await value('edit_district', { map: { lat: 19.2, lng: 73.1, size: 30000, name: 'Thane district' } }, ctx);
-    expect(asked).toHaveLength(4);
-    expect(asked.every((q) => q.includes('motorway|trunk') && !q.includes('way["building"]'))).toBe(true);
-    const area = (await ctx.specs.getProject('org-a', out.specId))!.spec.district!;
-    expect(area.scale).toBe('region');
-    expect(area.boundary[2]![0]).toBeGreaterThan(29000);
-    expect(out.assumptions.join(' ')).toMatch(/only major roads, rail lines, water and place names/);
-    // Never more than 100 km across.
-    const big = await value('edit_district', { map: { lat: 19.2, lng: 73.1, size: 500000, name: 'Too big' } }, ctx);
-    expect((await ctx.specs.getProject('org-a', big.specId))!.spec.district!.boundary[2]![0]).toBeLessThan(100500);
-  }, 120000);
-
-  it('says plainly when the map servers cannot be reached', async () => {
-    const ctx = { ...context(), fetch: (async () => new Response('busy', { status: 504 })) as unknown as typeof fetch };
+    const ctx = { ...context(), fetch: (async (url: string) => (asked.push(url), new Response('{}'))) as unknown as typeof fetch };
     const error = await failure('edit_district', { map: { lat: 19.02, lng: 72.84, name: 'Dadar' } }, ctx);
-    expect(error.message).toMatch(/OpenStreetMap could not be reached: the map server answered 504/);
+    expect(error.message).toMatch(/Pass a brief/);
+    expect(asked).toEqual([]);
   });
 });
 

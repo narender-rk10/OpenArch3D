@@ -30,10 +30,20 @@
       "types": "./dist/site.d.ts",
       "default": "./dist/site.js"
     },
+    "./street": {
+      "workspace-source": "./src/street.ts",
+      "types": "./dist/street.d.ts",
+      "default": "./dist/street.js"
+    },
     "./scene-code": {
       "workspace-source": "./src/scene-code/contract.ts",
       "types": "./dist/scene-code/contract.d.ts",
       "default": "./dist/scene-code/contract.js"
+    },
+    "./scene-run": {
+      "workspace-source": "./src/scene-code/run.ts",
+      "types": "./dist/scene-code/run.d.ts",
+      "default": "./dist/scene-code/run.js"
     },
     "./voice": {
       "workspace-source": "./src/voice.ts",
@@ -58,6 +68,7 @@
     "@openarch3d/compiler-3d": "workspace:*",
     "@openarch3d/services": "workspace:*",
     "@openarch3d/spec": "workspace:*",
+    "n8ao": "2.1.2",
     "three": "0.187.0",
     "three-gpu-pathtracer": "0.0.27",
     "three-mesh-bvh": "0.9.16",

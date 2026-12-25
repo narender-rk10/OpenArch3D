@@ -1,11 +1,12 @@
 /**
- * F-194 to F-197 in the studio: the Brief step (what was asked, the style bible, the references, and
- * building again), the Design step (a live board of every part as it is made, its picture, score and
+ * F-194 to F-197 in the studio: the Brief step (what was designed, and ideas for the assistant), the Design step (a live board of every part as it is made, its picture, score and
  * Redo), and the Options step (other layouts of the same rooms, A to E, side by side).
  */
 import { useCallback, useEffect, useState } from 'react';
 import { api, type Project } from './api.js';
-import { StartBox, type StartRequest } from './start.js';
+import { askAssistant } from './ask.js';
+import { primaryScope, readyParts } from './catalog.js';
+import { BOARDS, EXAMPLES } from './start.js';
 
 type State = 'waiting' | 'running' | 'done' | 'kept' | 'fallback' | 'failed' | 'skipped';
 interface TaskStatus {
@@ -108,46 +109,12 @@ function Swatches({ colours }: { colours: string[] }) {
   );
 }
 
-function Redo({ project, part, onStarted }: { project: Project; part: { partId: string; title: string }; onStarted: () => void }) {
-  const [open, setOpen] = useState(false);
-  const [words, setWords] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const go = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      await api(`/projects/${project.id}/build/redo`, { partId: part.partId, ...(words.trim() ? { instruction: words.trim() } : {}) });
-      setOpen(false);
-      setWords('');
-      onStarted();
-    } catch (failure) {
-      setError((failure as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  if (!open)
-    return (
-      <button className="button quiet small-button" onClick={() => setOpen(true)} aria-label={`Redo ${part.title}`}>
-        Redo
-      </button>
-    );
+/** F-232: what to change is said to the assistant, which makes only this part again. */
+function Redo({ title }: { title: string }) {
   return (
-    <div className="redo">
-      <input value={words} onChange={(e) => setWords(e.target.value)} placeholder="What to change, such as darker, more wood" aria-label={`What to change in ${part.title}`} onKeyDown={(e) => e.key === 'Enter' && void go()} />
-      <button className="button primary small-button" disabled={busy} onClick={() => void go()}>
-        {busy ? 'Starting…' : 'Make again'}
-      </button>
-      <button className="button quiet small-button" onClick={() => setOpen(false)}>
-        Cancel
-      </button>
-      {error && (
-        <p className="notice bad" role="alert">
-          {error}
-        </p>
-      )}
-    </div>
+    <button className="button quiet small-button" onClick={() => askAssistant(`Redo "${title}": `)} aria-label={`Redo ${title}`} title="Say what to change in the assistant, such as darker, more wood">
+      Redo
+    </button>
   );
 }
 
@@ -220,15 +187,16 @@ export function DesignTab({ project, version, onChanged, onProject }: { project:
     onProject();
     onChanged();
   }, [onChanged, onProject]);
-  const [view, refresh] = useBuild(project, version, finished);
+  const [view] = useBuild(project, version, finished);
   if (!view) return <div className="placeholder">Loading…</div>;
   const { board, design } = view;
   if (!board && !design)
     return (
       <div className="placeholder">
         <div>
-          <p>This project was not designed part by part yet.</p>
-          <p className="muted small">Describe it on the Brief step, with pictures you like, and every part is designed here as you watch.</p>
+          {/* F-219: reached only by a direct link; the Design tool is hidden for such a project. */}
+          <p>There is no AI design to show for this project.</p>
+          <p className="muted small">Its plan was imported or drawn by hand. To change it, tell the assistant.</p>
         </div>
       </div>
     );
@@ -317,7 +285,7 @@ export function DesignTab({ project, version, onChanged, onProject }: { project:
                   </p>
                   {part && <PartValue part={part} />}
                   {status.note && <p className="muted small">{status.note}</p>}
-                  {redoable && <Redo project={project} part={{ partId: status.taskId, title: status.title }} onStarted={refresh} />}
+                  {redoable && <Redo title={status.title} />}
                 </div>
               </div>
             );
@@ -328,140 +296,63 @@ export function DesignTab({ project, version, onChanged, onProject }: { project:
   );
 }
 
-/** F-193 on a project: what was asked, and building it (again) from words and pictures. */
-export function BriefTab({ project, version, go, onProject }: { project: Project; version: number; go: (to: string) => void; onProject: () => void }) {
+const styleWords = (board: (typeof BOARDS)[number]) => `Style: ${board.words}`;
+const STYLE_WORDS = BOARDS.map(styleWords);
+/** F-258: every room is designed for the brief, so what helps most is who it is for. */
+const WHO_WORDS = 'It is for (who lives here, what they do at home, what they love, the budget): ';
+
+/**
+ * F-193 on a project with nothing built yet: ideas for the assistant. F-232: it has no box of its own; a style or an
+ * example goes into the assistant's message, to finish and send there. F-242: once built, the assistant alone is enough.
+ */
+export function BriefTab({ project, version, onProject }: { project: Project; version: number; onProject: () => void }) {
   const [view] = useBuild(project, version, onProject);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const start = async (request: StartRequest, fresh: boolean) => {
-    setBusy(true);
-    setError('');
-    try {
-      await api(`/projects/${project.id}/build`, { ...request, fresh });
-      go(`/s/${project.id}/design`);
-    } catch (failure) {
-      setError((failure as Error).message);
-      setBusy(false);
-    }
-  };
-  const design = view?.design;
+  const parts = project.types ?? [];
+  if (parts.length > 0 && readyParts(parts).length === 0) {
+    return (
+      <p className="notice" role="status">
+        Every part of this project is planned and not built yet, so there is nothing to build. See what each will do on the Map page.
+      </p>
+    );
+  }
+  const examples = EXAMPLES[primaryScope(parts) ?? 'auto'];
   return (
     <div className="stack">
-      {design && (
-        <div className="card">
-          <h2>{design.title}</h2>
-          <p className="muted small">
-            A {design.scope} · {design.parts.length} designed part{design.parts.length === 1 ? '' : 's'}
-            {design.style ? ` · ${design.style}` : ''}
-          </p>
+      <div className="card brief-ideas">
+        <div className="brief-head">
+          <h2>Tell the assistant what to build</h2>
+          <button type="button" className="button primary" onClick={() => askAssistant('')}>
+            Ask the assistant
+          </button>
         </div>
-      )}
-      <div className="card">
-        <h2>{project.specId ? 'Design further, or start again' : 'Describe what you want to build'}</h2>
         <p className="muted small">
-          {project.specId ? 'Words and pictures here design this project further. Start again lays it out anew.' : 'Any scope, from one room to a city. Pictures you like make it look like them.'}
+          Any size, from one room to a city. Add photos you like, a sketch or a plan with its + button. Pick an idea below to put it in your message, then press Send.
           {view?.today ? ` A build uses up to ${view.budget} model calls; ${view.today.left} of ${view.today.limit} are left today.` : ''}
         </p>
-        <StartBox busy={busy} submitLabel={project.specId ? 'Design further' : 'Build it'} onStart={(r) => void start(r, false)} {...(project.specId ? { secondary: { label: 'Start again', onClick: (brief: string) => void start({ brief, images: [] }, true) } } : {})} />
-        {error && (
-          <p className="notice bad" role="alert">
-            {error}
-          </p>
-        )}
-      </div>
-    </div>
-  );
-}
-
-interface Option {
-  label: string;
-  seed: number;
-  score: number;
-  svgUrl: string;
-  rooms: { roomId: string; label: string; area: number }[];
-  current: boolean;
-}
-
-/** F-197: two to five layouts of the same rooms, side by side, to compare and keep one. */
-export function OptionsTab({ project, version, onChanged }: { project: Project; version: number; onChanged: () => void }) {
-  const [count, setCount] = useState(3);
-  const [options, setOptions] = useState<Option[] | null>(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState<number | null>(null);
-  useEffect(() => {
-    if (!project.specId) return;
-    setOptions(null);
-    setError('');
-    api<{ options: Option[] }>(`/projects/${project.id}/options?count=${count}`)
-      .then((r) => setOptions(r.options))
-      .catch((failure: Error) => setError(failure.message));
-  }, [project.id, project.specId, version, count]);
-  if (!project.specId) return <div className="placeholder">Options appear once there is a plan.</div>;
-  const keep = async (seed: number) => {
-    setBusy(seed);
-    try {
-      const r = await api<{ options: Option[] }>(`/projects/${project.id}/options`, { seed, count });
-      setOptions(r.options);
-      onChanged();
-    } catch (failure) {
-      setError((failure as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  };
-  const roomIds = [...new Set((options ?? []).flatMap((o) => o.rooms.map((r) => r.roomId)))];
-  return (
-    <div className="stack">
-      <div className="section-row">
-        <p className="muted small">The same rooms, laid out in other ways. Keeping one saves it as a new version, so you can go back.</p>
-        <span className="spacer" />
-        <label className="muted small">
-          Options{' '}
-          <select value={count} onChange={(e) => setCount(Number(e.target.value))}>
-            {[2, 3, 4, 5].map((n) => (
-              <option key={n}>{n}</option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {error && (
-        <p className="notice bad" role="alert">
-          {error}
-        </p>
-      )}
-      {!options && !error && <p className="muted">Laying out the options…</p>}
-      {options && (
-        <div className="options-grid">
-          {options.map((o) => (
-            <div key={o.seed} className={`card option${o.current ? ' current' : ''}`}>
-              <div className="section-row">
-                <h2>Option {o.label}</h2>
-                <span className="spacer" />
-                {o.current ? <span className="badge state-done">In use</span> : null}
-              </div>
-              <img src={o.svgUrl} alt={`Plan of option ${o.label}`} className="option-plan" />
-              <table className="option-rooms">
-                <tbody>
-                  {roomIds.map((id) => {
-                    const room = o.rooms.find((r) => r.roomId === id);
-                    return (
-                      <tr key={id}>
-                        <td>{room?.label ?? id}</td>
-                        <td className="num">{room ? `${room.area} m²` : '–'}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-              {!o.current && (
-                <button className="button primary" disabled={busy !== null} onClick={() => void keep(o.seed)}>
-                  {busy === o.seed ? 'Keeping…' : `Keep option ${o.label}`}
-                </button>
-              )}
-            </div>
+        <div className="boards" role="group" aria-label="Styles to ask for">
+          <span className="muted small">Style</span>
+          {BOARDS.map((b) => (
+            <button key={b.id} type="button" className="board-chip" title={b.words} onClick={() => askAssistant(styleWords(b), STYLE_WORDS)}>
+              <span className="swatches" aria-hidden="true">
+                {b.palette.map((c) => (
+                  <i key={c} style={{ background: c }} />
+                ))}
+              </span>
+              {b.name}
+            </button>
           ))}
         </div>
-      )}
+        <div className="examples" role="group" aria-label="Ideas to ask for">
+          <button type="button" className="chip" title="The AI designs every room round the people in your brief: the more you say about them, the less it looks like anyone else's" onClick={() => askAssistant(WHO_WORDS)}>
+            Say who it is for
+          </button>
+          {examples.map((example) => (
+            <button key={example} type="button" className="chip" onClick={() => askAssistant(example, examples)}>
+              {example}
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

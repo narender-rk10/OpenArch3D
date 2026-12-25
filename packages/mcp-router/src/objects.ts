@@ -1,6 +1,7 @@
 /** The files of objects placed in a home, gathered so a tour page can carry them and make no outside requests. */
 import { AssetCache } from '@openarch3d/assets/cache';
 import { LIBRARY_DIR as DEFAULT_LIBRARY_DIR } from '@openarch3d/assets/library';
+import { readReal } from '@openarch3d/assets/real';
 import { unpackGlb } from '@openarch3d/compiler-3d';
 import { ENV_PREFIX, type BuildingSpec } from '@openarch3d/spec';
 import { existsSync } from 'node:fs';
@@ -25,6 +26,8 @@ const downloads = () => (cache ??= new AssetCache({ dir: process.env[`${ENV_PREF
  * and downloaded only when it is not.
  */
 async function readObject(src: string, orgId: string, artifacts: ArtifactStore): Promise<Uint8Array | null> {
+  const real = readReal(src);
+  if (real) return real;
   const library = /^\/items\/([a-z0-9-]+)\/model\.glb$/.exec(src)?.[1];
   if (library) return readFile(join(LIBRARY_DIR, library, 'model.glb'));
   if (src.startsWith(UPSTREAM_PREFIX)) {

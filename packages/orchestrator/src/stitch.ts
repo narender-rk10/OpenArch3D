@@ -6,6 +6,7 @@
  */
 import { compilePlan } from '@openarch3d/compiler-2d';
 import { buildingSpec, insidePolygon, type Building, type DesignPart, type ProjectSpec, type Wall } from '@openarch3d/spec';
+import { movesItself } from '@openarch3d/tour/scene-code';
 import { ExteriorSchema, InteriorSchema } from './design.js';
 
 export interface PlacedCode {
@@ -120,16 +121,27 @@ function dressBuilding(project: ProjectSpec, building: Building, parts: readonly
 /**
  * The project with every designed part written in: buildings dressed, built parts stitched into the
  * scene round them. The parts themselves stay in `design.parts`, so a later change remakes only one.
+ * F-261: `inside` is the building being walked into: only its rooms' code is in the scene. The first by default.
  */
-export function applyDesign(project: ProjectSpec): ProjectSpec {
+export function applyDesign(project: ProjectSpec, inside = project.buildings[0]?.buildingId): ProjectSpec {
   const design = project.design;
   if (!design) return project;
+  const main = project.buildings[0]?.buildingId;
+  const homeOf = (part: DesignPart) => (part.value?.['buildingId'] as string | undefined) ?? main;
+  const origin = project.buildings.find((b) => b.buildingId === inside)?.origin;
   const buildings = project.buildings.map((b) => dressBuilding(project, b, design.parts));
-  const built = design.parts.filter((p) => p.code && p.place && !p.fallback);
+  const built = design.parts
+    .filter((p) => p.code && p.place && !p.fallback && (p.kind !== 'room' || homeOf(p) === inside))
+    // Another building may have been moved since its rooms were made: they stand where it does now.
+    .map((p) => (p.kind === 'room' && inside !== main && origin ? { ...p, place: { ...p.place!, at: [origin[0], origin[1]] as [number, number] } } : p));
   const seed = Number.parseInt(project.specId.replace(/[^0-9A-Z]/gi, '').slice(-6), 36) % 2 ** 31;
   const code = built.length > 0 ? stitchSceneParts(built.map((p) => ({ partId: p.partId, code: p.code!, at: p.place!.at as [number, number], ...(p.place!.rotation !== undefined ? { rotation: p.place!.rotation } : {}) }))) : undefined;
   const next: ProjectSpec = { ...project, buildings, design: { ...design } };
-  if (code) next.design = { ...design, dressing: { prompt: `${built.length} designed part(s): ${built.map((p) => p.title).join('; ')}`.slice(0, 4000), code, animated: /\bupdate\s*\(/.test(built.map((p) => p.code).join('\n')), seed } };
+  // F-206: furnished rooms take the catalogue furniture's place.
+  const rich = built.some((p) => p.kind === 'room');
+  // Only the rooms whose code was made: a room that failed keeps its catalogue furniture.
+  const rooms = built.filter((p) => p.kind === 'room').map((p) => (p.value?.['roomId'] as string | undefined) ?? p.partId.replace(/^room-/, ''));
+  if (code) next.design = { ...design, dressing: { prompt: `${built.length} designed part(s): ${built.map((p) => p.title).join('; ')}`.slice(0, 4000), code, animated: movesItself(built.map((p) => p.code).join('\n')), seed, ...(rich ? { rich, rooms } : {}) } };
   else delete next.design!.dressing;
   return next;
 }

@@ -2,8 +2,9 @@ import { finishesFor, materialFor, type Material } from '@openarch3d/assets';
 import type { Layout2D } from '@openarch3d/compiler-2d';
 import { SpecError, segmentLength, storeyCount, type BuildingSpec, type Opening, type Point, type Wall } from '@openarch3d/spec';
 import Module from 'manifold-3d';
-import { doorGeometry, openingSides, storeyLayouts } from '@openarch3d/compiler-2d';
-import { balconyModel, doorFrame, opensInto, outsideFace, stairModel, windowFrame } from './details.js';
+import { doorGeometry, openingSides, pointInPolygon, storeyLayouts } from '@openarch3d/compiler-2d';
+import { balconyModel, doorFrame, openedSlab, opensInto, outsideFace, stairGuard, stairModel, windowFrame } from './details.js';
+import { stairClimbs, type StairClimb, type StairStorey } from './stair.js';
 
 const wasm = await Module();
 wasm.setup();
@@ -42,6 +43,8 @@ export interface SceneGraph {
   layouts: Layout2D[];
   /** Footprints of solid furniture, for walkthrough collisions. */
   furniture?: FurnitureBox[];
+  /** F-255: the stairs that can be walked from one storey to the next. */
+  climbs?: StairClimb[];
 }
 
 export interface FurnitureBox {
@@ -369,6 +372,73 @@ function envelope(scene: SceneGraph, bottom: Layout2D, top: Layout2D): void {
   add(`plinth:${bottom.level.levelId}`, 'stone-plinth', ring(bottom.footprint, PLINTH_PROUD, BAND_INSET, PLINTH), bottom.level.levelId, bottom.level.elevation - PLINTH);
 }
 
+/** A storey's stair rooms, with the doors into them. */
+function stairStorey(layout: Layout2D): StairStorey {
+  const walls = new Map(layout.level.walls.map((wall) => [wall.wallId, wall]));
+  return {
+    levelId: layout.level.levelId,
+    elevation: layout.level.elevation,
+    height: layout.level.height,
+    stairs: layout.rooms
+      .filter((room) => room.type === 'stair')
+      .map((room) => ({
+        roomId: room.roomId,
+        polygon: room.polygon as Point[],
+        doors: layout.openings.flatMap((opening) => {
+          const wall = walls.get(opening.wallId);
+          if (!wall || opening.kind !== 'door') return [];
+          const { left, right, center } = openingSides(opening, wall);
+          const inner = [left, right].find((p) => pointInPolygon(p, room.polygon));
+          if (!inner) return [];
+          const away = Math.hypot(inner[0] - center[0], inner[1] - center[1]);
+          const step = wall.thickness / 2 + 0.3;
+          return [{ at: center as Point, inside: [center[0] + ((inner[0] - center[0]) / away) * step, center[1] + ((inner[1] - center[1]) / away) * step] as Point }];
+        }),
+      })),
+  };
+}
+
+/**
+ * F-255: make the stairs ones a person can walk. Each keeps one facing up the building, the floor and ceiling over it
+ * are cut open, and a rail guards the opening on the top floor. Storeys of a repeated level still share their meshes.
+ */
+function openStairs(scene: SceneGraph, all: readonly Layout2D[]): void {
+  const { climbs, frames } = stairClimbs(all.map(stairStorey));
+  if (climbs.length === 0) return;
+  scene.climbs = climbs;
+  const nodes = new Map(scene.nodes.map((node) => [`${node.levelId}|${node.id}`, node]));
+  const layouts = new Map(all.map((layout) => [layout.level.levelId, layout]));
+  const made = new Map<string, MeshData>();
+  /** A new mesh in place of a node's, made once for each shape and height it is drawn at. */
+  const swap = (levelId: string, id: string, shape: string, build: (elevation: number) => MeshData) => {
+    const node = nodes.get(`${levelId}|${id}`);
+    if (!node) return;
+    const elevation = Math.round((layouts.get(levelId)!.level.elevation - node.translation[1]) * 1e6) / 1e6;
+    const key = `${id.split('@')[0]}|${shape}|${elevation}`;
+    if (!made.has(key)) made.set(key, build(elevation));
+    node.mesh = made.get(key)!;
+  };
+  for (const [key, frame] of frames) {
+    const [levelId, roomId] = key.split('|') as [string, string];
+    const layout = layouts.get(levelId)!;
+    const facing = { startLow: frame.startLow, sideLow: frame.sideLow };
+    const model = (elevation: number) => stairModel({ polygon: layout.rooms.find((room) => room.roomId === roomId)!.polygon as Point[] }, layout.level.height, [], elevation, facing)!;
+    const shape = `${facing.startLow}${facing.sideLow}`;
+    const [bare, suffix] = [roomId.split('@')[0]!, roomId.includes('@') ? `@${roomId.split('@')[1]}` : ''];
+    swap(levelId, `stair:${roomId}`, shape, (elevation) => model(elevation).treads);
+    swap(levelId, `stair:${bare}:rail${suffix}`, shape, (elevation) => model(elevation).rails);
+  }
+  for (const climb of climbs) {
+    const below = layouts.get(climb.lowerLevelId)!.level;
+    const shape = `open${climb.over}`;
+    swap(climb.upperLevelId, `floor:${climb.upperRoomId}`, shape, (elevation) => openedSlab(climb, elevation - SLAB, elevation));
+    swap(climb.lowerLevelId, `ceiling:${climb.lowerRoomId}`, shape, (elevation) => openedSlab(climb, elevation + below.height - SLAB * 2 - 0.005, elevation + below.height - SLAB - 0.005));
+    if (climb.goesOn) continue;
+    requireMaterial(scene, 'steel-rail');
+    scene.nodes.push({ id: `guard:${climb.upperRoomId}`, group: 'fixtures', levelId: climb.upperLevelId, material: 'steel-rail', mesh: stairGuard(climb, climb.base + climb.frame.height), translation: [0, 0, 0], rotationY: 0, specRef: `room:${climb.upperRoomId}` });
+  }
+}
+
 /**
  * Build every storey into one scene. A repeated level is built once (F-154); each copy above it
  * reuses the same meshes, raised, so a GLB stores the geometry once and places it per storey.
@@ -402,33 +472,9 @@ export function buildBuilding(spec: BuildingSpec, layouts: Layout2D[]): SceneGra
     scene.nodes.push(...level.nodes);
     Object.assign(scene.materials, level.materials);
   }
+  if (all.length > 1) openStairs(scene, all);
   if (all.length > 0) envelope(scene, all[0]!, all.reduce((high, layout) => (layout.level.elevation > high.level.elevation ? layout : high)));
   return scene;
-}
-
-/**
- * Apply material picks, keyed `<roomId>.floor`, `<roomId>.ceiling` or `<wallId>.wall`. Each key
- * changes exactly one node. Returns a new scene.
- * @throws SpecError ASSET_NOT_FOUND for an unknown material, SPEC_INVALID for an unknown key
- * @deterministic
- */
-export function assignMaterials(scene: SceneGraph, picks: Record<string, string>): SceneGraph {
-  const prefix = { floor: 'floor', ceiling: 'ceiling', wall: 'wall' } as const;
-  const next: SceneGraph = { ...scene, nodes: scene.nodes.map((node) => ({ ...node })), materials: { ...scene.materials } };
-  for (const key of Object.keys(picks).sort()) {
-    const split = key.lastIndexOf('.');
-    const surface = key.slice(split + 1) as keyof typeof prefix;
-    const nodeId = `${prefix[surface]}:${key.slice(0, split)}`;
-    const node = next.nodes.find((candidate) => candidate.id === nodeId);
-    if (!prefix[surface] || !node) {
-      throw new SpecError('SPEC_INVALID', `No surface "${key}" in this scene.`, {
-        hint: 'Keys look like "living.floor", "living.ceiling" or "wall-south.wall".',
-      });
-    }
-    next.materials[picks[key]!] ??= materialFor(picks[key]!);
-    node.material = picks[key]!;
-  }
-  return next;
 }
 
 export interface SceneStats {

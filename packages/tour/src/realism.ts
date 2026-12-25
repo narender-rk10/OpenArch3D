@@ -1,10 +1,11 @@
+import { N8AOPass } from 'n8ao';
 import * as THREE from 'three';
+import { lookAt } from './day.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { leafy } from './foliage.js';
 
@@ -34,15 +35,20 @@ export interface RealismOptions {
   scans?: ScanTextures;
   /** A captured daylight sky (a JPEG panorama), to light the scene and be seen in glass. */
   skyUrl?: string;
+  /** F-257: a photographed garden all round a home on its own, seen through its windows; the sky in it is marked by its alpha. */
+  viewUrl?: string;
+  /** F-257: the rooms, in world x and z, so the windows of the one the viewer is in light it. */
+  rooms?: { polygon: [number, number][]; from: number; to: number }[];
 }
 
 /** Texture files by set, as URLs, and each set's size on the ground in metres. */
 export interface ScanTextures {
-  sets: Record<string, { size: number; color: string; normal: string; roughness: string }>;
+  sets: Record<string, { size: number; /** The photo gives the surface, and the material keeps its colour. */ tint?: boolean; color: string; normal: string; roughness: string }>;
   materials: Record<string, string>;
 }
 
 /** F-176: the weather and time of day the picture shows. It changes the look only, never the design. */
+export { clock, DAY, DAY_TIMES, hourOf, isDark, partOfDay } from './day.js';
 export type Mood = 'sunny' | 'summer' | 'cloudy' | 'rainy' | 'winter' | 'evening' | 'night';
 export const MOODS: readonly { id: Mood; label: string }[] = [
   { id: 'sunny', label: 'Sunny' },
@@ -55,7 +61,7 @@ export const MOODS: readonly { id: Mood; label: string }[] = [
 ];
 
 type Rgb = [number, number, number];
-interface MoodLook {
+export interface MoodLook {
   zenith: Rgb;
   horizon: Rgb;
   /** Share of the sky under cloud, 0 to 1, and the clouds' colour. */
@@ -80,8 +86,8 @@ interface MoodLook {
   exposure: number;
 }
 
-const LOOKS: Record<Mood, MoodLook> = {
-  sunny: { zenith: [0.32, 0.56, 0.86], horizon: [0.86, 0.91, 0.95], cloud: 0, cloudColor: [1, 0.99, 0.97], stars: 0, sun: 0xfff0d8, sunPower: 3.4, elevation: 0.72, sky: 0xf4f8ff, ground: 0xf1e8da, fill: 0.55, fog: 0xdfe8ee, haze: 1, bounce: 1, glow: 0, fall: null, exposure: 1 },
+export const LOOKS: Record<Mood, MoodLook> = {
+  sunny: { zenith: [0.32, 0.56, 0.86], horizon: [0.86, 0.91, 0.95], cloud: 0, cloudColor: [1, 0.99, 0.97], stars: 0, sun: 0xfff0d8, sunPower: 5.2, elevation: 0.62, sky: 0xf4f8ff, ground: 0xf1e8da, fill: 0.22, fog: 0xdfe8ee, haze: 1, bounce: 1.15, glow: 0, fall: null, exposure: 1.12 },
   summer: { zenith: [0.2, 0.48, 0.9], horizon: [0.9, 0.93, 0.95], cloud: 0, cloudColor: [1, 1, 1], stars: 0, sun: 0xfff6e6, sunPower: 4.3, elevation: 1.0, sky: 0xf6faff, ground: 0xf3ead8, fill: 0.6, fog: 0xe6eef3, haze: 0.7, bounce: 1.05, glow: 0, fall: null, exposure: 1.04 },
   cloudy: { zenith: [0.55, 0.6, 0.66], horizon: [0.78, 0.8, 0.82], cloud: 0.9, cloudColor: [0.83, 0.84, 0.86], stars: 0, sun: 0xe8ecf0, sunPower: 0.9, elevation: 0.72, sky: 0xe4e8ee, ground: 0xc9c6c0, fill: 1.15, fog: 0xc9ced3, haze: 1.6, bounce: 0.85, glow: 0, fall: null, exposure: 1 },
   rainy: { zenith: [0.33, 0.37, 0.43], horizon: [0.55, 0.59, 0.63], cloud: 1, cloudColor: [0.48, 0.51, 0.55], stars: 0, sun: 0xd8e0e8, sunPower: 0.4, elevation: 0.72, sky: 0xc8d2dc, ground: 0x8a8a86, fill: 1.05, fog: 0x8d959c, haze: 2.6, bounce: 0.6, glow: 0.15, fall: 'rain', exposure: 0.92 },
@@ -94,6 +100,8 @@ export interface Realism {
   /** F-176: show the weather and time of day. */
   setMood(mood: Mood): void;
   mood(): Mood;
+  /** F-253: show an hour of the day, 0 to 24, in the weather set. Setting the weather goes back to its own light. */
+  setHour(hour: number): void;
   /** Set the haze for a clear day; the weather thickens or thins it from there. */
   haze(clearDay: number): void;
   update(dt: number, camera: THREE.Camera): void;
@@ -147,7 +155,15 @@ const PROBE_MOVE = 1.2;
 const PROBE_SETTLE_SECONDS = 0.35;
 /** Light that has bounced once more counts for less, as paint and floors absorb some of it. */
 const BOUNCE = 0.5;
-const CAPTURED_LIGHT = 1.05;
+const WINDOW_LIGHTS = 2;
+const WINDOW_POWER = 3.2;
+/** How bright the garden outside is beside the room it is seen from. */
+const LAND_LIGHT = 5;
+/** How bright lamps are by day, as a share of their full light. */
+const DAY_LAMPS = 0.18;
+/** A lamp's light starts this far under its fitting, or it burns a white spot on the ceiling. */
+const LAMP_BELOW = 0.5;
+const CAPTURED_LIGHT = 0.8;
 /** The most a floor of this kind may scatter, so it shows a soft reflection of the windows. */
 /** How far paving runs out from the walls, in metres. */
 const PAVING = 4;
@@ -158,6 +174,8 @@ const FLOOR_GLOSS: Partial<Record<Family, number>> = { plank: 0.4, tile: 0.18 };
 
 /** The kind of surface a material id describes, or null for one that should stay plain. */
 export function surfaceFamily(id: string): Family | null {
+  // Painted walls and boards are smooth: a pattern on them reads as dirt.
+  if (/^(paint|skirting)/.test(id)) return null;
   if (id === 'glass' || /^furn-(mirror|metal|black|shade|ceramic|white|book)/.test(id)) return null;
   if (/^furn-stone|worktop/.test(id)) return 'speck';
   if (/rug|carpet|fabric|linen|cushion|throw|textile/.test(id)) return 'weave';
@@ -328,6 +346,7 @@ const SKY_VERTEX = `varying vec3 vDir; void main(){ vDir = normalize(position); 
 const SKY_FRAGMENT = `
 uniform float uTime; uniform sampler2D uSky; uniform float uUseSky; uniform float uSkyTurn; uniform float uSkyScale; varying vec3 vDir;
 uniform vec3 uZenith; uniform vec3 uHorizon; uniform float uCloud; uniform vec3 uCloudColor; uniform float uStars; uniform vec3 uFog;
+uniform sampler2D uView; uniform float uUseView; uniform vec3 uLand;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
   return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
@@ -336,14 +355,8 @@ void main(){
   vec3 dir = normalize(vDir);
   float up = clamp(dir.y, 0.0, 1.0);
   vec3 color = mix(uHorizon, uZenith, pow(up, 0.55));
-  if (uUseSky > 0.5 && dir.y > -0.02) {
-    // The captured sky, turned so its sun sits where the scene's sun is. Its sun is clipped, or
-    // one pixel would outshine everything in the light captured round the viewer.
-    float c = cos(uSkyTurn), s = sin(uSkyTurn);
-    vec3 d = vec3(c*dir.x - s*dir.z, max(dir.y, 0.0), s*dir.x + c*dir.z);
-    vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) * 0.31830989);
-    color = min(texture2D(uSky, uv).rgb * uSkyScale, vec3(24.0));
-  } else if (dir.y > 0.01) {
+  vec3 drawn = color;
+  if (uUseSky < 1.0 && dir.y > 0.01) {
     vec2 uv = dir.xz / (dir.y + 0.18) * 1.6 + vec2(uTime*0.012, uTime*0.004);
     float c = smoothstep(0.5 - 0.48 * uCloud, 0.78 - 0.3 * uCloud, clouds(uv));
     color = mix(color, uCloudColor, c * smoothstep(0.01, 0.22, dir.y) * 0.92);
@@ -351,10 +364,27 @@ void main(){
       float star = step(0.9965, hash(floor(dir.xz / (dir.y + 0.35) * 380.0)));
       color += vec3(star * uStars * (1.0 - c) * smoothstep(0.05, 0.3, dir.y));
     }
+    drawn = color;
+  }
+  if (uUseSky > 0.0 && dir.y > -0.02) {
+    // The captured sky, turned so its sun sits where the scene's sun is. Its sun is clipped, or
+    // one pixel would outshine everything in the light captured round the viewer.
+    float c = cos(uSkyTurn), s = sin(uSkyTurn);
+    vec3 d = vec3(c*dir.x - s*dir.z, max(dir.y, 0.0), s*dir.x + c*dir.z);
+    vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) * 0.31830989);
+    // Part way in the morning and evening, when the time of day is on the slider.
+    color = mix(drawn, min(texture2D(uSky, uv).rgb * uSkyScale, vec3(24.0)), uUseSky);
   }
   // At the horizon the sky melts into the haze the ground fades into, so there is no seam between
   // the far ground and the sky, from the street or from the air.
   color = mix(uFog, color, smoothstep(-0.015, 0.09, dir.y));
+  if (uUseView > 0.0) {
+    float c = cos(uSkyTurn), s = sin(uSkyTurn);
+    vec3 d = vec3(c*dir.x - s*dir.z, dir.y, s*dir.x + c*dir.z);
+    vec4 view = texture2D(uView, vec2(atan(d.z, d.x) * 0.15915494 + 0.5, 0.5 + asin(clamp(d.y, -1.0, 1.0)) * 0.31830989));
+    // Trees and grass are there in every weather, lit as brightly as the hour; the sky behind them changes.
+    color = mix(mix(color, view.rgb * 2.6, uUseSky * smoothstep(0.0, 0.1, dir.y)), view.rgb * uLand, smoothstep(0.45, 0.95, view.a));
+  }
   gl_FragColor = vec4(color, 1.0);
   #include <colorspace_fragment>
 }`;
@@ -449,7 +479,7 @@ function buildSky(time: { value: number }): THREE.Mesh {
     uTime: time,
     uSky: { value: null as THREE.Texture | null },
     uUseSky: { value: 0 },
-    uSkyTurn: { value: 0 },
+    uView: { value: null }, uUseView: { value: 0 }, uLand: { value: new THREE.Color(...LOOKS.sunny.horizon).multiplyScalar(LAND_LIGHT) }, uSkyTurn: { value: 0 },
     uSkyScale: { value: SKY_SCALE },
     uZenith: { value: new THREE.Vector3(...LOOKS.sunny.zenith) },
     uHorizon: { value: new THREE.Vector3(...LOOKS.sunny.horizon) },
@@ -467,7 +497,7 @@ function buildSky(time: { value: number }): THREE.Mesh {
   return sky;
 }
 
-function buildGarden(box: THREE.Box3, time: { value: number }, textureSize: number, owned: { dispose(): void }[]): THREE.Group {
+function buildGarden(box: THREE.Box3, time: { value: number }, textureSize: number, owned: { dispose(): void }[], viewed: boolean): THREE.Group {
   const garden = new THREE.Group();
   garden.name = 'realism-garden';
   const texture = new THREE.CanvasTexture(grassTexture(textureSize));
@@ -475,7 +505,20 @@ function buildGarden(box: THREE.Box3, time: { value: number }, textureSize: numb
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(120, 120);
   texture.anisotropy = 4;
-  const grass = new THREE.Mesh(new THREE.CircleGeometry(190, 48), new THREE.MeshStandardMaterial({ map: texture, roughness: 1 }));
+  // With a photographed garden all round, the ground near the house fades into the photo.
+  const span = box.getSize(new THREE.Vector3());
+  const near = Math.max(span.x, span.z) / 2 + 6;
+  const ground = viewed ? new THREE.RingGeometry(0.01, near + 12, 48, 12) : new THREE.CircleGeometry(190, 48);
+  const grass = new THREE.Mesh(ground, new THREE.MeshStandardMaterial({ map: texture, roughness: 1, ...(viewed ? { transparent: true, vertexColors: true } : {}) }));
+  grass.name = 'garden-grass';
+  if (viewed) {
+    const at = ground.getAttribute('position');
+    const colors = new Float32Array(at.count * 4).fill(1);
+    for (let i = 0; i < at.count; i++) colors[i * 4 + 3] = 1 - THREE.MathUtils.smoothstep(Math.hypot(at.getX(i), at.getY(i)), near, near + 12);
+    ground.setAttribute('color', new THREE.BufferAttribute(colors, 4));
+    const middle = box.getCenter(new THREE.Vector3());
+    grass.position.set(middle.x, 0, middle.z);
+  }
   grass.rotation.x = -Math.PI / 2;
   grass.position.y = box.min.y - 0.09;
   grass.receiveShadow = true;
@@ -487,6 +530,7 @@ function buildGarden(box: THREE.Box3, time: { value: number }, textureSize: numb
     new THREE.PlaneGeometry(size0.x + 2 * PAVING, size0.z + 2 * PAVING),
     new THREE.MeshStandardMaterial({ color: 0x9a968e, roughness: 0.85 }),
   );
+  paving.name = 'garden-paving';
   paving.rotation.x = -Math.PI / 2;
   const middle = box.getCenter(new THREE.Vector3());
   paving.position.set(middle.x, box.min.y - 0.08, middle.z);
@@ -530,6 +574,8 @@ function buildGarden(box: THREE.Box3, time: { value: number }, textureSize: numb
     crowns.setColorAt(i, color.setHSL(0.26 + random() * 0.06, 0.42, 0.13 + random() * 0.06));
   }
   garden.add(trunks, crowns);
+  // The photo has trees of its own.
+  if (viewed) trunks.visible = crowns.visible = false;
   const leaves = leafy(crowns, 9);
   if (leaves) {
     crownMaterial.color.setScalar(0.5);
@@ -608,6 +654,16 @@ function buildFan(owned: { dispose(): void }[]): { node: THREE.Group; blades: TH
 }
 
 /** Choose the sun's side from the windows, so that sunlight actually falls into the rooms. */
+function insidePolygon(x: number, y: number, polygon: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [ax, ay] = polygon[i]!;
+    const [bx, by] = polygon[j]!;
+    if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+  }
+  return inside;
+}
+
 function pickSunAzimuth(windows: THREE.Mesh[], center: THREE.Vector3): number {
   let best = 0.8;
   let bestScore = -1;
@@ -697,7 +753,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     const name = opts.scans?.materials[id];
     if (scan) {
       // The photo carries the colour; the material's own colour would darken it twice.
-      material.color.set(0xffffff);
+      if (!opts.scans!.sets[name!]!.tint) material.color.set(0xffffff);
       material.map = scan.map;
       material.normalMap = scan.normalMap;
       material.roughnessMap = scan.roughnessMap;
@@ -764,7 +820,10 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
   };
   const litWindows = { value: 0 };
   let leafSeed = 0;
+  /** F-258: the lamps of rooms written in code, and how strong each was made: dim by day like the home's own. */
+  const writtenLamps = new Map<THREE.Light, number>();
   const dressTree = (tree: THREE.Object3D) => tree.traverse((object) => {
+    if ((object as THREE.PointLight).isPointLight || (object as THREE.SpotLight).isSpotLight) writtenLamps.set(object as THREE.Light, (object as THREE.Light).intensity);
     const mesh = object as THREE.Mesh;
     // A street lamp of a written scene: where its light falls, after dark.
     const head = object.userData.lampHead as [number, number, number] | undefined;
@@ -824,9 +883,11 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
       material.userData.litWindows = true;
       withLitWindows(material, litWindows);
     }
-    if (surfaceFamily(id) || scanned(id)) worldUvs(mesh);
+    if (!material.userData.drawn && (surfaceFamily(id) || scanned(id))) worldUvs(mesh);
     if (dressed.has(material)) return;
     dressed.add(material);
+    // F-258: a material a room's own code made, with pictures of its own, is already dressed.
+    if (material.userData.finish || material.userData.drawn || (!id && (material.map || material.roughnessMap))) return;
     if (id === 'furn-shade') {
       material.emissive = new THREE.Color(0xffd9a0);
       material.emissiveIntensity = 0.7;
@@ -865,6 +926,8 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
   const shadowFocus = center.clone();
   let shadowExtent = radius * 1.15;
   let azimuthNow = sunAzimuth;
+  /** Where the sun stands for the hour shown; it creeps a little round this. */
+  let sunBase = sunAzimuth;
   let sunElevation = SUN_ELEVATION;
   const placeSun = (azimuth: number) => {
     azimuthNow = azimuth;
@@ -933,7 +996,47 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
       .sort((a, b) => a.d - b.d || a.i - b.i);
     lampLights.forEach((light, k) => {
       const spot = lampSpots[nearest[k]!.i]!;
-      light.position.set(spot.x, spot.y - 0.08, spot.z);
+      light.position.set(spot.x, spot.y - LAMP_BELOW, spot.z);
+    });
+  };
+  // F-257: daylight comes in at the windows and fades across the room. Captured light is the same everywhere in a
+  // room, so each large window of the viewer's room is a soft light of its own. The number is fixed, as for lamps.
+  const skylights: THREE.RectAreaLight[] = [];
+  const windowSpots: { at: THREE.Vector3; inward: THREE.Vector3; width: number; height: number; room: number }[] = [];
+  const roomOf = (x: number, y: number, z: number) => (opts.rooms ?? []).findIndex((r) => y > r.from - 0.1 && y < r.to && insidePolygon(x, z, r.polygon));
+  if (desktop && !site && opts.rooms) {
+    RectAreaLightUniformsLib.init();
+    for (const glass of windows) {
+      const bounds = (glass.geometry.boundingBox ??= (glass.geometry.computeBoundingBox(), glass.geometry.boundingBox!));
+      const at = bounds.getCenter(new THREE.Vector3()).applyMatrix4(glass.matrixWorld);
+      const normal = new THREE.Vector3(0, 0, 1).transformDirection(glass.matrixWorld);
+      for (const inward of [normal, normal.clone().negate()]) {
+        const inside = at.clone().addScaledVector(inward, 0.45);
+        const room = roomOf(inside.x, inside.y, inside.z);
+        if (room >= 0) windowSpots.push({ at: at.clone().addScaledVector(inward, 0.14), inward, width: bounds.max.x - bounds.min.x, height: bounds.max.y - bounds.min.y, room });
+      }
+    }
+    for (let i = 0; i < Math.min(WINDOW_LIGHTS, windowSpots.length); i++) {
+      const light = new THREE.RectAreaLight(0xffffff, 0, 1, 1);
+      skylights.push(light);
+      lights.add(light);
+    }
+  }
+  const placeSkylights = (camera: THREE.Camera) => {
+    if (skylights.length === 0) return;
+    const room = roomOf(camera.position.x, camera.position.y, camera.position.z);
+    // In a doorway the viewer is in no room: the light stays as it was.
+    if (room < 0) return;
+    const mine = windowSpots.filter((spot) => spot.room === room).sort((a, b) => b.width * b.height - a.width * a.height);
+    skylights.forEach((light, i) => {
+      const spot = mine[i];
+      light.intensity = spot ? WINDOW_POWER * look.bounce * look.bounce * (1 - 0.9 * Math.min(1, look.glow)) : 0;
+      if (!spot) return;
+      light.color.setRGB(...look.horizon);
+      light.width = spot.width;
+      light.height = spot.height;
+      light.position.copy(spot.at);
+      light.lookAt(spot.at.clone().add(spot.inward));
     });
   };
   const lastShadowCamera = new THREE.Vector3(Infinity, Infinity, Infinity);
@@ -1001,7 +1104,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
       // The panorama is stored as it is shown, so it is not brightened again.
       uniforms.uSkyScale!.value = 1;
       skyWasCaptured = true;
-      uniforms.uUseSky!.value = moodNow === 'sunny' || moodNow === 'summer' ? 1 : 0;
+      uniforms.uUseSky!.value = photoSky();
       // The scene's sun is placed to light the windows; turn the sky to match it.
       uniforms.uSkyTurn!.value = azimuthNow - SKY_SUN_AZIMUTH;
       owned.push(texture);
@@ -1036,6 +1139,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
   let probeEnvironment: THREE.WebGLCubeRenderTarget | null = null;
   const lastProbe = new THREE.Vector3(Infinity, Infinity, Infinity);
   let probeSettle = -1;
+  let relight = false;
   const captureLight = (at: THREE.Vector3) => {
     if (!pmrem || !probeTarget || !probeCamera) return;
     // Labels and dust belong to the viewer, not the room.
@@ -1077,10 +1181,37 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
       probeSettle = PROBE_SETTLE_SECONDS;
     } else if (probeSettle > 0) {
       probeSettle -= dt;
-      if (probeSettle <= 0) captureLight(lastProbe);
+      if (probeSettle <= 0) {
+        captureLight(lastProbe);
+        // Once more, so what bounces is the new light and not the old.
+        if (relight) probeSettle = PROBE_SETTLE_SECONDS;
+        relight = false;
+      }
     }
   };
-  const garden = buildGarden(box, time, textureSize, owned);
+  const viewed = Boolean(opts.viewUrl) && !site;
+  if (viewed) {
+    void new THREE.TextureLoader().loadAsync(opts.viewUrl!).then((texture) => {
+      texture.colorSpace = THREE.SRGBColorSpace;
+      // No smaller copies: they would show as a line where the picture's two ends meet.
+      texture.generateMipmaps = false;
+      texture.minFilter = THREE.LinearFilter;
+      const uniforms = (sky.material as THREE.ShaderMaterial).uniforms;
+      uniforms.uView!.value = texture;
+      uniforms.uUseView!.value = 1;
+      owned.push(texture);
+      lastProbe.set(Infinity, Infinity, Infinity);
+    }).catch(() => undefined);
+  }
+  const garden = buildGarden(box, time, textureSize, owned, viewed);
+  if (viewed) {
+    for (const [name, id] of [['garden-grass', 'lawn'], ['garden-paving', 'footpath-paving']] as const) {
+      const mesh = garden.getObjectByName(name) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+      if (!scanned(id)) continue;
+      worldUvs(mesh);
+      dress(mesh.material, id);
+    }
+  }
   // An area has its own ground, roads and trees. A garden sized to it would be a paved sheet a few
   // centimetres under all of it, which from afar a graphics card draws over everything else.
   if (site) garden.visible = false;
@@ -1113,6 +1244,8 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
 
   // F-176: weather and time of day.
   let moodNow: Mood = 'sunny';
+  let hourNow: number | null = null;
+  const photoSky = () => (hourNow !== null ? lookAt(LOOKS, moodNow, hourNow).photoSky : moodNow === 'sunny' || moodNow === 'summer' ? 1 : 0);
   let look = LOOKS.sunny;
   let clearHaze = (scene.fog as THREE.FogExp2).density;
   let skyWasCaptured = false;
@@ -1169,22 +1302,30 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     positions.needsUpdate = true;
     if (!rain) (fall.material as THREE.PointsMaterial).size = Math.max(0.09, span * 0.0025);
   };
-  const setMood = (mood: Mood) => {
+  let falling: MoodLook['fall'] = null;
+  /** F-257: by day the windows light a room and its lamps only warm it; after dark the lamps carry it. */
+  const lampShare = () => {
+    const dark = hourNow !== null ? look.glow : moodNow === 'night' ? 1 : moodNow === 'evening' ? 0.7 : look.fall ? 0.4 : 0;
+    return lite ? 1 + 0.6 * dark : DAY_LAMPS + (1.6 - DAY_LAMPS) * Math.min(1, dark);
+  };
+  const light = (next: MoodLook, swing: number) => {
     const uniforms = (sky.material as THREE.ShaderMaterial).uniforms;
-    moodNow = mood;
-    look = LOOKS[mood];
+    look = next;
+    sunBase = sunAzimuth + swing;
+    // How brightly the garden outside is lit, in the colour of the light.
+    uniforms.uLand!.value.setRGB(...look.horizon).multiplyScalar(LAND_LIGHT * look.bounce * look.bounce * (1 - 0.85 * Math.min(1, look.glow)));
     uniforms.uZenith!.value.set(...look.zenith);
     uniforms.uHorizon!.value.set(...look.horizon);
     uniforms.uCloud!.value = look.cloud;
     uniforms.uCloudColor!.value.set(...look.cloudColor);
     uniforms.uStars!.value = look.stars;
-    // The captured daylight sky is a clear day: other weather draws its own.
-    if (uniforms.uUseSky!.value > 0.5) skyWasCaptured = true;
-    uniforms.uUseSky!.value = skyWasCaptured && (mood === 'sunny' || mood === 'summer') ? 1 : 0;
+    // The captured daylight sky is a clear day: other weather and hours draw their own.
+    uniforms.uUseSky!.value = skyWasCaptured ? photoSky() : 0;
     sun.color.set(look.sun);
     sun.intensity = lite ? look.sunPower * 0.26 : look.sunPower;
     sunElevation = look.elevation;
-    placeSun(azimuthNow);
+    placeSun(sunBase);
+    if (skyWasCaptured) uniforms.uSkyTurn!.value = sunBase - SKY_SUN_AZIMUTH;
     hemisphere.color.set(look.sky);
     hemisphere.groundColor.set(look.ground);
     hemisphere.intensity = lite ? look.fill * 4.5 : look.fill;
@@ -1195,12 +1336,18 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     renderer.toneMappingExposure = look.exposure;
     // Windows light one by one, in `update`, seen from outside; a room's own window stays clear.
     for (const glass of glasses) glass.emissiveIntensity = 0;
-    lampLights.forEach((light, i) => (light.intensity = lampPower[i]! * (mood === 'night' ? 1.6 : mood === 'evening' ? 1.2 : 1)));
+    lampLights.forEach((light, i) => (light.intensity = lampPower[i]! * lampShare()));
+    if (opts.rooms?.length) for (const [lamp, power] of writtenLamps) lamp.intensity = power * lampShare();
     if (lampFittings) lampFittings.visible = lampFittings.visible || look.glow > 0.5;
     poolsOn = look.glow > 0.4;
     if (pools) pools.visible = poolsOn;
-    makeFall(look.fall);
+    if (look.fall !== falling) makeFall((falling = look.fall));
     renderer.shadowMap.needsUpdate = true;
+  };
+  const setMood = (mood: Mood) => {
+    moodNow = mood;
+    hourNow = null;
+    light(LOOKS[mood], 0);
     // Light the scene again from the new sky.
     lastProbe.set(Infinity, Infinity, Infinity);
   };
@@ -1208,33 +1355,17 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
   // Contact shading, which is what makes corners and furniture sit in a room. It is the first thing to go on a slow machine.
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   let composer: EffectComposer | null = null;
-  let aoPass: GTAOPass | null = null;
+  let aoPass: N8AOPass | null = null;
   let aoCamera: THREE.Camera | null = null;
   const buildComposer = (camera: THREE.Camera) => {
-    const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
-    // Contact shading is soft by nature, so a wide blur removes its grain without losing anything.
+    const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType });
     composer = new EffectComposer(renderer, target);
-    composer.addPass(new RenderPass(scene, camera));
-    aoPass = new GTAOPass(scene, camera, size.x, size.y);
-    aoPass.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.2, thickness: 1, scale: 1, samples: 16, distanceFallOff: 1, screenSpaceRadius: false });
-    aoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 3, normalPhi: 4, radius: 9, radiusExponent: 1, rings: 3, samples: 32 });
-    const hiddenFromShading: THREE.Object3D[] = [];
-    const pass = aoPass as unknown as { _overrideVisibility(): void; _restoreVisibility(): void };
-    pass._overrideVisibility = () => {
-      scene.traverse((object) => {
-        const candidate = object as THREE.Object3D & { isSprite?: boolean; isPoints?: boolean; isLine?: boolean; isLineSegments?: boolean };
-        // Cut-out leaves would be drawn whole, as dark squares, by contact shading.
-        const material = (object as THREE.Mesh).material as THREE.Material | undefined;
-        if (object.visible && (candidate.isSprite || candidate.isPoints || candidate.isLine || candidate.isLineSegments || object === sky || material?.transparent || (material?.alphaTest ?? 0) > 0)) {
-          object.visible = false;
-          hiddenFromShading.push(object);
-        }
-      });
-    };
-    pass._restoreVisibility = () => {
-      for (const object of hiddenFromShading) object.visible = true;
-      hiddenFromShading.length = 0;
-    };
+    // N8AO draws the scene itself and works its shading out from depth, so cut-out leaves and glass come out right.
+    aoPass = new N8AOPass(scene, camera, size.x, size.y);
+    aoPass.beautyRenderTarget.samples = 4;
+    Object.assign(aoPass.configuration, { aoRadius: 1, distanceFalloff: 0.7, intensity: 3.2, aoSamples: 16, denoiseSamples: 8, denoiseRadius: 10, denoiseIterations: 2, gammaCorrection: false });
+    // Light that reaches a corner has bounced off warm walls and floors, so its shade is warm too.
+    aoPass.configuration.color.set(0x1a120c);
     composer.addPass(aoPass);
     // A camera sees bright windows and lamps bleed a little into what is round them.
     composer.addPass(new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.12, 0.5, 1.6));
@@ -1253,11 +1384,24 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
   let glassOutside = false;
   let slowFrames = 0;
   let countedFrames = 0;
+  const setHour = (hour: number) => {
+    hourNow = Math.max(0, Math.min(24, hour));
+    const { look: next, swing } = lookAt(LOOKS, moodNow, hourNow);
+    light(next, swing);
+    // The light that bounces follows at once in strength, and is captured afresh when the slider rests: three
+    // captures at every step would make it stutter.
+    if (probeEnvironment) scene.environmentIntensity = CAPTURED_LIGHT * look.bounce;
+    if (Number.isFinite(lastProbe.x)) {
+      probeSettle = PROBE_SETTLE_SECONDS;
+      relight = true;
+    }
+  };
   renderer.shadowMap.needsUpdate = true;
 
   return {
     setMood,
     mood: () => moodNow,
+    setHour,
     haze(clearDay) {
       clearHaze = clearDay;
       if (scene.fog instanceof THREE.FogExp2) scene.fog.density = clearDay * look.haze;
@@ -1266,6 +1410,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
       time.value += dt;
       moveFall(camera);
       placeLamps(camera);
+      placeSkylights(camera);
       followLight(camera, dt);
       // The sky is drawn round the viewer, so it never ends however far out they stand.
       sky.position.copy(camera.position);
@@ -1290,7 +1435,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
       shadowClock += dt;
       if (!lite && !site && shadowClock >= SHADOW_REFRESH_SECONDS) {
         shadowClock = 0;
-        placeSun(sunAzimuth + Math.sin(time.value * 0.05) * 0.1);
+        placeSun(sunBase + Math.sin(time.value * 0.05) * 0.1);
         renderer.shadowMap.needsUpdate = true;
       }
       if (dust) {
@@ -1341,6 +1486,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     dress(tree) {
       const had = poolSpots.length;
       dressTree(tree);
+      if (opts.rooms?.length) for (const [lamp, power] of writtenLamps) lamp.intensity = power * lampShare();
       if (poolSpots.length !== had) placePools();
       renderer.shadowMap.needsUpdate = true;
       lastProbe.set(Infinity, Infinity, Infinity);

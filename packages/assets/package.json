@@ -24,6 +24,11 @@
       "types": "./dist/sounds.d.ts",
       "default": "./dist/sounds.js"
     },
+    "./real": {
+      "workspace-source": "./src/real.ts",
+      "types": "./dist/real.d.ts",
+      "default": "./dist/real.js"
+    },
     "./library": {
       "workspace-source": "./src/library.ts",
       "types": "./dist/library.d.ts",
@@ -34,7 +39,8 @@
     "dist",
     "scans",
     "sounds",
-    "library"
+    "library",
+    "real"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json"

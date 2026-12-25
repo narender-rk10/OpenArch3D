@@ -8,3 +8,6 @@ dist/
 .data/
 .tools/
 exports/
+
+# Third-party backends cloned by hand (see third_party/README.md)
+third_party/*/

@@ -39,15 +39,17 @@ pnpm studio              # http://127.0.0.1:3200
 
 This keeps data in `.data/` and needs no database server. Viewing and exporting work right away.
 
-Reading a new requirement needs a model. With Docker running, copy `.env.example` to `.env`, add a
-`GEMINI_API_KEY`, and run `docker compose up -d litellm`. Then set these in your shell before `pnpm studio`,
-because it does not read `.env` itself:
+Reading a new requirement needs an AI model. Every provider is reached through one program on your own
+machine, [LiteLLM](https://docs.litellm.ai):
 
 ```
-OPENARCH3D_LLM_BASE_URL=http://localhost:4000/v1
-OPENARCH3D_LLM_API_KEY=<your LITELLM_MASTER_KEY>
-OPENARCH3D_SIGNING_KEY=<any long random string, so file links survive a restart>
+cp .env.example .env     # add a signing key; the AI providers' keys are set in the studio, under Settings
+pnpm litellm:install     # once; needs uv (https://docs.astral.sh/uv), and about 700 MB of disk
+pnpm studio              # starts LiteLLM too; the models appear within a minute
 ```
+
+Each key you add turns on that provider, and the studio lists its models live, so new ones appear by
+themselves. No model is named in the code.
 
 To use a Postgres server, run `docker compose up -d postgres` and set `OPENARCH3D_DATABASE_URL`.
 
@@ -57,12 +59,10 @@ rest of the app still works, and those features say what is missing.
 
 ## Run the MCP server
 
-The router reaches a model through a [LiteLLM](https://docs.litellm.ai) proxy. Gemini is the default,
-and `deploy/litellm.config.yaml` is the only place that names it.
+The router reaches a model through the same LiteLLM. `pnpm studio` starts it; without the studio, run
+`pnpm litellm` in another window.
 
 ```
-cp .env.example .env     # add GEMINI_API_KEY, and a master key used for both key settings
-docker compose up -d     # start LiteLLM on localhost:4000
 pnpm mcp:smoke           # run a whole conversation against the real router
 pnpm mcp                 # serve MCP over stdio, for a local client
 pnpm mcp --http          # serve MCP at /mcp, which requires OPENARCH3D_API_TOKEN
@@ -84,15 +84,13 @@ To connect a local MCP client, run `pnpm mcp` from this folder as its command. T
 - `packages/compiler-3d`: scene, CSG cutouts, GLB, materials, colliders and furniture models (F-040 to F-045, F-146)
 - `packages/tour`: the first-person walkthrough (F-070 to F-077)
 - `apps/studio`: the web app: React UI in `web/`, Hono backend in `server/` (F-120, F-140)
-- `apps/world`: the endless open world at `/world` (F-183)
 - `packages/render-client`: render jobs, the Blender provider and preview verdicts (F-060, F-061, F-063)
 - `packages/cli`: the command line (F-110)
 - `packages/db`: Postgres schema, row-level security, accounts, projects and chat (F-141)
 - `packages/media`: headless Chrome for MP4 videos and templates, pictures, marketing PDFs and images (F-062, F-144, F-145)
-- `packages/mcp-router`: the 24 MCP tools, the agent loop, the LLM layer, signed links (F-081, F-090 to F-101, F-133, F-142, F-143), and the orchestrator's server side (F-194 to F-196)
+- `packages/mcp-router`: the MCP tools, the agent loop, the LLM layer, signed links (F-090 to F-101, F-133, F-142, F-143), and the orchestrator's server side (F-194 to F-196)
 - `packages/orchestrator`: one brief of any scope, from a room to a city, built part by part: router, planner, runner with a model-call budget, style bible, picture critic and stitcher (F-194 to F-196)
 - `packages/compiler-ifc`: the plan as an IFC4 BIM model for Revit, ArchiCAD and BlenderBIM
-- `deploy/`: the LiteLLM gateway config
 - `examples/`: the five fixtures every compiler is tested against (F-005)
 - `scripts/`: the fixture harness and the rename codemod (F-130)
 - `docs/decisions.md`: calls made where the build sheet was silent or contradictory

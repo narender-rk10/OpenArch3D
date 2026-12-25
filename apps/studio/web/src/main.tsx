@@ -1,12 +1,16 @@
 import { StrictMode, useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, ApiError, type Project, type Status } from './api.js';
+import { api, ApiError, type Project, type ProjectPart, type Status } from './api.js';
+import { shortTitle } from '@openarch3d/spec';
+import { readyParts, typeOf } from './catalog.js';
+import { PlacePicker } from './place-picker.js';
 import { useConfirm } from './confirm.js';
 import { Landing } from './landing.js';
 import { ProjectPage } from './project.js';
 import { BuyerPage, SharedPage } from './share.js';
 import { ThemeSwitch } from './theme-switch.js';
 import { ModelPicker } from './models.js';
+import { SettingsPage } from './settings.js';
 import { StartBox, type StartRequest } from './start.js';
 import './styles.css';
 import './studio-f197.css';
@@ -21,8 +25,9 @@ function usePath(): [string, (to: string) => void] {
     addEventListener('popstate', onPop);
     return () => removeEventListener('popstate', onPop);
   }, []);
-  const go = useCallback((to: string) => {
-    history.pushState(null, '', to);
+  const go = useCallback((to: string, replace = false) => {
+    if (replace) history.replaceState(null, '', to);
+    else history.pushState(null, '', to);
     setPath(to);
     scrollTo(0, 0);
   }, []);
@@ -43,7 +48,7 @@ export function Brand({ go }: { go: (to: string) => void }) {
         <rect width="32" height="32" rx="6" fill="var(--accent)" />
         <path d="M8 24V8h16v16M8 16h9m0-8v16" fill="none" stroke="var(--accent-ink)" strokeWidth="2.5" />
       </svg>
-      OpenArch3D
+      <span className="brand-name">OpenArch3D</span>
     </a>
   );
 }
@@ -124,6 +129,23 @@ function Home({ go, email, status, onSignOut }: { go: (to: string) => void; emai
     if (await confirm({ title: 'Sign out?', message: `You will need your password to sign in to ${email} again. Your projects stay saved.`, action: 'Sign out' })) onSignOut();
   };
 
+  const removeProject = async (project: Project) => {
+    const yes = await confirm({
+      title: 'Delete this project?',
+      message: `"${project.title}" and its chat will be deleted, and its share link will stop working. You cannot undo this.`,
+      action: 'Delete project',
+      danger: true,
+    });
+    if (!yes) return;
+    setError('');
+    try {
+      await api(`/projects/${project.id}`, undefined, 'DELETE');
+      setProjects((list) => list?.filter((p) => p.id !== project.id) ?? null);
+    } catch (failure) {
+      setError(`The project could not be deleted: ${(failure as Error).message}`);
+    }
+  };
+
   useEffect(() => {
     api<{ projects: Project[] }>('/projects')
       .then((result) => setProjects(result.projects))
@@ -131,30 +153,40 @@ function Home({ go, email, status, onSignOut }: { go: (to: string) => void; emai
   }, []);
 
   /** Make the project, then either build it part by part or talk it through in the chat first. */
-  const begin = async (brief: string, then: (project: Project) => Promise<void>) => {
+  const begin = async (brief: string, then: (project: Project) => Promise<void>, parts: ProjectPart[] = []) => {
     setBusy(true);
     setError('');
     try {
       localStorage.setItem('region', region);
-      const first = brief.split('\n')[0]!.trim();
-      const title = first.length > 70 ? `${first.slice(0, 67)}…` : first || 'New project';
-      const { project } = await api<{ project: Project }>('/projects', { title, region });
+      const named = parts.find((p) => p.name)?.name ?? (parts.length === 1 ? typeOf(parts[0]!.type)?.label : undefined);
+      // F-216: "2-bed apartment", not the first 70 characters of the brief.
+      const title = shortTitle(brief, named || 'New project');
+      const { project } = await api<{ project: Project }>('/projects', { title, region, types: parts });
       await then(project);
     } catch (failure) {
       setError((failure as Error).message);
       setBusy(false);
     }
   };
-  const build = (request: StartRequest) =>
-    begin(request.brief, async (project) => {
-      await api(`/projects/${project.id}/build`, request);
-      go(`/s/${project.id}/design`);
-    });
-  const talk = (brief: string) =>
+  const build = (request: StartRequest) => {
+    const parts = request.parts ?? [];
+    // Only planned types were chosen: keep the project and show what each will do, with nothing to build yet.
+    const nothingToBuild = parts.length > 0 && readyParts(parts).length === 0;
+    return begin(
+      nothingToBuild ? parts.map((p) => p.name ?? typeOf(p.type)?.label ?? '').join(', ') : request.brief,
+      async (project) => {
+        if (nothingToBuild) return go(`/s/${project.id}/map`);
+        await api(`/projects/${project.id}/build`, { ...request, parts: undefined });
+        go(`/s/${project.id}/design`);
+      },
+      parts,
+    );
+  };
+  const talk = (brief: string, parts: ProjectPart[] = []) =>
     begin(brief, async (project) => {
       sessionStorage.setItem(`pending:${project.id}`, brief);
       go(`/s/${project.id}/plan`);
-    });
+    }, parts);
 
   const regionLabel = (id: string) => status.regions.find((r) => r.id === id)?.label ?? id;
 
@@ -186,11 +218,11 @@ function Home({ go, email, status, onSignOut }: { go: (to: string) => void; emai
         <Brand go={go} />
         <span className="spacer" />
         <ModelPicker />
-        <a className="button quiet" href="/world/" title="An endless open world: a city with mountains and sea round it, to walk, fly, drive and build in. Open a project in it from its Tour tab.">
-          World
-        </a>
         <span className="muted small topbar-text topbar-email">{email}</span>
         <ThemeSwitch />
+        <button className="button quiet" onClick={() => go('/settings')}>
+          Settings
+        </button>
         <button className="button quiet" onClick={() => void signOut()}>
           Sign out
         </button>
@@ -202,22 +234,16 @@ function Home({ go, email, status, onSignOut }: { go: (to: string) => void; emai
         <p className="lede">Describe it in your words, add pictures you like, and it is laid out, designed part by part in that style, and ready as a plan, a 3D model, a walkthrough, a video and marketing.</p>
         {!status.llmConfigured && (
           <p className="notice" role="status" style={{ marginTop: 16 }}>
-            The AI assistant is not connected, so new requirements cannot be read yet. Set <code>OPENARCH3D_LLM_BASE_URL</code> and restart the server.
+            The AI assistant is not connected, so new requirements cannot be read yet. <a href="/settings">Add an AI provider’s key in Settings</a>.
           </p>
         )}
-        <StartBox busy={busy} onStart={(request) => void build(request)} secondary={{ label: 'Talk it through first', onClick: (brief) => void talk(brief) }} />
+        <StartBox busy={busy} onStart={(request) => void build(request)} secondary={{ label: 'Talk it through first', onClick: (brief, parts) => void talk(brief, parts) }} />
         <div className="composer-row region-row">
           <label className="muted small" htmlFor="region">
-            Region
+            Place
           </label>
-          <select id="region" className="plain" value={region} onChange={(e) => setRegion(e.target.value)}>
-            {status.regions.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.label} ({r.currency})
-              </option>
-            ))}
-          </select>
-          <span className="muted small">Sets units, rough costs and building rules.</span>
+          <PlacePicker value={region} label={regionLabel(region)} currency={status.regions.find((r) => r.id === region)?.currency ?? ''} onChange={setRegion} />
+          <span className="muted small">Any country or city. Sets its currency, units and building rules.</span>
         </div>
 
         <div className="section-row">
@@ -248,20 +274,27 @@ function Home({ go, email, status, onSignOut }: { go: (to: string) => void; emai
         {projects && projects.length > 0 && (
           <div className="project-grid">
             {projects.map((project) => (
-              <a
-                key={project.id}
-                className="project-card"
-                href={`/s/${project.id}/plan`}
-                onClick={(event) => {
-                  event.preventDefault();
-                  go(`/s/${project.id}/plan`);
-                }}
-              >
-                <strong>{project.title}</strong>
-                <span className="muted small">
-                  {regionLabel(project.region)} · {project.specId ? 'Plan ready' : 'No plan yet'} · {new Date(project.updatedAt).toLocaleDateString()}
-                </span>
-              </a>
+              <div key={project.id} className="project-item">
+                <a
+                  className="project-card"
+                  href={`/s/${project.id}/plan`}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    go(`/s/${project.id}/plan`);
+                  }}
+                >
+                  <strong>{project.title}</strong>
+                  <span className="muted small">
+                    {regionLabel(project.region)} · {project.specId ? 'Plan ready' : 'No plan yet'} · {new Date(project.updatedAt).toLocaleDateString()}
+                  </span>
+                </a>
+                {/* F-216: tidy the list without opening each project; asks first, as the project's own menu does. */}
+                <button type="button" className="icon-button project-delete" aria-label={`Delete ${project.title}`} title="Delete this project" onClick={() => void removeProject(project)}>
+                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                    <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </button>
+              </div>
             ))}
           </div>
         )}
@@ -270,11 +303,15 @@ function Home({ go, email, status, onSignOut }: { go: (to: string) => void; emai
   );
 }
 
+/** Steps that were taken out, and what an old link to one opens. */
+const MOVED: Record<string, string> = { interiors: '3d', prompts: 'map' };
+
 function App() {
   const [path, go] = usePath();
   const [email, setEmail] = useState<string | null | undefined>(undefined);
   const [status, setStatus] = useState<Status | null>(null);
 
+  const loadStatus = useCallback(() => void api<Status>('/status').then(setStatus).catch(() => undefined), []);
   useEffect(() => {
     api<Status>('/status').then(setStatus).catch(() => setStatus({ llmConfigured: false, regions: [] }));
     api<{ email: string }>('/me')
@@ -310,7 +347,22 @@ function App() {
   }
   else {
     const match = /^\/s\/([^/]+)(?:\/([^/]+))?/.exec(path);
-    page = match ? <ProjectPage key={match[1]} id={match[1]!} tab={match[2] ?? 'plan'} go={go} status={status} /> : <Home go={go} email={email} status={status} onSignOut={signOut} />;
+    const settings = (
+      <SettingsPage
+        onChanged={loadStatus}
+        header={
+          <header className="topbar">
+            <button className="button quiet back" onClick={() => go('/')} title="Back to your projects">
+              ←<span className="back-label"> Projects</span>
+            </button>
+            <Brand go={go} />
+            <span className="spacer" />
+            <ThemeSwitch />
+          </header>
+        }
+      />
+    );
+    page = path === '/settings' ? settings : match ? <ProjectPage key={match[1]} id={match[1]!} tab={MOVED[match[2] ?? ''] ?? match[2] ?? 'plan'} go={go} status={status} email={email} onSignOut={signOut} /> : <Home go={go} email={email} status={status} onSignOut={signOut} />;
   }
   return (
     <>

@@ -13,10 +13,13 @@ import {
   planStart,
   refine,
   routeBrief,
+  roomBrief,
   routeFromWords,
   runTasks,
+  servicesAsked,
   stitchSceneParts,
   type AskJson,
+  type Output,
   type Task,
 } from '../src/index.js';
 
@@ -51,6 +54,15 @@ describe('F-194 router', () => {
 });
 
 describe('F-194 planner', () => {
+  it('designs the building the person named inside, not only the largest (F-261)', () => {
+    const township = project('07-township');
+    const smallest = township.district!.parcels.filter((p) => !p.buildingId && p.massing).at(-1)!;
+    const area = { ...township, buildings: [], district: { ...township.district!, parcels: township.district!.parcels.map((p) => (p === smallest ? { ...p, name: 'Garden villas' } : p)) } } as ProjectSpec;
+    const route = { ...routeFromWords({ brief: 'A township', scope: 'township' }), fullDesign: 1, inside: ['villa'] };
+    const built = planDesign(route, area, planStart(route)).tasks.filter((t) => t.kind === 'building').map((t) => t.taskId);
+    expect(built).toEqual([`building-${smallest.parcelId}`]);
+  });
+
   it('plans a flat as a style bible, its structure, one interior per room type and its exterior', () => {
     const route = routeFromWords({ brief: '2 bedroom flat', scope: 'flat' });
     const spec = project('03-2br-90m2');
@@ -76,8 +88,44 @@ describe('F-194 planner', () => {
     expect(plan.tasks.filter((t) => t.kind === 'site').length).toBeLessThanOrEqual(8);
   });
 
+  it('hears wiring, plumbing and an area’s utilities in the words, and plans the utilities after the roads', () => {
+    expect(servicesAsked('Rewire my flat: new switchboards and sockets')).toEqual(['electrical']);
+    expect(servicesAsked('A township with sewers, storm water drains and streetlights')).toContain('utilities');
+    expect(servicesAsked('A 2BHK with a balcony')).toEqual([]);
+    const route = { ...routeFromWords({ brief: 'township with infrastructure', scope: 'township' }), outputs: ['plan', 'utilities'] as Output[] };
+    const plan = planDesign(route, project('07-township'), planStart(route));
+    const utilities = plan.tasks.find((t) => t.kind === 'utilities')!;
+    expect(utilities.deps).toEqual(['structure']);
+    expect(utilities.title).toMatch(/water, sewers, drains, power/);
+    // A flat has no area, so no utilities, even when asked.
+    const flat = { ...routeFromWords({ brief: 'flat', scope: 'flat' }), outputs: ['plan', 'utilities'] as Output[] };
+    expect(planDesign(flat, project('03-2br-90m2'), planStart(flat)).tasks.some((t) => t.kind === 'utilities')).toBe(false);
+  });
+
+  it('furnishes each room in code for a rich look, after the walls, and briefs it with its openings', () => {
+    expect(routeFromWords({ brief: 'A luxury 2BHK flat in Bandra' }).look).toBe('rich');
+    // F-258: every home's rooms are designed for its brief, not only a luxury one. F-261: a township's too, not a city's.
+    expect(routeFromWords({ brief: 'A 2BHK flat' }).look).toBe('rich');
+    expect(routeFromWords({ brief: 'A township of 40 plots', scope: 'township' }).look).toBe('rich');
+    expect(routeFromWords({ brief: 'A city of 40 blocks', scope: 'city' }).look).toBe('standard');
+    expect(routeFromWords({ brief: 'A 2BHK flat', look: 'standard' }).look).toBe('standard');
+    const route = { ...routeFromWords({ brief: 'flat', scope: 'flat', look: 'rich' }) };
+    const spec = project('03-2br-90m2');
+    const plan = planDesign(route, spec, planStart(route));
+    const rooms = plan.tasks.filter((t) => t.kind === 'room');
+    expect(rooms.map((t) => t.taskId).sort()).toEqual(spec.buildings[0]!.program.rooms.map((r) => `room-${r.roomId}`).sort());
+    expect(rooms.every((t) => t.deps.includes('structure'))).toBe(true);
+    const living = roomBrief(spec, spec.buildings[0]!.buildingId, 'living')!;
+    expect(living.ceilingY - living.floorY).toBeGreaterThan(2.4);
+    expect(living.openings.some((o) => o.kind === 'window')).toBe(true);
+    // Scene coordinates: north is -z, so the plan's rooms, north of the origin, have negative z.
+    expect(living.outline.every((p) => p[1] <= 0.01)).toBe(true);
+    const standard = planDesign({ ...route, look: 'standard' }, spec, planStart(route));
+    expect(standard.tasks.some((t) => t.kind === 'room')).toBe(false);
+  });
+
   it('designs what a real place from the map really has: its platforms and its parks, largest first', () => {
-    const route = { ...routeFromWords({ brief: 'Kalyan station area', scope: 'city' }), place: { name: 'Kalyan', lat: 19.235, lng: 73.13, size: 1500 } };
+    const route = routeFromWords({ brief: 'Kalyan station area', scope: 'city' });
     const square = (x: number, y: number, s: number): [number, number][] => [[x, y], [x + s, y], [x + s, y + s], [x, y + s]];
     const spec = {
       ...project('07-township'),

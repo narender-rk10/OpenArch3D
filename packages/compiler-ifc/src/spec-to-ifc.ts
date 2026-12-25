@@ -9,9 +9,22 @@ import type { BuildingSpec, Opening, RoomType, Wall } from '@openarch3d/spec';
 import { bool, cleanRing, DERIVED, enumValue, frameToLocal, IfcModel, identifier, int, label, signedArea, type IfcColor, type PlanFrame, type Vec2 } from './ifc-model.js';
 import type { StepRef } from './step.js';
 
+/** F-204: a run of pipe, cable or duct to write as segments, in plan metres with z up from the ground. */
+export interface IfcServiceRun {
+  levelId: string;
+  kind: 'pipe' | 'cable' | 'duct';
+  name: string;
+  /** Outside diameter, metres. */
+  diameter: number;
+  color: string;
+  path3: [number, number, number][];
+}
+
 export interface IfcExportOptions {
   /** The project's name, as IFC tools show it. */
   title?: string;
+  /** F-204: the building's services, as pipe, cable and duct segments in their storeys. */
+  services?: IfcServiceRun[];
   /** For the file header; fixed by default so the same plan always writes the same file. */
   timestamp?: string;
 }
@@ -20,7 +33,7 @@ export interface IfcExport {
   /** The .ifc file, as text. */
   text: string;
   /** How many of each kind of element it holds. */
-  counts: { storeys: number; walls: number; doors: number; windows: number; slabs: number; spaces: number };
+  counts: { storeys: number; walls: number; doors: number; windows: number; slabs: number; spaces: number; segments: number };
 }
 
 const SLAB_THICKNESS = 0.2;
@@ -54,7 +67,7 @@ function wallFrame(wall: Wall, z: number): PlanFrame & { length: number } {
 export function specToIfc(spec: BuildingSpec, layouts: readonly Layout2D[], options: IfcExportOptions = {}): IfcExport {
   const m = new IfcModel();
   const s = m.step;
-  const counts = { storeys: 0, walls: 0, doors: 0, windows: 0, slabs: 0, spaces: 0 };
+  const counts = { storeys: 0, walls: 0, doors: 0, windows: 0, slabs: 0, spaces: 0, segments: 0 };
   const title = options.title ?? (spec.metadata.brief.slice(0, 80) || spec.specId);
   const seed = `${spec.specId}:${spec.building?.buildingId ?? 'main'}`;
 
@@ -152,6 +165,23 @@ export function specToIfc(spec: BuildingSpec, layouts: readonly Layout2D[], opti
       counts.spaces++;
     }
     if (spaces.length > 0) m.rel('IFCRELAGGREGATES', `${seed}:storey-spaces:${id}`, storey, spaces);
+    // F-204: the services on this storey: each straight piece of a run a segment, in its colour.
+    (options.services ?? [])
+      .filter((r) => r.levelId === id)
+      .forEach((r, ri) => {
+        const rgb: [number, number, number] = [parseInt(r.color.slice(1, 3), 16) / 255, parseInt(r.color.slice(3, 5), 16) / 255, parseInt(r.color.slice(5, 7), 16) / 255];
+        for (let i = 1; i < r.path3.length; i++) {
+          const a = r.path3[i - 1]!;
+          const b = r.path3[i]!;
+          if (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) < 0.02) continue;
+          const { placement, length } = m.placementAlong(buildingPlacement, a, b);
+          const body = m.bodyRepresentation('SweptSolid', [m.extrusion(m.circleProfile(Math.max(0.004, r.diameter / 2)), 0, length, { rgb, opacity: 1 })]);
+          const type = r.kind === 'cable' ? 'IFCCABLESEGMENT' : r.kind === 'duct' ? 'IFCDUCTSEGMENT' : 'IFCPIPESEGMENT';
+          const kind = r.kind === 'cable' ? 'CABLESEGMENT' : 'RIGIDSEGMENT';
+          contained.push(s.add(type, m.guid(`${seed}:service:${id}:${ri}:${i}`), m.ownerHistory, r.name, null, null, placement, m.shape([body]), null, enumValue(kind)));
+          counts.segments++;
+        }
+      });
     if (contained.length > 0) m.rel('IFCRELCONTAINEDINSPATIALSTRUCTURE', `${seed}:storey-contents:${id}`, contained, storey);
   }
   if (storeys.length > 0) m.rel('IFCRELAGGREGATES', `${seed}:building-storeys`, building, storeys);

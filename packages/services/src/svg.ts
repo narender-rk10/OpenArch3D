@@ -3,23 +3,24 @@
  * in it moving along it (power out from the board, water out to the taps, waste down to the stack), the
  * points as symbols, and a legend. @deterministic
  */
-import { centroid, type Layout2D } from '@openarch3d/compiler-2d';
+import type { Layout2D } from '@openarch3d/compiler-2d';
 import { segmentLength, type Point } from '@openarch3d/spec';
-import type { Run, ServicesCalc } from './calc.js';
+import { isElectric, type Run, type ServicesCalc } from './calc.js';
 import { WATER_COLORS } from './kinds.js';
+import { roomLabelSpot } from './label.js';
 
-export type DrawSystem = 'electrical' | 'plumbing' | 'both';
+export type DrawSystem = 'electrical' | 'plumbing' | 'both' | 'extras';
 const PX = 42;
 const n = (v: number) => String(Math.round(v * 10) / 10);
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-const showRun = (run: Run, system: DrawSystem) => system === 'both' || (system === 'electrical' ? run.system === 'cable' : run.system !== 'cable');
+const showRun = (run: Run, system: DrawSystem) => system === 'both' || (system === 'extras' ? !!run.group : !run.group && (system === 'electrical' ? isElectric(run.system) : !isElectric(run.system)));
 
 /** The drawing of one level, as SVG. `animate` moves the flows (on screen); off for print. */
 export function servicesSvg(layout: Layout2D, calc: ServicesCalc, opts: { system: DrawSystem; title: string; animate?: boolean }): string {
   const levelId = layout.level.levelId;
   const runs = calc.runs.filter((r) => r.levelId === levelId && showRun(r, opts.system) && r.path.length >= 2);
-  const marks = calc.marks.filter((m) => m.levelId === levelId && (opts.system === 'both' || m.system === opts.system));
+  const marks = calc.marks.filter((m) => m.levelId === levelId && (opts.system === 'both' || (opts.system === 'extras' ? !!m.group : !m.group && m.system === opts.system)));
   const pts: Point[] = [...layout.wallPolys.flatMap((w) => w.polygon), ...marks.map((m) => m.at), ...runs.flatMap((r) => r.path)];
   if (!pts.length) pts.push([0, 0], [10, 10]);
   const minX = Math.min(...pts.map((p) => p[0])) - 1.2;
@@ -30,7 +31,7 @@ export function servicesSvg(layout: Layout2D, calc: ServicesCalc, opts: { system
   const planW = (maxX - minX) * PX;
   const planH = (maxY - minY) * PX;
   const W = Math.ceil(planW + legendW);
-  const H = Math.ceil(Math.max(planH + 70, 420));
+  const planBottom = Math.ceil(Math.max(planH + 70, 420));
   const X = (x: number) => (x - minX) * PX;
   const Y = (y: number) => 60 + (maxY - y) * PX;
   const P = (p: Point) => `${n(X(p[0]))},${n(Y(p[1]))}`;
@@ -51,10 +52,11 @@ export function servicesSvg(layout: Layout2D, calc: ServicesCalc, opts: { system
       return `<polygon class="${o.kind === 'door' ? 'gap' : 'glass'}" points="${[at(a, -h), at(b, -h), at(b, h), at(a, h)].map(P).join(' ')}"/>`;
     })
     .join('');
+  // F-216: each name where no symbol covers it, drawn over the runs with a white edge.
   const labels = layout.rooms
     .map((r) => {
-      const c = centroid(r.polygon);
-      return `<text class="rl" x="${n(X(c[0]))}" y="${n(Y(c[1]))}">${esc(r.label)}</text>`;
+      const c = roomLabelSpot(r.polygon, r.label, marks.map((m) => m.at), PX);
+      return `<text class="rl" x="${n(X(c[0]))}" y="${n(Y(c[1]) + 4)}">${esc(r.label)}</text>`;
     })
     .join('');
   const width = (r: Run) => (r.system === 'cable' ? 2 : r.system === 'drain' ? (r.size.endsWith('110') ? 5 : 3.6) : 2.6);
@@ -88,7 +90,7 @@ export function servicesSvg(layout: Layout2D, calc: ServicesCalc, opts: { system
     rows.push(`<text class="lh" x="${lx}" y="${ly}">${esc(text)}</text>`);
     ly += 20;
   };
-  if (opts.system !== 'plumbing' && calc.circuits.length) {
+  if ((opts.system === 'electrical' || opts.system === 'both') && calc.circuits.length) {
     head('Circuits');
     for (const c of calc.circuits.slice(0, 14)) line(c.color, `${c.circuit.name} · ${c.circuit.breaker.type} ${c.circuit.breaker.rating} A · ${c.circuit.cable} mm²`);
     if (calc.circuits.length > 14) {
@@ -98,7 +100,7 @@ export function servicesSvg(layout: Layout2D, calc: ServicesCalc, opts: { system
     rows.push(`<text class="lg" x="${lx}" y="${ly}">${calc.totals.points} points · ${(calc.totals.loadW / 1000).toFixed(1)} kW · ${calc.totals.cableM} m cable · ${calc.totals.boardSize}-way board</text>`);
     ly += 28;
   }
-  if (opts.system !== 'electrical' && calc.totals.fixtures) {
+  if ((opts.system === 'plumbing' || opts.system === 'both') && calc.totals.fixtures) {
     head('Pipes');
     line(WATER_COLORS.cold, 'Cold water (CPVC)');
     line(WATER_COLORS.hot, 'Hot water (CPVC)');
@@ -106,13 +108,22 @@ export function servicesSvg(layout: Layout2D, calc: ServicesCalc, opts: { system
     rows.push(`<text class="lg" x="${lx}" y="${ly}">${calc.totals.fixtures} fixtures · ${Math.round(calc.totals.coldM)} m cold · ${Math.round(calc.totals.hotM)} m hot · ${Math.round(calc.totals.drainM)} m drain</text>`);
     ly += 28;
   }
+  // F-203: the extra systems drawn, by their colour.
+  const groups = [...new Map(runs.filter((r) => r.group).map((r) => [r.color, r])).values()];
+  if (groups.length) {
+    head('Systems');
+    for (const r of groups.slice(0, 10)) line(r.color, r.size);
+    ly += 8;
+  }
   head('Symbols');
   const seen = new Map<string, string>();
   for (const m of marks) if (!seen.has(m.symbol)) seen.set(m.symbol, m.label.split(',')[0]!);
-  for (const [sym, label] of [...seen].slice(0, 16)) {
+  for (const [sym, label] of [...seen].slice(0, 24)) {
     rows.push(`<circle cx="${lx + 9}" cy="${ly - 4}" r="8.5" fill="#fff" stroke="#52606d" stroke-width="1.5"/><text class="sym" x="${lx + 9}" y="${ly - 1.4}">${esc(sym)}</text><text class="lg" x="${lx + 26}" y="${ly}">${esc(label)}</text>`);
     ly += 21;
   }
+  // The drawing is as tall as its plan or its legend, whichever is taller.
+  const H = Math.max(planBottom, ly + 50);
   const notes = `<text class="note" x="${lx}" y="${H - 34}">An indicative design, made from the plan.</text><text class="note" x="${lx}" y="${H - 18}">A licensed electrician and plumber check it before work.</text>`;
 
   const style = [
@@ -121,7 +132,7 @@ export function servicesSvg(layout: Layout2D, calc: ServicesCalc, opts: { system
     '.wall{fill:#9aa5b1}',
     '.gap{fill:#ffffff}',
     '.glass{fill:#d9e8f5}',
-    '.rl{fill:#9aa5b1;font:600 11px sans-serif;text-anchor:middle;letter-spacing:.02em}',
+    '.rl{fill:#3e4c59;font:600 11px sans-serif;text-anchor:middle;letter-spacing:.02em;paint-order:stroke;stroke:#ffffff;stroke-width:3px;stroke-linejoin:round}',
     '.run{fill:none;stroke-linejoin:round;stroke-linecap:round;opacity:.9}',
     '.run.drain{stroke-dasharray:7 4}',
     `.flow{fill:none;stroke:#ffffff;stroke-linecap:round;stroke-dasharray:1.5 13;opacity:.95${opts.animate === false ? '' : ';animation:flow .9s linear infinite'}}`,
@@ -141,8 +152,9 @@ export function servicesSvg(layout: Layout2D, calc: ServicesCalc, opts: { system
     `<rect class="bg" width="${W}" height="${H}"/>`,
     `<text class="title" x="16" y="28">${esc(opts.title)}</text>`,
     `<text class="sub" x="16" y="47">${esc(layout.level.name)} · north is up · moving dots show the flow</text>`,
-    `<g id="rooms">${rooms}</g><g id="walls">${wallEls}${gaps}</g><g id="labels">${labels}</g>`,
+    `<g id="rooms">${rooms}</g><g id="walls">${wallEls}${gaps}</g>`,
     `<g id="runs">${runEls}</g>`,
+    `<g id="labels">${labels}</g>`,
     `<g id="marks">${markEls}</g>`,
     `<g id="legend">${rows.join('')}${notes}</g>`,
     '</svg>',

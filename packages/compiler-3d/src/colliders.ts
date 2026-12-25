@@ -2,6 +2,8 @@ import { doorGeometry, type Polygon } from '@openarch3d/compiler-2d';
 import { segmentLength, type Point } from '@openarch3d/spec';
 import type { SceneGraph } from './scene.js';
 
+export { inShaft, STEP_REACH, stairHeights, type StairClimb } from './stair.js';
+
 /** A solid box in plan coordinates, turned by `angle` radians about its centre. */
 export interface ColliderBox {
   x: number;

@@ -28,8 +28,9 @@ const siteGlbUrl = siteBase64 ? URL.createObjectURL(new Blob([Uint8Array.from(at
 const blobUrl = (base64: string, type: string) => URL.createObjectURL(new Blob([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], { type }));
 const scanPayload = JSON.parse(document.getElementById('tour-scans')?.textContent ?? 'null') as {
   materials: Record<string, string>;
-  sets: Record<string, { size: number; color: string; normal: string; roughness: string }>;
+  sets: Record<string, { size: number; tint?: boolean; color: string; normal: string; roughness: string }>;
   sky: string;
+  view?: string;
 } | null;
 const scans = scanPayload
   ? {
@@ -39,6 +40,7 @@ const scans = scanPayload
       ),
     }
   : undefined;
+const viewUrl = scanPayload?.view ? blobUrl(scanPayload.view, 'image/webp') : undefined;
 const skyUrl = scanPayload ? blobUrl(scanPayload.sky, 'image/jpeg') : undefined;
 // F-174: squares of detail stay as text until the walker comes near one.
 const detailFiles = JSON.parse(document.getElementById('tour-detail')?.textContent ?? '[]') as { center: [number, number]; half: number; site?: boolean; glb: string }[];
@@ -83,18 +85,20 @@ try {
     ...(detail.length > 0 ? { detail } : {}),
     ...(scans ? { scans } : {}),
     ...(skyUrl ? { skyUrl } : {}),
+    ...(viewUrl ? { viewUrl } : {}),
     sounds,
     ...(sceneBuild ? { sceneBuild } : {}),
     // F-186: inside the web app the page round this frame hears the microphone; on its own, this page does.
     ...(window.parent !== window ? { voice: 'host' as const } : canListen() ? { voice: 'self' as const } : {}),
-    // F-180: inside the web app, the page round this frame can make a realistic picture of a view.
-    realLook: window.parent !== window && !buyer,
     viewOnly: buyer,
     mode: mode === 'guided' || mode === 'free' ? mode : payload.mode,
     seed: Number(query.get('seed') ?? 1),
     quality: quality === 'mobile' || quality === 'desktop' ? quality : 'auto',
     capture: query.has('capture'),
     fullLook: query.get('look') === 'full',
+    // F-262: the studio's services walk opens on the pipes and cables.
+    ...(query.get('services') === 'first' || query.get('services') === 'both' ? { services: query.get('services') as 'first' | 'both' } : {}),
+    dark: query.has('dark'),
     // F-190: a link opened on its own is the one sent to a buyer, so it opens on the welcome screen.
     welcome: (window.parent === window && !query.has('nowelcome')) || query.has('welcome') || buyer,
     onSpecPatch: (op) => {
@@ -122,10 +126,6 @@ try {
     reader.onload = () => window.parent.postMessage({ type: 'tour-photo', dataUrl: reader.result, label }, '*');
     reader.readAsDataURL(blob);
   });
-  // F-180: a view to make realistic goes to that page, and the picture comes back.
-  tour.on('real-look', (detail) => {
-    if (window.parent !== window) window.parent.postMessage({ type: 'tour-real-look', ...(detail as object) }, '*');
-  });
   // F-184: what a click found, for that page to offer: walk into a designed building, change or remove it.
   tour.on('pick', (detail) => {
     if (window.parent !== window) window.parent.postMessage({ type: 'tour-pick', ...(detail as object) }, '*');
@@ -137,10 +137,6 @@ try {
   // ...and that page's own Photo button asks this frame to take one.
   window.addEventListener('message', (event) => {
     if (event.source !== window.parent) return;
-    if (event.data?.type === 'tour-real-look-result') {
-      tour.showRealLook({ ...(typeof event.data.dataUrl === 'string' ? { dataUrl: event.data.dataUrl } : {}), ...(typeof event.data.error === 'string' ? { error: event.data.error } : {}) });
-      return;
-    }
     if (event.data?.type === 'tour-voice') {
       if (typeof event.data.text === 'string') tour.say(event.data.text.slice(0, 300));
       else tour.showVoice(typeof event.data.error === 'string' ? event.data.error.slice(0, 200) : 'Nothing was heard.');
@@ -159,9 +155,9 @@ try {
       const reply = tour.startShowing();
       if (reply) tour.showVoice(reply);
     }
+    if (event.data.command === 'services' && ['none', 'electrical', 'plumbing', 'both'].includes(event.data.show)) tour.showServices(event.data.show);
     if (event.data.command === 'stop-tour') tour.stopShowing();
     if (event.data.command === 'photo') void tour.shootPhoto();
-    if (event.data.command === 'real-look') tour.realLook();
   });
   tour.on('error', (error) => events.errors.push(String(error)));
   window.tour = tour;

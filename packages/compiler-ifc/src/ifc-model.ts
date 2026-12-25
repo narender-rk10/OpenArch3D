@@ -21,19 +21,12 @@ export interface PlanFrame {
   angle: number
 }
 
-export const IDENTITY_FRAME: PlanFrame = { origin: [0, 0, 0], angle: 0 }
-
 export function frameToLocal(frame: PlanFrame, point: Vec3): Vec3 {
   const dx = point[0] - frame.origin[0]
   const dy = point[1] - frame.origin[1]
   const c = Math.cos(frame.angle)
   const s = Math.sin(frame.angle)
   return [dx * c + dy * s, -dx * s + dy * c, point[2] - frame.origin[2]]
-}
-
-/** `child` expressed relative to `parent` (both in the same parent space). */
-export function relativeFrame(parent: PlanFrame, child: PlanFrame): PlanFrame {
-  return { origin: frameToLocal(parent, child.origin), angle: child.angle - parent.angle }
 }
 
 export function signedArea(points: readonly Vec2[]): number {
@@ -120,6 +113,20 @@ export class IfcModel {
       identityRotation ? null : this.direction([0, 0, 1]),
       identityRotation ? null : this.direction([Math.cos(frame.angle), Math.sin(frame.angle), 0]),
     )
+  }
+
+  /** F-204: a placement at `from` whose local z runs to `to`, for a pipe or cable straight between them. */
+  placementAlong(relativeTo: StepRef | null, from: Vec3, to: Vec3): { placement: StepRef; length: number } {
+    const d: Vec3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]]
+    const length = Math.hypot(d[0], d[1], d[2])
+    const z: Vec3 = [d[0] / length, d[1] / length, d[2] / length]
+    // Any direction square to z will do for x: take the world x or y, whichever is less along z.
+    const ref: Vec3 = Math.abs(z[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]
+    const dot = ref[0] * z[0] + ref[1] * z[1] + ref[2] * z[2]
+    const xRaw: Vec3 = [ref[0] - dot * z[0], ref[1] - dot * z[1], ref[2] - dot * z[2]]
+    const xl = Math.hypot(xRaw[0], xRaw[1], xRaw[2])
+    const axis = this.step.add('IFCAXIS2PLACEMENT3D', this.point3(from), this.direction(z), this.direction([xRaw[0] / xl, xRaw[1] / xl, xRaw[2] / xl]))
+    return { placement: this.step.add('IFCLOCALPLACEMENT', relativeTo, axis), length }
   }
 
   localPlacement(relativeTo: StepRef | null, frame: PlanFrame): StepRef {

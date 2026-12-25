@@ -16,18 +16,18 @@ export interface SolvedDistrict {
   assumptions: string[];
 }
 
-/** A typical plot of each use, in square metres, for sizing a district the brief gave no area for. */
-const PLOT_AREA: Record<Zone, number> = {
-  residential: 14000,
-  commercial: 12000,
-  office: 13000,
-  mixed: 13000,
-  school: 9000,
-  civic: 8000,
-  industrial: 20000,
-  park: 12000,
-  parking: 6000,
-};
+/** F-261: the ground one building of each use covers, in square metres, for a district the brief gave no area for. */
+const BUILDING_AREA: Record<Exclude<Zone, 'park'>, number> = { residential: 750, commercial: 1100, office: 1000, mixed: 900, school: 1200, civic: 700, industrial: 2500, parking: 1800 };
+/** A house of up to three floors, not a tower. */
+const HOUSE_AREA = 220;
+const HOUSE_FLOORS = 3;
+const PARK_AREA = 5000;
+/** The share of a plot left inside its setback, for sizing before the grid is known. */
+const INSIDE_SETBACK = 0.65;
+const SMALLEST_PLOT = 1200;
+const SMALLEST_LAND = 9000;
+const buildingArea = (item: { zone: Zone; floors?: number }) => (item.zone === 'park' ? 0 : item.zone === 'residential' && item.floors !== undefined && item.floors <= HOUSE_FLOORS ? HOUSE_AREA : BUILDING_AREA[item.zone]);
+const plotArea = (item: { zone: Zone; floors?: number }) => (item.zone === 'park' ? PARK_AREA : Math.max(SMALLEST_PLOT, buildingArea(item) / MASSING[item.zone].coverage / INSIDE_SETBACK));
 /** Storeys and plot coverage when the brief gives none. */
 const MASSING: Record<Exclude<Zone, 'park'>, { floors: number; coverage: number }> = {
   residential: { floors: 14, coverage: 0.3 },
@@ -43,6 +43,11 @@ const MASSING: Record<Exclude<Zone, 'park'>, { floors: number; coverage: number 
 const ROAD_SHARE = 0.22;
 const AVENUE = { width: 30, lanes: 6 };
 const STREET = { width: 18, lanes: 2 };
+/** F-261: a small township's main road and lanes. A metro still needs the wide avenue over it. */
+const SMALL_AVENUE = { width: 18, lanes: 2 };
+const SMALL_STREET = { width: 12, lanes: 2 };
+/** Up to this many plots is a small township. */
+const SMALL = 16;
 /** A railway along the north edge keeps this strip: its corridor, and a little more. */
 const RAIL_STRIP = 12;
 /** One storey, for FSI. Matches the massing default in the compilers. */
@@ -98,11 +103,17 @@ export function solveDistrict(program: DistrictProgram): SolvedDistrict {
     Array.from({ length: Math.max(1, Math.min(20, Math.round(use.count))) }, (_, i) => ({ ...use, label: use.count > 1 ? `${use.name} ${i + 1}` : use.name })),
   );
   if (items.length === 0) throw new Error('A district needs at least one use.');
-  const demand = items.reduce((sum, item) => sum + PLOT_AREA[item.zone], 0);
+  const demand = items.reduce((sum, item) => sum + plotArea(item), 0);
+  /** Sized to what is built, not to land the brief names. */
+  const compact = !program.areaHectares;
+  const small = compact && items.length <= SMALL && (program.metro ?? 'none') === 'none';
+  const avenueSize = small ? SMALL_AVENUE : AVENUE;
+  const streetSize = small ? SMALL_STREET : STREET;
   let area = (program.areaHectares ?? 0) * 10000;
   if (!area) {
-    area = Math.round(demand / (1 - ROAD_SHARE) / 1000) * 1000;
-    assumptions.push(`assumed ${(area / 10000).toFixed(1)} ha of land, from typical plot sizes, because the brief gave no area`);
+    // One or two plots still need the main road, and the two rows either side of it.
+    area = Math.max(SMALLEST_LAND, Math.round(demand / (1 - ROAD_SHARE) / 1000) * 1000);
+    assumptions.push(`assumed ${(area / 10000).toFixed(1)} ha of land, from the size of its buildings, because the brief gave no area`);
   }
   // A grid of blocks as near square as the land allows, with a block for every use.
   const width = Math.round(Math.sqrt((area * 4) / 3));
@@ -117,8 +128,8 @@ export function solveDistrict(program: DistrictProgram): SolvedDistrict {
   let best = Infinity;
   for (let r = 2; r <= Math.max(2, n); r++) {
     const c = Math.max(1, Math.ceil(n / r));
-    const bw = (width - (c - 1) * STREET.width) / c;
-    const bh = (top - AVENUE.width - (r - 2) * STREET.width) / r;
+    const bw = (width - (c - 1) * streetSize.width) / c;
+    const bh = (top - avenueSize.width - (r - 2) * streetSize.width) / r;
     if (bw <= 0 || bh <= 0) continue;
     const score = (c * r - n) * 1.5 + Math.abs(Math.log(bw / bh));
     if (score < best - 1e-9) {
@@ -129,8 +140,8 @@ export function solveDistrict(program: DistrictProgram): SolvedDistrict {
   }
   // The avenue runs east-west between the middle rows; the other rows are split by streets.
   const avenueAfter = rows >= 2 ? Math.floor(rows / 2) - 1 : -1;
-  const gaps = Array.from({ length: rows - 1 }, (_, i) => (i === avenueAfter ? AVENUE.width : STREET.width));
-  const blockW = (width - (cols - 1) * STREET.width) / cols;
+  const gaps = Array.from({ length: rows - 1 }, (_, i) => (i === avenueAfter ? avenueSize.width : streetSize.width));
+  const blockW = (width - (cols - 1) * streetSize.width) / cols;
   const blockH = (top - gaps.reduce((s, g) => s + g, 0)) / rows;
   if (blockW < 30 || blockH < 30) {
     throw new Error(`${(area / 10000).toFixed(1)} ha is too small for ${n} plots with roads between them.`);
@@ -152,18 +163,18 @@ export function solveDistrict(program: DistrictProgram): SolvedDistrict {
         kind: avenue ? 'avenue' : 'street',
         centerline: [[0, centre], [width, centre]],
         width: gap,
-        lanes: avenue ? AVENUE.lanes : STREET.lanes,
+        lanes: avenue ? avenueSize.lanes : streetSize.lanes,
       });
       y += gap;
     }
   }
   const colX: number[] = [];
   for (let c = 0; c < cols; c++) {
-    colX.push(c * (blockW + STREET.width));
+    colX.push(c * (blockW + streetSize.width));
     if (c < cols - 1) {
-      const centre = round(colX[c]! + blockW + STREET.width / 2);
+      const centre = round(colX[c]! + blockW + streetSize.width / 2);
       const name = cols === 2 ? 'Main Street' : cols === 3 ? ['West Street', 'East Street'][c]! : `Street ${c + 1}`;
-      roads.push({ roadId: `street-${String.fromCharCode(97 + c)}`, name, kind: 'street', centerline: [[centre, 0], [centre, round(top)]], width: STREET.width, lanes: STREET.lanes });
+      roads.push({ roadId: `street-${String.fromCharCode(97 + c)}`, name, kind: 'street', centerline: [[centre, 0], [centre, round(top)]], width: streetSize.width, lanes: streetSize.lanes });
     }
   }
 
@@ -193,9 +204,11 @@ export function solveDistrict(program: DistrictProgram): SolvedDistrict {
     }
     const defaults = MASSING[item.zone];
     let floors = Math.max(1, Math.min(MAX_FLOORS, Math.round(item.floors ?? defaults.floors)));
-    const coverage = Math.max(0.1, Math.min(0.8, item.coverage ?? (floors >= 18 ? 0.2 : defaults.coverage)));
     const setback = Math.max(4, Math.min(12, Math.round(floors * 0.4)));
     const buildable = Math.max(0, blockW - 2 * setback) * Math.max(0, blockH - 2 * setback);
+    // One building on its plot, at the size such a building is: not a slab as wide as the block.
+    const usual = compact && buildable > 0 ? buildingArea({ ...item, floors }) / buildable : floors >= 18 ? 0.2 : defaults.coverage;
+    const coverage = Math.max(compact ? 0.05 : 0.1, Math.min(0.8, item.coverage ?? usual));
     if (program.maxFsi) {
       const fsi = (buildable * coverage * floors) / (blockW * blockH);
       if (fsi > program.maxFsi) {

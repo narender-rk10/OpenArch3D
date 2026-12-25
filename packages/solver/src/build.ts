@@ -22,6 +22,9 @@ interface BuildOptions {
   doorWidthFor: (room: RoomProgram) => number;
 }
 
+/** A room's own door. A room called "entry" must not take the front door's id, `door-entry`. */
+const roomDoor = (roomId: string) => (roomId === 'entry' ? 'door-entry-room' : `door-${roomId}`);
+
 /** Turn a planned arrangement into the walls and openings a compiler reads. @deterministic */
 export function buildLevel(plan: LevelPlan, opts: BuildOptions): Level {
   const { frame, spine, south, north } = plan;
@@ -72,10 +75,10 @@ export function buildLevel(plan: LevelPlan, opts: BuildOptions): Level {
 
   // Every room in a row opens onto the spine. Doors swing into the room, so the spine stays clear.
   for (const cell of south) {
-    door(`door-${cell.room.roomId}`, 'spine-south', cell.x0 + DOOR_INSET, doorWidthFor(cell.room), 'out-left');
+    door(roomDoor(cell.room.roomId), 'spine-south', cell.x0 + DOOR_INSET, doorWidthFor(cell.room), 'out-left');
   }
   for (const cell of north) {
-    door(`door-${cell.room.roomId}`, 'spine-north', cell.x0 + DOOR_INSET, doorWidthFor(cell.room), 'in-left');
+    door(roomDoor(cell.room.roomId), 'spine-north', cell.x0 + DOOR_INSET, doorWidthFor(cell.room), 'in-left');
   }
 
   // A bedroom with an adjacent bathroom it asked for also gets a direct door: the en-suite.

@@ -1,0 +1,374 @@
+{
+ "version": "2.0",
+ "specId": "01M8ZZR1K0PXGQ89RJYVEWN7CT",
+ "units": "metric",
+ "site": {
+  "width": 7,
+  "depth": 15,
+  "setbacks": {
+   "n": 1,
+   "s": 1,
+   "e": 1,
+   "w": 1
+  },
+  "orientation": 0
+ },
+ "constraints": {},
+ "metadata": {
+  "brief": "Single-floor hotel room with an attached bathroom, approximately 4 m x 8 m overall. Includes an entry lobby with a wardrobe, minibar console, and marble-topped luggage bench; an attached bathroom off the entry containing a built-in bathtub, glass-enclosed walk-in shower, wall-hung toilet, and single vessel-sink vanity; and a main bedroom zone with a king bed and quilted headboard panel on one long wall, a recessed TV feature wall opposite the bed, a writing desk with swivel chair, a corner lounge chair, and a recessed window bay at the far end with a built-in window seat, round coffee table, and full-height curtains.",
+  "assumptions": [
+   "Used the stated overall room dimensions (4 m x 8 m, 32 m\u00c2\u00b2) as the footprint in site.",
+   "Estimated individual room areas from the 4 m x 8 m overall dimensions and the interior photographs: Main Bedroom ~20 m\u00c2\u00b2 (approx. 4.0 m x 5.0 m), Attached Bathroom ~7 m\u00c2\u00b2 (approx. 2.4 m x 2.9 m to fit built-in tub, walk-in shower, wall-hung toilet, and single-sink vanity), and Entry Lobby ~5 m\u00c2\u00b2 (approx. 1.6 m x 3.0 m for wardrobe, minibar console, and luggage bench).",
+   "Kept the king bed area, TV wall, writing desk, corner lounge chair, and recessed window bay with built-in seat as one unified bedroom room matching the photographs.",
+   "Modeled the entry lobby as open directly into the main bedroom (no dividing wall or door), with the enclosed bathroom accessed off the entry lobby and sharing a wall with the bedroom.",
+   "Omitted traces because the attached images are interior photographs rather than a dimensioned floor plan or sketch.",
+   "Placed all rooms on level 0 and left compass orientation, setbacks, and code constraints unset since none were specified.",
+   "assumed a 7 \u00c3\u2014 15 m site: the 4 \u00c3\u2014 8 m given was the building's own size, and walls and a margin need more",
+   "Entry Lobby is open to bedroom, with no wall between them"
+  ],
+  "unresolved": [
+   "area not specified"
+  ]
+ },
+ "buildings": [
+  {
+   "buildingId": "main",
+   "name": "Home",
+   "use": "residential",
+   "origin": [
+    0,
+    0
+   ],
+   "levels": [
+    {
+     "levelId": "ground",
+     "name": "Ground",
+     "elevation": 0,
+     "height": 2.7,
+     "walls": [
+      {
+       "wallId": "wall-south",
+       "start": [
+        0,
+        0
+       ],
+       "end": [
+        3.75,
+        0
+       ],
+       "thickness": 0.2,
+       "height": 2.7,
+       "type": "exterior"
+      },
+      {
+       "wallId": "wall-east",
+       "start": [
+        3.75,
+        0
+       ],
+       "end": [
+        3.75,
+        9.8
+       ],
+       "thickness": 0.2,
+       "height": 2.7,
+       "type": "exterior"
+      },
+      {
+       "wallId": "wall-north",
+       "start": [
+        3.75,
+        9.8
+       ],
+       "end": [
+        0,
+        9.8
+       ],
+       "thickness": 0.2,
+       "height": 2.7,
+       "type": "exterior"
+      },
+      {
+       "wallId": "wall-west",
+       "start": [
+        0,
+        9.8
+       ],
+       "end": [
+        0,
+        0
+       ],
+       "thickness": 0.2,
+       "height": 2.7,
+       "type": "exterior"
+      },
+      {
+       "wallId": "wall-spine-south",
+       "start": [
+        0,
+        2.3000000000000003
+       ],
+       "end": [
+        3.75,
+        2.3000000000000003
+       ],
+       "thickness": 0.1,
+       "height": 2.7,
+       "type": "interior"
+      }
+     ],
+     "rooms": [],
+     "openings": [
+      {
+       "openingId": "door-bathroom",
+       "kind": "door",
+       "wallId": "wall-spine-south",
+       "offset": 0.3,
+       "width": 0.8,
+       "height": 2.1,
+       "swing": "out-left"
+      },
+      {
+       "openingId": "door-entry",
+       "kind": "door",
+       "wallId": "wall-west",
+       "offset": 3.275,
+       "width": 0.95,
+       "height": 2.1,
+       "swing": "in-left"
+      },
+      {
+       "openingId": "win-bathroom",
+       "kind": "window",
+       "wallId": "wall-south",
+       "offset": 1.575,
+       "width": 0.6,
+       "height": 1.4,
+       "sillHeight": 0.9
+      },
+      {
+       "openingId": "win-bedroom",
+       "kind": "window",
+       "wallId": "wall-east",
+       "offset": 5.15,
+       "width": 1.8,
+       "height": 1.4,
+       "sillHeight": 0.9
+      }
+     ]
+    }
+   ],
+   "program": {
+    "rooms": [
+     {
+      "roomId": "bathroom",
+      "label": "Attached Bathroom",
+      "type": "bathroom",
+      "levelId": "ground",
+      "minArea": 6,
+      "targetArea": 7,
+      "adjacency": [
+       {
+        "to": "bedroom",
+        "strength": "require"
+       }
+      ],
+      "anchor": [
+       1.875,
+       1.15
+      ],
+      "finishes": {
+       "floor": "porcelain-tile",
+       "ceiling": "paint-moisture"
+      }
+     },
+     {
+      "roomId": "bedroom",
+      "label": "Main Bedroom + Entry Lobby",
+      "type": "bedroom",
+      "levelId": "ground",
+      "minArea": 22,
+      "targetArea": 25,
+      "adjacency": [
+       {
+        "to": "bathroom",
+        "strength": "require"
+       }
+      ],
+      "anchor": [
+       1.875,
+       6.05
+      ],
+      "includes": [
+       "entry"
+      ],
+      "finishes": {
+       "floor": "oak-floor",
+       "ceiling": "paint-white"
+      }
+     }
+    ]
+   },
+   "units": [
+    {
+     "unitId": "unit-1",
+     "name": "Home",
+     "kind": "home",
+     "roomIds": [
+      "bathroom",
+      "bedroom"
+     ]
+    }
+   ],
+   "decor": {
+    "wallColors": {
+     "wall-south": {
+      "a": "#C8B092",
+      "b": "#C8B092"
+     },
+     "wall-east": {
+      "a": "#C8B092",
+      "b": "#D6CDC8"
+     },
+     "wall-north": {
+      "a": "#C8B092",
+      "b": "#D6CDC8"
+     },
+     "wall-west": {
+      "a": "#C8B092",
+      "b": "#D6CDC8"
+     },
+     "wall-spine-south": {
+      "a": "#C8B092",
+      "b": "#D6CDC8"
+     }
+    }
+   }
+  }
+ ],
+ "design": {
+  "scope": "room",
+  "title": "King Hotel Room",
+  "style": "Contemporary upscale hotel interior pairing warm beige marble bathroom surfaces, dark espresso wood flooring and trim, and soft cream-taupe textured walls. Accent details include dark-framed grey diamond-quilted panels behind the bed and TV, mustard-gold curtains, crisp white bedding, and warm recessed lighting.",
+  "outputs": [
+   "plan",
+   "3d",
+   "tour",
+   "video",
+   "marketing"
+  ],
+  "bible": {
+   "summary": "An upscale contemporary hotel suite balancing tactile softness with crisp architectural framing, pairing warm beige marble in the bathroom with dark espresso wood floors and soft cream-taupe textured walls in the bedroom. Tailored grey diamond-quilted panels behind the bed and TV, rich mustard-gold curtains, and warm recessed lighting create a calm, refined business-luxury atmosphere.",
+   "palette": [
+    "#F5F4F0",
+    "#D6CDC8",
+    "#C8B092",
+    "#8C8B87",
+    "#9A7B2C",
+    "#5A7478",
+    "#3D2B20",
+    "#211A16"
+   ],
+   "materials": [
+    "Polished warm beige marble wall and floor slabs in the bathroom",
+    "Veined travertine marble floating vanity counter and luggage bench top",
+    "Dark espresso hardwood plank flooring, baseboards, and crisp trim",
+    "Soft cream-taupe woven textured vinyl wallcovering on bedroom walls",
+    "Diamond-quilted medium-grey fabric panels framed in dark espresso wood",
+    "Frameless clear tempered glass shower enclosure and large wall mirrors",
+    "Polished chrome bathroom fixtures, shower hinges, and towel hardware",
+    "Heavy mustard-gold pleated drapery and crisp white cotton bedding",
+    "Dark brown leather swivel upholstery and light grey woven seat cushions",
+    "Glossy white ceramic vessel sink, drop-in bathtub, and toilet"
+   ],
+   "windows": "Recessed full-width bay alcove fitted with a built-in upholstered window seat, dressed with floor-to-sill mustard-gold pleated blackout curtains and sheer under-curtains.",
+   "roofs": "Interior flat matte-white gypsum ceiling featuring a dropped rectangular floating bulkhead centered over the king bed with clean squared edges and recessed downlights.",
+   "era": "2010s-2020s contemporary upscale international business hotel interior.",
+   "furniture": "Low king platform bed with crisp white linens and grey upholstered headboard, built-in grey window banquette with teal cushions and round dark table, tapered-leg espresso desk with brown leather swivel chair, pale yellow armchair, marble-topped luggage bench, and floating marble vanity.",
+   "light": "Warm 2700K-3000K recessed ceiling downlights grazing the textured walls and marble, paired with a geometric-base cream-shaded desk lamp, backlit vanity mirror, and soft filtered daylight."
+  },
+  "references": [
+   "org/o/01M8ZZR1K0PXGQ89RJYVEWN7CT/e1a724984ec596ca-reference-design-1.jpg",
+   "org/o/01M8ZZR1K0PXGQ89RJYVEWN7CT/5be020f582f1b7d3-reference-design-2.jpg",
+   "org/o/01M8ZZR1K0PXGQ89RJYVEWN7CT/b3fe3192b0043e08-reference-design-3.jpg",
+   "org/o/01M8ZZR1K0PXGQ89RJYVEWN7CT/e418a5ad583a3be5-reference-design-4.jpg"
+  ],
+  "parts": [
+   {
+    "partId": "exterior-main",
+    "kind": "exterior",
+    "title": "Exterior of Home",
+    "key": "2df8c6a667c81f37",
+    "version": 1,
+    "value": {
+     "facade": "#C8B092",
+     "trim": "#3D2B20",
+     "notes": "Warm beige travertine-toned stone facade paired with crisp dark espresso architectural window frames and trim, echoing the hotel suite's polished beige marble, dark wood framing, and refined contemporary business-luxury palette."
+    },
+    "notes": [],
+    "model": "gemini-4-neon",
+    "madeAt": "2026-12-04T07:37:21.715Z",
+    "history": []
+   },
+   {
+    "partId": "interior-bathroom",
+    "kind": "interior",
+    "title": "Interior: Bathrooms",
+    "key": "0c306ae587e36767",
+    "version": 1,
+    "value": {
+     "wall": "#C8B092",
+     "floor": "porcelain-tile",
+     "ceiling": "paint-moisture",
+     "furniture": "A floating veined travertine vanity with a dark espresso lower shelf and white ceramic vessel sink sits beneath a dark-framed backlit mirror, paired with a marble-decked drop-in white bathtub along one wall, a white toilet beside the vanity, and a frameless glass shower enclosure opposite.",
+     "mood": "Calm, spa-like contemporary luxury pairing warm polished beige marble with crisp dark espresso framing, polished chrome fixtures, and soft warm lighting."
+    },
+    "notes": [],
+    "model": "gemini-4-neon",
+    "madeAt": "2026-12-04T07:37:21.715Z",
+    "history": []
+   },
+   {
+    "partId": "interior-bedroom",
+    "kind": "interior",
+    "title": "Interior: Bedrooms",
+    "key": "b3d042b4d3e7f48b",
+    "version": 1,
+    "value": {
+     "wall": "#D6CDC8",
+     "floor": "oak-floor",
+     "ceiling": "paint-white",
+     "furniture": "Center a king platform bed in white linens on grey quilted panels, put a grey window banquette with teal cushions and dark round table at the bay, an espresso desk with brown leather swivel chair opposite, and a travertine luggage bench in the entry.",
+     "mood": "Calm, refined business-luxury suite with warm recessed downlights grazing cream-taupe walls, dark espresso wood accents, and rich mustard-gold drapery."
+    },
+    "notes": [],
+    "model": "gemini-4-neon",
+    "madeAt": "2026-12-04T07:37:21.715Z",
+    "history": []
+   },
+   {
+    "partId": "copy",
+    "kind": "copy",
+    "title": "Marketing words from the facts",
+    "key": "8028dd08ca0c1889",
+    "version": 1,
+    "value": {
+     "headline": "Contemporary One-Bedroom Home with Refined Suite Style",
+     "tagline": "Experience a calm, single-level residential home blending tactile softness, crisp architectural framing, and upscale contemporary hotel-suite luxury.",
+     "features": [
+      "Single-level layout with 1 bedroom and 1 bathroom",
+      "Warm beige marble in the bathroom",
+      "Dark espresso wood floors in the bedroom",
+      "Soft cream-taupe textured bedroom walls",
+      "Tailored grey diamond-quilted panels behind bed and TV",
+      "Rich mustard-gold curtains and warm recessed lighting"
+     ]
+    },
+    "notes": [],
+    "model": "gemini-4-neon",
+    "madeAt": "2026-12-04T07:37:21.715Z",
+    "history": []
+   }
+  ]
+ }
+}

@@ -69,13 +69,31 @@ function simplify(path: Point[]): Point[] {
 
 const round = (p: Point): Point => [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000];
 
-/**
- * Route a tree from `root` to every terminal along the walls: each step joins the nearest terminal not
- * yet reached to the network built so far, by the shortest way along the wall graph. A terminal the
- * walls cannot reach is joined by an L from the nearest point of the network.
- */
-export function routeTree(walls: readonly WallLine[], root: Terminal, terms: readonly Terminal[]): Branch[] {
-  if (!terms.length) return [];
+/** How a network may run apart from along the walls. */
+export interface RouteOptions {
+  /** What a stretch of wall costs beyond its length, such as a climb over a door. */
+  extra?: (a: Point, b: Point) => number;
+  /** Under the floor, so a pipe may cross beneath its room to a facing wall, up to this many metres. */
+  under?: number;
+  /** Each terminal by its own shortest way to the root, sharing pipe where the ways meet, rather than the least pipe in all. */
+  direct?: boolean;
+}
+
+/** The walls straight ahead of a point, one each way, no farther than `reach`. */
+function facing(p: Point, walls: readonly WallLine[], reach: number): { wall: number; at: Point }[] {
+  return ([[1, 0], [-1, 0], [0, 1], [0, -1]] as const).flatMap(([dx, dy]) => {
+    let best: { wall: number; at: Point; d: number } | null = null;
+    walls.forEach((w, wall) => {
+      const at = axisCross({ a: p, b: [p[0] + dx * reach, p[1] + dy * reach], thickness: 0 }, w);
+      const d = at ? Math.hypot(at[0] - p[0], at[1] - p[1]) : Infinity;
+      if (at && d < (best?.d ?? Infinity)) best = { wall, at, d };
+    });
+    return best ? [best as { wall: number; at: Point }] : [];
+  });
+}
+
+/** The walls as a graph with the root and the terminals joined on. */
+function wallGraph(walls: readonly WallLine[], root: Terminal, terms: readonly Terminal[], { extra = () => 0, under = 0 }: RouteOptions) {
   const nodes: Point[] = [];
   const adj: { to: number; w: number }[][] = [];
   const node = (p: Point) => {
@@ -87,7 +105,7 @@ export function routeTree(walls: readonly WallLine[], root: Terminal, terms: rea
   };
   const link = (a: number, b: number) => {
     if (a === b) return;
-    const w = Math.hypot(nodes[a]![0] - nodes[b]![0], nodes[a]![1] - nodes[b]![1]);
+    const w = Math.hypot(nodes[a]![0] - nodes[b]![0], nodes[a]![1] - nodes[b]![1]) + extra(nodes[a]!, nodes[b]!);
     adj[a]!.push({ to: b, w });
     adj[b]!.push({ to: a, w });
   };
@@ -126,6 +144,12 @@ export function routeTree(walls: readonly WallLine[], root: Terminal, terms: rea
       onWall[w]!.push(pr);
       links.push([id, pr]);
     }
+    if (under)
+      for (const f of facing(t.at, walls, under)) {
+        if (f.wall === w) continue;
+        onWall[f.wall]!.push(f.at);
+        links.push([id, f.at]);
+      }
     return id;
   };
   const rootId = attach(root);
@@ -138,9 +162,36 @@ export function routeTree(walls: readonly WallLine[], root: Terminal, terms: rea
     for (let k = 1; k < sorted.length; k++) link(sorted[k - 1]!, sorted[k]!);
   });
   for (const [id, p] of links) link(id, node(p));
+  return { nodes, adj, node, rootId, termIds };
+}
+
+/** How far each terminal is from the root along the walls, m; Infinity where they do not reach. */
+export function routeDistances(walls: readonly WallLine[], root: Terminal, terms: readonly Terminal[], options: RouteOptions = {}): number[] {
+  const { nodes, adj, rootId, termIds } = wallGraph(walls, root, terms, options);
+  const dist = new Array<number>(nodes.length).fill(Infinity);
+  const done = new Array<boolean>(nodes.length).fill(false);
+  dist[rootId] = 0;
+  for (;;) {
+    let u = -1;
+    for (let i = 0; i < nodes.length; i++) if (!done[i] && dist[i]! < Infinity && (u < 0 || dist[i]! < dist[u]!)) u = i;
+    if (u < 0) return termIds.map((id) => dist[id]!);
+    done[u] = true;
+    for (const { to, w } of adj[u]!) dist[to] = Math.min(dist[to]!, dist[u]! + w);
+  }
+}
+
+/**
+ * Route a tree from `root` to every terminal along the walls: each step joins the nearest terminal not
+ * yet reached to the network built so far, by the shortest way along the wall graph. A terminal the
+ * walls cannot reach is joined by an L from the nearest point of the network.
+ */
+export function routeTree(walls: readonly WallLine[], root: Terminal, terms: readonly Terminal[], options: RouteOptions = {}): Branch[] {
+  if (!terms.length) return [];
+  const { nodes, adj, node, rootId, termIds } = wallGraph(walls, root, terms, options);
 
   // Which branch each node of the network was laid by, so a new branch knows its parent.
   const laidBy = new Map<number, number>([[rootId, -1]]);
+  const fromRoot = new Map<number, number>([[rootId, 0]]);
   const left = new Map<number, number[]>();
   const branches: Branch[] = [];
   termIds.forEach((id, i) => {
@@ -153,7 +204,7 @@ export function routeTree(walls: readonly WallLine[], root: Terminal, terms: rea
     const dist = new Array<number>(n).fill(Infinity);
     const prev = new Array<number>(n).fill(-1);
     const done = new Array<boolean>(n).fill(false);
-    for (const t of laidBy.keys()) dist[t] = 0;
+    for (const t of laidBy.keys()) dist[t] = options.direct ? (fromRoot.get(t) ?? 0) : 0;
     for (;;) {
       let u = -1;
       for (let i = 0; i < n; i++) if (!done[i] && dist[i]! < Infinity && (u < 0 || dist[i]! < dist[u]!)) u = i;
@@ -185,7 +236,12 @@ export function routeTree(walls: readonly WallLine[], root: Terminal, terms: rea
     }
     const parent = laidBy.get(chain[0]!) ?? -1;
     const index = branches.length;
-    for (const c of chain) if (!laidBy.has(c)) laidBy.set(c, index);
+    chain.forEach((c, i) => {
+      if (laidBy.has(c)) return;
+      const from = chain[i - 1]!;
+      laidBy.set(c, index);
+      fromRoot.set(c, (fromRoot.get(from) ?? 0) + Math.hypot(nodes[c]![0] - nodes[from]![0], nodes[c]![1] - nodes[from]![1]));
+    });
     const reached = left.get(target)!;
     left.delete(target);
     const path = simplify(chain.map((c) => nodes[c]!));

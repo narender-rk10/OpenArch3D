@@ -9,19 +9,6 @@ import type { AreaScale, Building, Level, Point, ProjectSpec } from './schema.js
  */
 export type PartKind = 'area' | 'plot' | 'building' | 'floor' | 'unit' | 'room' | 'object';
 
-export const PART_KINDS: readonly PartKind[] = ['area', 'plot', 'building', 'floor', 'unit', 'room', 'object'];
-
-/** Which kinds may stand directly inside each kind. */
-export const INNER_KINDS: Readonly<Record<PartKind, readonly PartKind[]>> = {
-  area: ['plot', 'building', 'object'],
-  plot: ['building'],
-  building: ['floor', 'unit'],
-  floor: ['unit', 'room'],
-  unit: ['room'],
-  room: [],
-  object: [],
-};
-
 /** Where a part's own data is kept in the stored project. */
 export interface PartRef {
   parcelId?: string;
@@ -254,25 +241,6 @@ export function partTree(project: ProjectSpec): PartTree {
     }
   }
   return { root, parts };
-}
-
-/** A part and every part it is inside, outermost first. */
-export function outerChain(tree: PartTree, id: string): Part[] {
-  const chain: Part[] = [];
-  for (let part = tree.parts[id]; part; part = part.outer ? tree.parts[part.outer] : undefined) chain.unshift(part);
-  return chain;
-}
-
-/** Every part inside this one, at any depth, outer first. */
-export function innerParts(tree: PartTree, id: string): Part[] {
-  const found: Part[] = [];
-  const queue = [...(tree.parts[id]?.parts ?? [])];
-  while (queue.length > 0) {
-    const part = tree.parts[queue.shift()!]!;
-    found.push(part);
-    queue.push(...part.parts);
-  }
-  return found;
 }
 
 /** The part that holds a stored building, room, plot or object. */

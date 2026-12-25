@@ -163,6 +163,14 @@ describe('the model picks tools from MCP', () => {
     expect(stored?.spec.district?.parcels[6]?.massing?.floors).toBe(25);
   });
 
+  it('will not replace a map with a new plan: it is told to add the building (F-259)', async () => {
+    const llm = new ScriptedChat([() => call('parse_brief', { brief: 'a 1 bed house, 55 m2' }), () => say('ok')]);
+    const result = await run(llm, 'add a house', context({ specId: '01J0000000000000000000000A', hasMap: true }));
+    expect(result.tools).toEqual([{ name: 'parse_brief', ok: false }]);
+    expect(result.specId).toBe('01J0000000000000000000000A');
+    expect((llm.seen[1]!.messages.at(-1) as { content: string }).content).toContain('add_building');
+  });
+
   it('runs a requirement through the tools it chooses, then replies', async () => {
     const llm = new ScriptedChat([
       () => call('parse_brief', { brief: 'a 1 bed flat, 55 m2' }),
@@ -200,6 +208,10 @@ describe('the model picks tools from MCP', () => {
     events = [];
     const early = await run(new ScriptedChat([() => call('walkthrough_view', { show: 'top' }), () => say('First a plan.')]), 'top view');
     expect(early.tools).toEqual([{ name: 'walkthrough_view', ok: false }]);
+    // F-234: the services in 3D are a page of their own, and the answer says so.
+    events = [];
+    await run(new ScriptedChat([() => call('walkthrough_view', { show: 'services-3d' }), () => say('There.')]), 'show the services in 3D', context({ specId: 'x' }));
+    expect(events.find((event) => event.type === 'tool_end')).toMatchObject({ ok: true, result: { show: 'services-3d' } });
   });
 
   it('can answer with no tools at all', async () => {
@@ -302,6 +314,31 @@ describe('recovering from mistakes', () => {
     expect(replayed.tool_calls[0]!.extra_content).toEqual(signature);
   });
 
+  it('starts again without the present plan, builds the chosen parts and keeps to the calls left (F-232)', async () => {
+    const sent: Record<string, unknown>[] = [];
+    const saved: string[] = [];
+    // The real tool list, with the build itself caught: what matters is what the tool is given.
+    const fake = {
+      listTools: () => mcp.listTools(),
+      callTool: async ({ arguments: args }: { arguments: Record<string, unknown> }) => {
+        sent.push(args);
+        return { content: [{ type: 'text', text: JSON.stringify({ jobId: 'j', job: { status: 'queued' } }) }] };
+      },
+    } as unknown as Client;
+    const ask = (args: Record<string, unknown>, over: Partial<AgentContext>) =>
+      runAgent({ llm: new ScriptedChat([() => call('run_plan', args), () => say('Started.')]), mcp: fake, context: context(over), history: [], message: 'go', onEvent: () => undefined, onSpec: (id) => void saved.push(id) });
+    await ask({ brief: 'A flat', fresh: true, look: 'rich' }, { specId: 'old', buildOutputs: ['plan', 'electrical'], buildBudget: () => 40 });
+    expect(sent[0]).toEqual({ brief: 'A flat', look: 'rich', outputs: ['plan', 'electrical'], budget: 40 });
+    await ask({ brief: 'Add a study' }, { specId: 'old' });
+    expect(sent[1]).toEqual({ brief: 'Add a study', specId: 'old' });
+    // A build of a new project has no plan yet, so none is saved for it.
+    await ask({ brief: 'A flat' }, {});
+    expect(saved).toEqual([]);
+    const refused = await ask({ brief: 'A flat' }, { buildBudget: () => 0 });
+    expect(refused.tools).toEqual([{ name: 'run_plan', ok: false }]);
+    expect(sent).toHaveLength(3);
+  });
+
   it('broken arguments are reported rather than crashing', async () => {
     const llm = new ScriptedChat([() => ({ content: '', toolCalls: [{ id: 'x', name: 'parse_brief', arguments: '{not json' }] }), () => say('Sorry.')]);
     expect((await run(llm, 'go')).tools).toEqual([{ name: 'parse_brief', ok: false }]);
@@ -385,8 +422,12 @@ describe('what providers receive', () => {
     // About 2,600 tokens. Raised from 8,000 for edit_district (F-155) and make_object (F-170), to
     // 9,500 for versions (F-178), to 10,500 for write_scene (F-188) and naming and comparing versions (F-187),
     // to 12,000 for run_plan, redo_part, plan_options (F-194, F-197) and export_ifc, and to 13,500 for
-    // design_services and edit_services (F-199), whose edits are loose in the list and checked in the tool.
-    expect(JSON.stringify(toChatTools(tools)).length).toBeLessThan(13500);
+    // design_services and edit_services (F-199), whose edits are loose in the list and checked in the tool,
+    // to 14,500 for design_utilities and edit_utilities (F-200), loose the same way, and to 15,200 for
+    // engineering_report (F-211), one tool for seven reports,
+    // to 16,500 for export_cad (F-231), the drawing set as a DWG and a DXF,
+    // and to 17,300 for add_building (F-259), which adds to a project without replacing its map.
+    expect(JSON.stringify(toChatTools(tools)).length).toBeLessThan(17300);
   });
 
   it('a failed tool summary keeps the hint', () => {

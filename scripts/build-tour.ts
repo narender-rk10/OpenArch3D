@@ -14,19 +14,28 @@ import { loadScanPack } from '@openarch3d/assets/scans';
 import { loadSoundPack } from '@openarch3d/assets/sounds';
 import { buildTourSite } from '@openarch3d/tour/site';
 import { standaloneHtml } from '@openarch3d/tour/standalone';
-import { build as esbuild, stop, type BuildOptions } from 'esbuild';
+import { build as esbuild, buildSync, stop, type BuildOptions } from 'esbuild';
+
+const serviceGone = (error: unknown) => /service was stopped|service is no longer running/i.test((error as Error).message);
 
 /**
  * esbuild runs a helper process. If the system stops it (as Windows does when memory runs low),
  * every later build fails with "The service was stopped", so start a fresh one and try once more.
+ * A long-running server can be left unable to start that helper at all (seen on 2026-12-14 after
+ * memory ran out): then build once without it, which holds the server up for a few seconds.
  */
 async function build(options: BuildOptions & { write: false }) {
   try {
     return await esbuild(options);
   } catch (error) {
-    if (!/service was stopped|service is no longer running/i.test((error as Error).message)) throw error;
+    if (!serviceGone(error)) throw error;
     await stop();
-    return esbuild(options);
+    try {
+      return await esbuild(options);
+    } catch (again) {
+      if (!serviceGone(again)) throw again;
+      return buildSync(options);
+    }
   }
 }
 

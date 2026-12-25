@@ -67,7 +67,7 @@ There are three routes behind one `Llm` interface. Only the router uses it; comp
 
 | Route | How it works | Who pays | Status |
 | --- | --- | --- | --- |
-| Gateway | Calls LiteLLM's OpenAI-compatible API. `deploy/litellm.config.yaml` says which model answers, and the router only asks for `default`. | The operator | Built. Gemini is the default. |
+| Gateway | Calls LiteLLM's OpenAI-compatible API. The studio starts it and reads the models live (F-247), and the router only asks for `default`. | The operator | Built. Gemini is the default. |
 | Own endpoint | The same client, pointed at any OpenAI-compatible address, key and model. | The customer | Built per server, by environment. Per organization needs F-140. |
 | Client sampling | The connected MCP client answers with its own model. | The chat user's plan | Built, and tested against the SDK's client. Support varies between real clients. |
 
@@ -91,8 +91,7 @@ Behavior
 1. A user belongs to one or more organizations and acts in one at a time.
 2. Studio routes need a session. Remote MCP needs a token scoped to one organization.
 3. Stdio MCP and local development run as a single implicit organization.
-4. Signed handoff links (F-081) still open without login, read-only, for that one spec. Saving needs
-   a session. This keeps the F-120 zero-login tour working.
+
 
 Acceptance
 
@@ -692,6 +691,8 @@ wall. Recordings keep their own pace.
 
 ## F-180 · Real look: a realistic picture of any view (apps/studio, packages/tour, packages/mcp-router)
 
+**Taken out on 2026-12-23 (F-246).** Photo-real and `create_pictures` make realistic pictures.
+
 The live 3D draws in a browser, many times a second, on an ordinary laptop, so its furniture and
 light are simple. Real look sends the view on screen to the image model, which redraws it with real
 materials and daylight and is told to keep every wall, opening, building and piece of furniture
@@ -874,10 +875,10 @@ For now: one engine, three.js (as F-183 and F-188 already decided). Any LLM thro
 and the per-account model choice (F-192), with Gemini 4 Neon for testing. Other engines and models stay
 possible because the project is kept as spec plus scene modules plus GLB, not as one engine's file.
 
-What is proven (2026-11-26, `scripts/gemini-poc/stitch`): a host and a written contract, and 13 parts
+What was proven (2026-11-26, in a trial since removed): a host and a written contract, and 13 parts
 written by Gemini 4 Neon in parallel, none truncated, all running together with no errors. Interiors
 are entered from the street, lifts work and walls stop the walker. A three.js path-traced room
-(`scripts/gemini-poc/room`) reached a near-photo look from a single reference picture.
+(same trial) reached a near-photo look from a single reference picture.
 
 ## What drafted.ai does, and what we take
 

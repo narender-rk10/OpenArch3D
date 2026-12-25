@@ -60,10 +60,21 @@ describe('F-155 district solver', () => {
     expect(assumptions.some((a) => /lowered Tower 1 from 60/.test(a))).toBe(true);
   });
 
-  it('sizes the land from typical plots when the brief gives none, and says so', () => {
+  it('sizes the land from its buildings when the brief gives none, and says so', () => {
     const { district, assumptions } = solveDistrict({ ...township, areaHectares: undefined } as DistrictProgram);
-    expect(polygonArea(district.boundary)).toBeGreaterThan(80000);
+    expect(polygonArea(district.boundary)).toBeGreaterThan(20000);
+    expect(polygonArea(district.boundary)).toBeLessThan(80000);
     expect(assumptions[0]).toMatch(/assumed .* ha of land/);
+    expect(checkDistrict(asProject(district))).toEqual([]);
+  });
+
+  it('F-261: draws a building at the size such a building is, not a slab over its block', () => {
+    const { district } = solveDistrict({ name: 'Town', uses: [{ zone: 'residential', name: 'Tower', count: 3, floors: 12 }, { zone: 'residential', name: 'Villa', count: 1, floors: 2 }, { zone: 'school', name: 'School', count: 1, floors: 3 }, { zone: 'park', name: 'Park', count: 1 }], railway: true });
+    const plan = compileDistrict(asProject(district))!;
+    const size = (name: string) => polygonArea(plan.parcels.find((p) => p.name === name)!.footprint!);
+    expect(size('Villa')).toBeLessThan(400);
+    expect(size('Tower 1')).toBeGreaterThan(500);
+    expect(size('Tower 1')).toBeLessThan(1000);
     expect(checkDistrict(asProject(district))).toEqual([]);
   });
 

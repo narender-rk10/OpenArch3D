@@ -18,4 +18,16 @@ brightness, clipped): the scene's sun light carries the sunlight, so the sky nee
 | `tiles/` | ambientCG, Tiles 074, https://ambientcg.com/view?id=Tiles074 | CC0 1.0 |
 | `sky/` | Poly Haven, Kloofendal 48d Partly Cloudy (Pure Sky), by Greg Zaal and Jarod Guest, https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky | CC0 1.0 |
 
+Added on 2026-12-23 for F-257, scaled to 1024 or 512 pixels:
+
+| Folder | Source | Licence |
+| --- | --- | --- |
+| `oak/` | Poly Haven, Laminate Floor 02, https://polyhaven.com/a/laminate_floor_02 | CC0 1.0 |
+| `oak-veneer/` | Poly Haven, Oak Veneer 01, https://polyhaven.com/a/oak_veneer_01 | CC0 1.0 |
+| `walnut-veneer/` | Poly Haven, European Walnut Veneer 04, https://polyhaven.com/a/european_walnut_veneer_04 | CC0 1.0 |
+| `linen/` | Poly Haven, Rough Linen, https://polyhaven.com/a/rough_linen | CC0 1.0 |
+| `wool/` | Poly Haven, Poly Wool Herringbone, https://polyhaven.com/a/poly_wool_herringbone | CC0 1.0 |
+| `white-tiles/` | ambientCG, Tiles 107, https://ambientcg.com/view?id=Tiles107 | CC0 1.0 |
+| `sky/view.webp` | Poly Haven, Meadow 2, by Sergej Majboroda, https://polyhaven.com/a/meadow_2: shown brighter in its shadows, with its sky marked in the alpha | CC0 1.0 |
+
 ambientCG licence: https://docs.ambientcg.com/license/ · Poly Haven licence: https://polyhaven.com/license

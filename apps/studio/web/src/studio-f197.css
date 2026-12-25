@@ -33,8 +33,7 @@ h2,
 }
 
 .card,
-.project-card,
-.composer-card {
+.project-card {
   border-radius: 18px;
   border-color: var(--line);
   background: var(--surface);
@@ -75,11 +74,6 @@ h2,
   margin-top: 28px;
   display: grid;
   gap: 14px;
-}
-.scope-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 .scope-chip {
   padding: 8px 16px;
@@ -254,15 +248,6 @@ h2,
   background: var(--accent);
   color: var(--accent-ink);
 }
-.step-number {
-  display: inline-grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  border: 1px solid currentColor;
-  font-size: 11px;
-}
 .tab.more {
   font-size: 13px;
   border-bottom: 0;
@@ -371,18 +356,73 @@ h2,
   border-color: var(--warn);
   color: var(--warn);
 }
-.redo {
+/* F-233: what a screen shows in place of a form: ideas for the assistant, what is being made, what was said. */
+.ask-card h2 {
+  margin: 0 0 4px;
+}
+.ask-ideas {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
+  margin-top: 12px;
 }
-.redo input {
-  flex: 1 1 160px;
-  min-height: 32px;
-  padding: 4px 10px;
+.placeholder .ask-ideas {
+  justify-content: center;
+}
+.ask-ideas .chip {
+  min-height: 40px;
+  padding: 6px 16px;
+  color: var(--ink);
+}
+.being-made {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.selling-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: 12px 16px;
+  margin: 12px 0;
+}
+.selling-list dt {
+  font-size: 13px;
+  color: var(--muted);
+}
+.selling-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.selling-colour {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
   border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
+  border-radius: 4px;
+  vertical-align: -2px;
+}
+/* F-232: ideas that go into the assistant's message. */
+.brief-ideas {
+  display: grid;
+  gap: 16px;
+}
+.brief-ideas .examples {
+  margin-top: 0;
+}
+.brief-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.brief-head h2 {
+  flex: 1 1 200px;
+  margin: 0;
+}
+.brief-head .button {
+  white-space: nowrap;
 }
 .bible p {
   margin-top: 8px;
@@ -398,41 +438,6 @@ h2,
   height: 84px;
   object-fit: cover;
   border-radius: 10px;
-}
-
-/* F-197: options A to E */
-.options-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 14px;
-}
-.option {
-  display: grid;
-  gap: 10px;
-  align-content: start;
-}
-.option.current {
-  border-color: var(--ink);
-}
-.option-plan {
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  object-fit: contain;
-  background: #fff;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-}
-.option-rooms {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-.option-rooms td {
-  padding: 3px 0;
-  border-bottom: 1px solid var(--line);
-}
-.option-rooms .num {
-  text-align: right;
 }
 
 @keyframes rise {
@@ -557,4 +562,679 @@ h2,
   background: var(--accent);
   color: var(--accent-ink);
   border-color: var(--accent);
+}
+
+/* F-259: what a project starts with, one press each. */
+.quick-types h2 {
+  margin: 0 0 2px;
+  font-size: 1.25rem;
+}
+.quick-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0 4px;
+}
+.quick-type {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  min-height: 104px;
+  padding: 14px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.quick-type:hover {
+  border-color: var(--accent);
+}
+.quick-type[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: var(--accent-soft);
+}
+@media (max-width: 640px) {
+  .quick-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* F-259: the Map page. */
+.map-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.map-empty {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.map-empty p {
+  max-width: 65ch;
+}
+.map-add .menu-list {
+  min-width: 250px;
+}
+.area-field input {
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+.map-item:last-child {
+  border-bottom: 0;
+}
+.map-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.map-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.map-head h2 {
+  margin: 0 0 2px;
+  overflow-wrap: anywhere;
+}
+.map-page .area-editor {
+  height: min(74vh, 780px);
+}
+.area-side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 16px;
+  width: 280px;
+  overflow: auto;
+}
+.area-side .area-panel {
+  width: auto;
+  overflow: visible;
+}
+.map-list + .area-panel {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.map-list h3 {
+  margin: 0 0 6px;
+}
+.map-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.map-item {
+  display: grid;
+  gap: 2px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.map-item-name {
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+button.map-item-name {
+  cursor: pointer;
+}
+strong.map-item-name {
+  min-height: 0;
+}
+button.map-item-name:hover,
+button.map-item-name[aria-pressed='true'] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.map-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.map-inside li {
+  padding: 3px 0;
+}
+.map-inside .unit {
+  padding-left: 14px;
+}
+.map-page details:not(.menu) > summary {
+  min-height: 40px;
+  align-content: center;
+  cursor: pointer;
+}
+.map-table {
+  overflow-x: auto;
+}
+.map-issues {
+  margin: 0;
+  list-style: none;
+}
+@media (max-width: 760px) {
+  .map-page .area-editor {
+    height: auto;
+  }
+  .map-page .area-map {
+    flex: none;
+    height: 60vh;
+    min-height: 320px;
+  }
+  .area-side {
+    width: auto;
+    overflow: visible;
+  }
+}
+
+/* F-209: choose what a project is made of, and see it again on the overview. */
+.type-picker {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-bottom: 12px;
+}
+.type-head h3 {
+  margin: 0 0 2px;
+  font-size: 1.1rem;
+}
+.type-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.type-cat {
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  font-weight: 500;
+}
+.type-cat[aria-selected='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.type-count {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, 0.25);
+  font-size: 0.75rem;
+}
+.type-blurb {
+  margin: 0;
+}
+.type-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+}
+.type-card {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+.type-card:hover,
+.type-card:focus-visible {
+  border-color: var(--accent);
+}
+.type-card[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.type-card-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+}
+.type-add {
+  font-size: 0.8rem;
+  color: var(--accent);
+}
+.type-badge {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.type-badge.planned {
+  color: var(--muted);
+  border-style: dashed;
+}
+.type-badge.ready {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.type-empty {
+  margin: 0;
+  padding: 12px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+}
+.type-parts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.type-part {
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(140px, 2fr) auto auto;
+  gap: 8px;
+  align-items: center;
+}
+.type-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.type-stepper button {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+.type-stepper output {
+  min-width: 2ch;
+  text-align: center;
+}
+.planned-card {
+  border-style: dashed;
+}
+.row-between {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+.row-end {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+@media (max-width: 640px) {
+  .type-part {
+    grid-template-columns: 1fr auto;
+  }
+  .type-part input {
+    grid-column: 1 / -1;
+  }
+}
+
+/* F-210: the place picker. */
+.place-picker {
+  position: relative;
+  flex: 1 1 280px;
+  max-width: 420px;
+}
+.place-picker input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 46px 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.place-picker input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.place-picker input:hover {
+  border-color: var(--muted);
+}
+.place-picker.open input {
+  cursor: text;
+}
+.place-arrow {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.place-arrow svg {
+  transition: transform 0.15s ease;
+}
+.place-picker.open .place-arrow svg {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .place-arrow svg {
+    transition: none;
+  }
+}
+.place-list {
+  position: absolute;
+  z-index: 30;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.place-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.place-list li[aria-selected='true'] {
+  font-weight: 600;
+}
+.place-list li.active {
+  background: var(--sunken);
+}
+.place-list .place-none {
+  cursor: default;
+}
+
+/* F-210: form controls. One look for every dropdown, checkbox and radio, in both themes. */
+select:not([multiple]):not([size]) {
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: 40px;
+  max-width: 100%;
+  padding: 8px 38px 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background-color: var(--surface);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%237a746a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  background-size: 12px 8px;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+select:not([multiple]):not([size]):hover:not(:disabled) {
+  border-color: var(--muted);
+}
+select:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+select option {
+  background: var(--surface);
+  color: var(--ink);
+}
+/* The open list, drawn by us where the browser lets us: the same card and rows as the place picker's.
+   Elsewhere the browser's own list opens, and every dropdown works the same. */
+@supports (appearance: base-select) {
+  select:not([multiple]):not([size]) {
+    appearance: base-select;
+    display: inline-block;
+    vertical-align: middle;
+    align-content: center;
+    overflow: hidden;
+    white-space: nowrap;
+    text-align: left;
+  }
+  select::picker-icon {
+    display: none;
+  }
+  select:not([multiple]):not([size]):open {
+    border-color: var(--muted);
+  }
+  select::picker(select) {
+    appearance: base-select;
+    box-sizing: border-box;
+    min-width: max(anchor-size(self-inline), 160px);
+    max-width: calc(100vw - 16px);
+    max-height: 320px;
+    margin-block: 4px;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: var(--shadow);
+    overflow: auto;
+  }
+  select option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 40px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: none;
+    color: var(--ink);
+    font-size: 14px;
+    font-weight: 400;
+    text-indent: 0;
+    white-space: normal;
+    cursor: pointer;
+  }
+  select optgroup {
+    padding-block: 8px 0;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+    text-indent: 10px;
+  }
+  select option:is(:hover, :focus-visible):not(:disabled) {
+    background: var(--sunken);
+  }
+  select option:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  select option:checked {
+    font-weight: 600;
+  }
+  select option:disabled {
+    color: var(--muted);
+    cursor: default;
+  }
+  select option::checkmark {
+    order: 1;
+  }
+  /* A hint such as "Choose a provider" is not a choice. */
+  select option:disabled::checkmark {
+    display: none;
+  }
+}
+
+/* The arrow of whatever opens and closes: a section, or a button with a list under it. */
+summary {
+  list-style: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+details:not(.menu) > summary::before,
+.open-arrow {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  height: 8px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px 8px no-repeat;
+  transition: transform 0.15s ease;
+}
+details:not(.menu) > summary::before {
+  margin-right: 10px;
+  vertical-align: middle;
+  transform: rotate(-90deg);
+}
+details[open]:not(.menu) > summary::before {
+  transform: none;
+}
+[aria-expanded='true'] > .open-arrow {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  details:not(.menu) > summary::before,
+  .open-arrow {
+    transition: none;
+  }
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-grid;
+  flex: none;
+  place-content: center;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 1.5px solid var(--muted);
+  background: var(--surface);
+  vertical-align: middle;
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s;
+}
+input[type='checkbox'] {
+  border-radius: 6px;
+}
+input[type='radio'] {
+  border-radius: 50%;
+}
+input[type='checkbox']::before {
+  content: '';
+  width: 5px;
+  height: 10px;
+  border: solid var(--accent-ink);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg) scale(0);
+  transition: transform 0.12s;
+}
+input[type='radio']::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-ink);
+  transform: scale(0);
+  transition: transform 0.12s;
+}
+input[type='checkbox']:checked::before {
+  transform: translateY(-1px) rotate(45deg) scale(1);
+}
+input[type='radio']:checked::before {
+  transform: scale(1);
+}
+input[type='checkbox']:checked,
+input[type='radio']:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+input[type='checkbox']:hover:not(:disabled):not(:checked),
+input[type='radio']:hover:not(:disabled):not(:checked) {
+  border-color: var(--ink);
+}
+input[type='checkbox']:disabled,
+input[type='radio']:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+/* A label that holds a checkbox is the whole target, and sits level with its box. */
+label:has(> input[type='checkbox']):not(.field),
+label:has(> input[type='radio']):not(.field) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) {
+  input[type='checkbox'],
+  input[type='radio'],
+  input[type='checkbox']::before,
+  input[type='radio']::before {
+    transition: none;
+  }
+}
+
+/* A row of choices, one pressed (F-224: shared by Services, Interiors, Engineering and Photo-real). */
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.segmented button {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  padding: 6px 14px;
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.segmented button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.segmented button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+/* F-259: full-size targets for the map tools. */
+.area-toolbar .segmented button {
+  min-height: 40px;
 }

@@ -4,3 +4,7 @@ packages:
 
 allowBuilds:
   esbuild: true
+
+# tsdraft's PNG previews need this native add-on; we use its SVG only.
+ignoredOptionalDependencies:
+  - "@resvg/resvg-js"

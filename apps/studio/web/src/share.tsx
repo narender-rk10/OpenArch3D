@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type Project } from './api.js';
+import { askAssistant } from './ask.js';
 import { useConfirm } from './confirm.js';
 import { Brand } from './main.js';
 import { ThemeSwitch } from './theme-switch.js';
@@ -8,7 +9,7 @@ import { answerTourVoice } from './voice-input.js';
 
 const SQFT_PER_M2 = 10.7639;
 
-/** In the Exports tab: make, copy and withdraw a read-only link for an architect or builder. */
+/** On the Export page: make, copy and withdraw a read-only link for an architect or builder. */
 export function ShareCard({ project }: { project: Project }) {
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
   const [link, setLink] = useState('');
@@ -85,9 +86,9 @@ export function ShareCard({ project }: { project: Project }) {
 
 /**
  * F-191: the link for buyers, beside the walkthrough: make it, copy it, try it, withdraw it. It shows
- * the latest saved design, with the name, address, price and contact from the Marketing tab.
+ * the latest saved design, with the name, address, price and contact kept as the selling details.
  */
-export function BuyerLinkCard({ project, onClose, go }: { project: Project; onClose: () => void; go: (to: string) => void }) {
+export function BuyerLinkCard({ project, onClose }: { project: Project; onClose: () => void }) {
   const [state, setState] = useState<{ expiresAt: string | null; listing: Record<string, string> } | null>(null);
   const [link, setLink] = useState('');
   const [copied, setCopied] = useState(false);
@@ -132,8 +133,8 @@ export function BuyerLinkCard({ project, onClose, go }: { project: Project; onCl
       {state && missing.length > 0 && (
         <p className="notice small">
           The welcome screen has no {missingText} yet.{' '}
-          <button className="link-button" onClick={() => go(`/s/${project.id}/marketing`)}>
-            Add them in Marketing
+          <button className="link-button" onClick={() => askAssistant('For the adverts and the buyers’ link: ')}>
+            Tell the assistant
           </button>
         </p>
       )}

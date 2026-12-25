@@ -214,7 +214,7 @@ describe('accounts', () => {
     const huge = JSON.stringify({ email: 'x@example.com', password: 'p'.repeat(20_000) });
     expect((await app.request('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: huge })).status).toBe(413);
     const user = await signedIn();
-    const big = await user.request('/api/projects', { json: { title: 'x'.repeat(6 * 1024 * 1024) } });
+    const big = await user.request('/api/projects', { json: { title: 'x'.repeat(13 * 1024 * 1024) } });
     expect(big.status).toBe(413);
   });
 
@@ -286,7 +286,10 @@ describe('the requirement becomes a plan', () => {
     // Importing the same file again makes a second, separate project.
     const again = (await (await user.request('/api/projects/import', { json: { spec: file } })).json()).project;
     expect(again.specId).not.toBe(project.specId);
-    expect(again.title).toContain('20-storey');
+    // F-216: a short name from the brief, not its first 70 characters.
+    expect(again.title).toBe('20-storey residential tower');
+    // F-216: what the project holds, asked without a request that fails.
+    expect(await (await user.request(`/api/projects/${project.id}/kinds`)).json()).toEqual({ building: true, area: false, scene: false, planned: true, designed: false });
   });
 
   it('imports a file from Download spec, an area with no building included', async () => {
@@ -297,6 +300,7 @@ describe('the requirement becomes a plan', () => {
     expect(made.status).toBe(201);
     const { project } = await made.json();
     expect(project.title).toBe('Riverside Township');
+    expect(await (await user.request(`/api/projects/${project.id}/kinds`)).json()).toEqual({ building: false, area: true, scene: false, planned: false, designed: false });
     // Furniture of the wrong shape is left out rather than saved.
     const odd = await user.request('/api/projects/import', { json: { spec: { ...file, furniture: { kitchen: { levelId: 'l0', placed: [{ itemId: 'x' }] } } } } });
     expect(odd.status).toBe(201);
@@ -353,89 +357,123 @@ describe('the requirement becomes a plan', () => {
     expect((await other.request(`/api/projects/${project.id}/versions/1/restore`, { json: {} })).status).toBe(404);
   });
 
-  it('F-180 makes a realistic picture of a view with the image model, and keeps it with the pictures', async () => {
-    const jpeg = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9]).toString('base64')}`;
-    const prompts: string[] = [];
-    const painter = Object.assign(new StubModel(), {
-      async image(request: { prompt: string; sourceDataUrl?: string }) {
-        prompts.push(request.prompt);
-        expect(request.sourceDataUrl).toBe(jpeg);
-        return { bytes: new Uint8Array([0xff, 0xd8, prompts.length, 0xff, 0xd9]), mime: 'image/jpeg' as const };
-      },
-    });
-    app = createApp(deps({ llm: painter }));
-    const user = await signedIn();
-    const file = JSON.parse(readFileSync(join('examples', '02-1br-55m2', 'spec.json'), 'utf8'));
-    const { project } = await (await user.request('/api/projects/import', { json: { title: 'Flat', spec: file } })).json();
-    const made = await user.request(`/api/projects/${project.id}/real-look`, { json: { image: jpeg, label: 'the living room' } });
-    expect(made.status).toBe(200);
-    expect((await made.json()).dataUrl).toMatch(/^data:image\/jpeg;base64,/);
-    expect(prompts[0]).toContain('the living room');
-    const outside = await user.request(`/api/projects/${project.id}/real-look`, { json: { image: jpeg, label: 'the building', outside: true } });
-    expect(outside.status).toBe(200);
-    expect(prompts[1]).toMatch(/Do not add or remove any building/);
-    const { pictures } = await (await user.request(`/api/projects/${project.id}/marketing`)).json();
-    expect(pictures).toEqual(expect.arrayContaining([expect.objectContaining({ source: 'ai', label: 'the living room' })]));
-    expect((await user.request(`/api/projects/${project.id}/real-look`, { json: { image: 'data:text/html;base64,PGI+', label: 'x' } })).status).toBe(400);
-    // With no image model, it says so.
-    app = createApp(deps());
-    expect((await user.request(`/api/projects/${project.id}/real-look`, { json: { image: jpeg } })).status).toBe(503);
-  });
-
-  it('F-192: lists every Gemini model, and the account chooses which answer it, on screen or in the chat', async () => {
+  it('F-192: lists every model on offer, and the account chooses which answer it, on screen or in the chat', async () => {
     const asked: string[] = [];
-    const google = (async (url: string, init?: RequestInit) => {
-      if (url.includes('/v1beta/models')) {
-        return new Response(
-          JSON.stringify({
-            models: [
-              { name: 'models/gemini-3.6-flash', displayName: 'Gemini 3.6 Flash', supportedGenerationMethods: ['generateContent'] },
-              { name: 'models/gemini-4-hydrogen', displayName: 'Gemini 4 Hydrogen', supportedGenerationMethods: ['generateContent'] },
-              { name: 'models/gemini-4-neon', displayName: 'Gemini 4 Neon', supportedGenerationMethods: ['generateContent'] },
-              { name: 'models/gemini-3-pro-image', displayName: 'Nano Banana Pro', supportedGenerationMethods: ['generateContent'] },
-              { name: 'models/gemini-3.8-flash-tts', displayName: 'Gemini 3.8 Flash TTS', supportedGenerationMethods: ['generateContent'] },
-            ],
-          }),
-        );
+    const entry = (provider: string, more = {}) => ({ litellm_provider: provider, mode: 'chat', supports_function_calling: true, supports_vision: true, ...more });
+    const gateway = (async (url: string, init?: RequestInit) => {
+      const reply = (value: unknown) => new Response(JSON.stringify(value));
+      if (url.endsWith('/v1/models')) return reply({ data: ['gemini-3.6-flash', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-3-pro-image', 'gemini-3.8-flash-tts'].map((id) => ({ id: `gemini/${id}` })) });
+      if (url.endsWith('/public/litellm_model_cost_map')) return reply({ 'gemini/gemini-4-hydrogen': entry('gemini', { input_cost_per_token: 1.5e-6, output_cost_per_token: 7.5e-6 }), 'claude-opus-5-6': entry('anthropic') });
+      if (url.endsWith('/public/providers/fields')) {
+        return reply([
+          { litellm_provider: 'gemini', provider_display_name: 'Google AI Studio', credential_fields: [{ key: 'api_key', required: true }] },
+          { litellm_provider: 'anthropic', provider_display_name: 'Anthropic', credential_fields: [{ key: 'api_key' }] },
+        ]);
       }
       const body = JSON.parse(String(init?.body)) as { model: string; messages: { role: string; content: unknown }[] };
       asked.push(body.model);
       const last = body.messages.at(-1)!;
       // Asked in words to switch, the model calls the tool once, then answers.
       if (last.role === 'user' && String(last.content).includes('neon')) {
-        return new Response(JSON.stringify({ choices: [{ message: { content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'ai_model', arguments: '{"action":"choose","chat":"gemini-4-neon"}' } }] } }] }));
+        return new Response(JSON.stringify({ choices: [{ message: { content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'ai_model', arguments: '{"action":"choose","chat":"gemini/gemini-4-neon"}' } }] } }] }));
       }
       return new Response(JSON.stringify({ choices: [{ message: { content: 'Done.' } }] }));
     }) as typeof fetch;
-    app = createApp(deps({ llm: new GatewayLlm({ baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-3.6-flash', apiKey: 'k' }, google, 0) }));
+    app = createApp(deps({ llm: new GatewayLlm({ baseUrl: 'http://litellm/v1', model: 'gemini/gemini-3.6-flash', apiKey: 'k' }, gateway, 0) }));
     const user = await signedIn();
     const listed = await (await user.request('/api/models')).json();
-    expect(listed).toMatchObject({ canChoose: true, chat: 'gemini-3.6-flash', image: 'gemini-3.1-flash-lite-image', defaults: { chat: 'gemini-3.6-flash' } });
-    expect(listed.models.map((m: { id: string; kind: string }) => `${m.id}:${m.kind}`)).toEqual(['gemini-4-hydrogen:chat', 'gemini-4-neon:chat', 'gemini-3.8-flash-tts:other', 'gemini-3.6-flash:chat', 'gemini-3-pro-image:image']);
+    expect(listed).toMatchObject({ canChoose: true, chat: 'gemini/gemini-3.6-flash', image: 'gemini/gemini-3-pro-image', defaults: { chat: 'gemini/gemini-3.6-flash' } });
+    expect(listed.models.map((m: { id: string; kind: string }) => `${m.id}:${m.kind}`)).toEqual(['gemini/gemini-4-hydrogen:chat', 'gemini/gemini-4-neon:chat', 'gemini/gemini-3.8-flash-tts:other', 'gemini/gemini-3.6-flash:chat', 'gemini/gemini-3-pro-image:image']);
+    expect(listed.models[0]).toMatchObject({ inputPrice: 1.5, outputPrice: 7.5 });
+    // F-247: other providers are named, their models come when asked for, and choosing one says what it needs.
+    expect(listed.more).toBeUndefined();
+    expect(listed.providers.map((p: { name: string; ready: boolean }) => [p.name, p.ready])).toEqual([['Google AI Studio', true], ['Anthropic', false]]);
+    expect((await (await user.request('/api/models?more=1')).json()).more.map((m: { id: string }) => m.id)).toEqual(['anthropic/claude-opus-5-6']);
+    const locked = await user.request('/api/models', { method: 'PUT', json: { chat: 'anthropic/claude-opus-5-6' } });
+    expect(locked.status).toBe(400);
+    expect((await locked.json()).error).toContain('Add it in Settings');
 
     // Chosen on screen: the next message is answered by it.
-    const chose = await user.request('/api/models', { method: 'PUT', json: { chat: 'gemini-4-hydrogen', image: 'gemini-3-pro-image' } });
+    const chose = await user.request('/api/models', { method: 'PUT', json: { chat: 'gemini/gemini-4-hydrogen', image: 'gemini/gemini-3-pro-image' } });
     expect(chose.status).toBe(200);
-    expect(await chose.json()).toMatchObject({ chat: 'gemini-4-hydrogen', image: 'gemini-3-pro-image' });
+    expect(await chose.json()).toMatchObject({ chat: 'gemini/gemini-4-hydrogen', image: 'gemini/gemini-3-pro-image' });
     const { project } = await (await user.request('/api/projects', { json: { title: 'Models' } })).json();
     await events(await user.request(`/api/projects/${project.id}/messages`, { json: { text: 'hello' } }));
-    expect(asked.at(-1)).toBe('gemini-4-hydrogen');
+    expect(asked.at(-1)).toBe('gemini/gemini-4-hydrogen');
     // A model that is not for chat, or not offered, is refused.
-    expect((await user.request('/api/models', { method: 'PUT', json: { chat: 'gemini-3.8-flash-tts' } })).status).toBe(400);
-    expect((await user.request('/api/models', { method: 'PUT', json: { chat: 'gemini-9' } })).status).toBe(400);
+    expect((await user.request('/api/models', { method: 'PUT', json: { chat: 'gemini/gemini-3.8-flash-tts' } })).status).toBe(400);
+    expect((await user.request('/api/models', { method: 'PUT', json: { chat: 'gemini/gemini-9' } })).status).toBe(400);
 
     // Asked in the chat: this turn finishes on the old model, the next uses the new one.
     const said = await events(await user.request(`/api/projects/${project.id}/messages`, { json: { text: 'switch to gemini 4 neon' } }));
     expect(said.find((e) => e.event === 'tool_end')?.data).toMatchObject({ name: 'ai_model', ok: true });
-    expect((await (await user.request('/api/models')).json()).chat).toBe('gemini-4-neon');
+    expect((await (await user.request('/api/models')).json()).chat).toBe('gemini/gemini-4-neon');
     await events(await user.request(`/api/projects/${project.id}/messages`, { json: { text: 'hello again' } }));
-    expect(asked.at(-1)).toBe('gemini-4-neon');
+    expect(asked.at(-1)).toBe('gemini/gemini-4-neon');
 
     // Back to the default; another account was never changed.
     await user.request('/api/models', { method: 'PUT', json: { chat: null, image: null } });
-    expect((await (await user.request('/api/models')).json()).chat).toBe('gemini-3.6-flash');
+    expect((await (await user.request('/api/models')).json()).chat).toBe('gemini/gemini-3.6-flash');
     const other = await signedIn();
-    expect((await (await other.request('/api/models')).json()).chat).toBe('gemini-3.6-flash');
+    expect((await (await other.request('/api/models')).json()).chat).toBe('gemini/gemini-3.6-flash');
+  });
+
+  it('F-209: a project keeps the types chosen at the start, and they can change', async () => {
+    const user = await signedIn();
+    const types = [{ type: 'township', name: 'Regency Antilla', count: 1 }, { type: 'apartment-block', count: 10 }, { type: 'fire', count: 1 }];
+    const { project } = await (await user.request('/api/projects', { json: { title: 'Regency Antilla', types } })).json();
+    expect(project.types).toEqual(types);
+    const plain = await (await user.request('/api/projects', { json: { title: 'Old style' } })).json();
+    expect(plain.project.types).toEqual([]);
+    const changed = await user.request(`/api/projects/${project.id}/types`, { method: 'PUT', json: { types: [{ type: 'electrical', count: 2 }] } });
+    expect((await changed.json()).project.types).toEqual([{ type: 'electrical', count: 2 }]);
+    expect((await (await user.request(`/api/projects/${project.id}`)).json()).project.types).toEqual([{ type: 'electrical', count: 2 }]);
+    // A type id is a short slug, and a count is a whole number.
+    expect((await user.request(`/api/projects/${project.id}/types`, { method: 'PUT', json: { types: [{ type: 'Not A Slug!', count: 1 }] } })).status).toBe(400);
+    expect((await user.request(`/api/projects/${project.id}/types`, { method: 'PUT', json: { types: [{ type: 'room', count: 0 }] } })).status).toBe(400);
+    expect((await user.request('/api/projects/nope/types', { method: 'PUT', json: { types: [] } })).status).toBe(404);
+  });
+
+  it('F-211: engineering reports come from the plan, and their settings are kept with the project', async () => {
+    const user = await signedIn();
+    const file = JSON.parse(readFileSync(join('examples', '04-duplex-180m2', 'spec.json'), 'utf8'));
+    const { project } = await (await user.request('/api/projects/import', { json: { title: 'Duplex', spec: file, region: 'in' } })).json();
+    for (const kind of ['cost', 'codes', 'structure', 'fire', 'lighting', 'solar', 'lowvoltage']) {
+      const got = await user.request(`/api/projects/${project.id}/engineering/${kind}`);
+      expect(got.status, kind).toBe(200);
+      const { report } = await got.json();
+      expect(report.kind).toBe(kind);
+      expect(report.summary.length).toBeGreaterThan(0);
+    }
+    // The price list is the region's, and its note says what it is.
+    const cost = await (await user.request(`/api/projects/${project.id}/engineering/cost`)).json();
+    expect(cost.report.data.currency).toBe('INR');
+    expect(cost.pricingNote).toContain('Illustrative');
+    // A setting is checked, kept, and used the next time.
+    const saved = await user.request(`/api/projects/${project.id}/engineering/solar`, { method: 'PUT', json: { options: { sunHours: 6.5 } } });
+    expect(saved.status).toBe(200);
+    expect((await saved.json()).report.assumptions.join(' ')).toContain('6.5 peak sun hours');
+    expect((await (await user.request(`/api/projects/${project.id}/engineering/solar`)).json()).options).toEqual({ sunHours: 6.5 });
+    expect((await (await user.request(`/api/projects/${project.id}`)).json()).project.engineering.solar).toEqual({ sunHours: 6.5 });
+    // A bad setting is refused, and not kept.
+    const bad = await user.request(`/api/projects/${project.id}/engineering/solar`, { method: 'PUT', json: { options: { sunHours: 40 } } });
+    expect(bad.status).toBeGreaterThanOrEqual(400);
+    expect((await (await user.request(`/api/projects/${project.id}/engineering/solar`)).json()).options).toEqual({ sunHours: 6.5 });
+    expect((await user.request(`/api/projects/${project.id}/engineering/nonsense`)).status).toBeGreaterThanOrEqual(400);
+    expect((await user.request('/api/projects/nope/engineering/cost')).status).toBe(404);
+  });
+
+  it('F-210: any country has a region, and places are found by city, country or currency', async () => {
+    const user = await signedIn();
+    const status = await (await user.request('/api/status')).json();
+    expect(status.regions.length).toBeGreaterThan(200);
+    expect(status.regions.find((r: { id: string }) => r.id === 'jp')).toMatchObject({ currency: 'JPY' });
+    const found = await (await user.request('/api/places?q=tokyo')).json();
+    expect(found.places[0]).toMatchObject({ id: 'jp', currency: 'JPY', kind: 'city' });
+    expect((await (await user.request('/api/places?q=rupee')).json()).places.some((p: { id: string }) => p.id === 'in')).toBe(true);
+    const { project } = await (await user.request('/api/projects', { json: { title: 'Tokyo flat', region: 'jp' } })).json();
+    expect(project.region).toBe('jp');
+    expect((await user.request('/api/places?q=x'.repeat(1))).status).toBe(200);
   });
 
   it('an unknown region falls back safely', async () => {
@@ -465,6 +503,41 @@ describe('the requirement becomes a plan', () => {
     const stream = await events(await user.request(`/api/projects/${project.id}/messages`, { json: { text: 'design' } }));
     expect(stream.at(-1)!.event).toBe('fail');
     expect(stream.at(-1)!.data.message).toContain('could not be reached');
+  });
+
+  it('F-241: with the AI busy, wiring and pipes asked for are laid out by the built-in rules, and nothing is overwritten', async () => {
+    const busy = (async () => new Response('{"error":{"code":503,"message":"high demand"}}', { status: 503 })) as unknown as typeof fetch;
+    const app503 = createApp(deps({ llm: new GatewayLlm({ baseUrl: 'http://ai.test/v1', model: 'default' }, busy, 1) }));
+    const user = browser(() => app503);
+    await user.request('/api/signup', { json: { email: 'busy@example.com', password: 'correct horse battery' } });
+    const spec = JSON.parse(readFileSync(new URL('../../../examples/03-2br-90m2/spec.json', import.meta.url), 'utf8'));
+    const { project } = await (await user.request('/api/projects/import', { json: { spec, title: 'Busy' } })).json();
+    const say = async (text: string) => events(await user.request(`/api/projects/${project.id}/messages`, { json: { text } }));
+    const now = async () => (await user.request(`/api/projects/${project.id}/services`)).json();
+
+    // A question, and a request for something else, still say the AI is busy, and change nothing.
+    for (const text of ['Why is there no wiring?', 'Add a balcony to the living room']) {
+      const failed = await say(text);
+      expect(failed.at(-1)).toMatchObject({ event: 'fail', data: { message: 'The LLM gateway returned HTTP 503.' } });
+      expect(failed.at(-1)!.data.hint).toMatch(/busy or down/);
+    }
+    expect((await now()).services).toBeNull();
+
+    const stream = await say('Design the wiring, plumbing and AC, with an AC in each bedroom');
+    expect(stream.map((e) => e.event)).toEqual(['tool_start', 'tool_end', 'reply']);
+    expect(stream.at(-1)!.data.content.text).toMatch(/AI is not answering right now.*built-in rules/);
+    const { services, calc, layouts } = await now();
+    expect(services.source).toBe('rules');
+    expect(services.plumbing.nodes.length).toBeGreaterThan(5);
+    const bedrooms = layouts[0].rooms.filter((r: { type: string }) => r.type === 'bedroom');
+    expect(calc.marks.filter((m: { kind: string }) => m.kind === 'ac-indoor')).toHaveLength(bedrooms.length);
+    expect(services.electrical.points.filter((p: { kind: string }) => p.kind === 'ac')).toHaveLength(bedrooms.length);
+    const { messages } = await (await user.request(`/api/projects/${project.id}`)).json();
+    expect(messages.at(-1)).toMatchObject({ role: 'assistant' });
+
+    // Asked again, the design that is there is kept.
+    expect((await say('Design the wiring and plumbing')).at(-1)!.event).toBe('fail');
+    expect((await now()).services).toEqual(services);
   });
 
   it('limits messages per organization', async () => {
@@ -503,7 +576,7 @@ describe('saved user state', () => {
     expect(last.some((m) => m.role === 'assistant')).toBe(true);
   });
 
-  it('a message can carry up to three pictures; the model sees them and only their count is kept', async () => {
+  it('a message can carry up to eight pictures; the model sees them and only their count is kept', async () => {
     const user = await signedIn();
     const { id } = await designed(user);
     const picture = 'data:image/jpeg;base64,/9j/AAAA';
@@ -513,7 +586,7 @@ describe('saved user state', () => {
     const mine = saved.messages.filter((m) => m.role === 'user').at(-1)!;
     expect(mine.content).toEqual({ text: 'use this sketch', attachments: 1 });
     expect(JSON.stringify(saved)).not.toContain('base64');
-    const tooMany = await user.request(`/api/projects/${id}/messages`, { json: { text: 'x', images: [picture, picture, picture, picture] } });
+    const tooMany = await user.request(`/api/projects/${id}/messages`, { json: { text: 'x', images: Array(9).fill(picture) } });
     expect(tooMany.status).toBe(400);
     const notAPicture = await user.request(`/api/projects/${id}/messages`, { json: { text: 'x', images: ['data:text/html;base64,PGI+'] } });
     expect(notAPicture.status).toBe(400);
@@ -558,6 +631,15 @@ describe('the views run without the model', () => {
       job = (await (await user.request(`/api/jobs/${exported.jobId}`)).json()).job;
     }
     expect(job.result.url).toContain('deck.pdf');
+    // F-231: the drawing set as a DWG and a DXF, through the same signed links, kept to the project's owner.
+    const cad = await (await user.request(`/api/projects/${id}/cad`, { json: {} })).json();
+    expect(cad.counts.plans).toBeGreaterThan(0);
+    expect(cad.counts.elevations).toBe(4);
+    const dwg = await user.request(new URL(cad.dwgUrl, 'http://localhost').pathname + new URL(cad.dwgUrl, 'http://localhost').search);
+    expect(dwg.status).toBe(200);
+    expect(dwg.headers.get('content-type')).toBe('application/acad');
+    expect(Buffer.from(await dwg.arrayBuffer()).subarray(0, 6).toString('latin1')).toBe('AC1032');
+    expect((await (await signedIn()).request(`/api/projects/${id}/cad`, { json: {} })).status).toBe(404);
     expect(model.chats.length).toBe(before);
   });
 
@@ -1068,8 +1150,6 @@ describe('F-132 metrics endpoint', () => {
 });
 
 describe('Objects, the furniture library and the World page', () => {
-  const json = (body: unknown, cookie: string) => ({ method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
-
   describe('models', () => {
     const glb = () => {
       const bytes = new Uint8Array(40);
@@ -1081,8 +1161,6 @@ describe('Objects, the furniture library and the World page', () => {
       const signup = await local.request('/api/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'a-long-enough-password' }) });
       return signup.headers.get('set-cookie')!.split(';')[0]!;
     };
-    const standIn = () => ({ start: async () => 'task-1', check: async () => ({ status: 'done' as const, glbUrl: 'https://cdn.test/a.glb' }), download: async () => glb() });
-
     it('keeps an upload to its own organization, and refuses what is not a GLB', async () => {
       const local = createApp(deps({ signingKey: 'key' }));
       const [mine, theirs] = [await signUp(local, 'model-a@example.com'), await signUp(local, 'model-b@example.com')];
@@ -1095,35 +1173,6 @@ describe('Objects, the furniture library and the World page', () => {
       expect(((await (await local.request('/api/objects', { headers: { cookie: theirs } })).json()) as { objects: unknown[] }).objects).toEqual([]);
     });
 
-    it('says AI models are not set up when there is no key', async () => {
-      const local = createApp(deps({ signingKey: 'key' }));
-      const cookie = await signUp(local, 'model-c@example.com');
-      expect(((await (await local.request('/api/objects', { headers: { cookie } })).json()) as { canGenerate: boolean }).canGenerate).toBe(false);
-      expect((await local.request('/api/objects/generate', json({ prompt: 'a cat' }, cookie))).status).toBe(503);
-    });
-
-    it('makes an AI model, only its owner can collect it, and the daily limit holds', async () => {
-      const local = createApp(deps({ signingKey: 'key', modelGenerator: standIn(), modelDailyLimit: 1 }));
-      const [mine, theirs] = [await signUp(local, 'model-d@example.com'), await signUp(local, 'model-e@example.com')];
-      expect((await local.request('/api/objects/generate', json({ prompt: 'x' }, mine))).status).toBe(400);
-      const task = (await (await local.request('/api/objects/generate', json({ prompt: 'A tabby cat!' }, mine))).json()) as { token: string; name: string };
-      expect(task.name).toBe('a-tabby-cat');
-      const query = `token=${encodeURIComponent(task.token)}&name=${task.name}`;
-      expect((await local.request(`/api/objects/generate/status?${query}`, { headers: { cookie: theirs } })).status).toBe(404);
-      const done = (await (await local.request(`/api/objects/generate/status?${query}`, { headers: { cookie: mine } })).json()) as { object: { name: string } };
-      expect(done.object.name).toBe('a tabby cat');
-      expect((await local.request('/api/objects/generate', json({ prompt: 'a second cat' }, mine))).status).toBe(429);
-    });
-
-    it('does not count a model the service refused to start', async () => {
-      const local = createApp(deps({ signingKey: 'key', modelDailyLimit: 1, modelGenerator: { ...standIn(), start: async () => { throw new Error('The AI model service account is out of credits.'); } } }));
-      const cookie = await signUp(local, 'model-f@example.com');
-      for (let i = 0; i < 2; i++) {
-        const response = await local.request('/api/objects/generate', json({ prompt: 'a cat' }, cookie));
-        expect(response.status).toBe(502);
-        expect(((await response.json()) as { error: { message: string } }).error.message).toMatch(/out of credits/);
-      }
-    });
   });
 
   it('serves the furniture library at /items, and nothing else from there', async () => {
@@ -1137,18 +1186,4 @@ describe('Objects, the furniture library and the World page', () => {
     expect((await local.request('/editor/x')).status).not.toBe(200);
   });
 
-  it('F-183: serves the endless world, its one inline script allowed by its hash and nothing else from outside', async () => {
-    const local = createApp(deps({ worldDir: join('apps', 'world') }));
-    const page = await local.request('/world/');
-    expect(page.status).toBe(200);
-    expect(await page.text()).toContain('OpenArch3D World');
-    const policy = page.headers.get('content-security-policy')!;
-    expect(policy).toMatch(/script-src 'self' https:\/\/cdn\.jsdelivr\.net 'wasm-unsafe-eval' 'sha256-[A-Za-z0-9+/=]{44}'/);
-    expect(policy).not.toContain("'unsafe-inline' https");
-    expect(policy).not.toMatch(/script-src[^;]*'unsafe-inline'/);
-    expect((await local.request('/world/src/main.js')).headers.get('content-type')).toContain('javascript');
-    expect(await (await local.request('/world/..%2F..%2Fpackage.json')).text()).not.toContain('"workspaces"');
-    expect((await local.request('/world')).status).toBe(302);
-    expect((await createApp(deps()).request('/world/')).status).toBe(404);
-  });
 });

@@ -1,6 +1,6 @@
-import { levelTitle } from '@openarch3d/spec';
-import { PAPER_MM, type Layout2D } from '@openarch3d/compiler-2d';
-import { Doc, needsDevanagari, drawPlan, drawTable, INK, MUTED, PAPER, planFits, RULE, type Sheet } from './draw.js';
+import { levelTitle, type Point } from '@openarch3d/spec';
+import { PAPER_MM, type Layout2D, type PlanFrame } from '@openarch3d/compiler-2d';
+import { Doc, needsDevanagari, drawPlan, drawTable, INK, MUTED, PAPER, planFits, RULE, type Color, type Column, type Sheet } from './draw.js';
 
 export interface TitleBlock {
   projectId: string;
@@ -12,10 +12,181 @@ export interface TitleBlock {
   orientation?: number;
 }
 
+/** F-204: a services sheet: what to draw over one level's plan, made by the caller from its services. */
+export interface ServicesSheet {
+  /** E for electrical, P for plumbing, M for the other systems: the sheet number's prefix. */
+  prefix: 'E' | 'P' | 'M';
+  title: string;
+  levelId: string;
+  runs: { color: string; path: Point[]; width: number; dashed?: boolean }[];
+  marks: { at: Point; symbol: string; color: string }[];
+  legend: { color: string; label: string }[];
+  notes: string[];
+}
+
+/** F-207: a schedule printed as a table: the board's circuits, the pipe sizes, the ducts. */
+export interface ServicesTable {
+  /** Sheet number, such as E-601. */
+  number: string;
+  title: string;
+  columns: Column[];
+  rows: (string | number)[][];
+  /** Lines under the table: totals and the checks made. */
+  lines: string[];
+}
+
+/** F-207: the single-line diagram, from the supply to each circuit. */
+export interface OneLineSheet {
+  number: string;
+  title: string;
+  nodes: { id: string; kind: string; label: string; detail: string; parent: string | null }[];
+}
+
 export interface DrawingSetOptions {
   paperSize: 'A1' | 'A3';
   scale: 100;
   titleBlock: TitleBlock;
+  /** F-204: wiring, plumbing and the other systems, a sheet each per level. */
+  services?: ServicesSheet[];
+  /** F-207: the schedules and the single-line diagram, after the services sheets. */
+  tables?: ServicesTable[];
+  oneLine?: OneLineSheet;
+  /** F-207: isometric riser drawings of the water and the drainage. */
+  isometrics?: IsometricDrawing[];
+  /** F-230: elevations and sections, drawn from the 3D model (compiler-3d's `drawView`). */
+  views?: DrawingView[];
+}
+
+/** F-230: a section or elevation in metres: u to the right, z up. The shape of compiler-3d's `DrawnView`. */
+export interface DrawingView {
+  id: string;
+  title: string;
+  kind: 'elevation' | 'section';
+  look: Point;
+  cut: { ref: string; loops: Point[][]; fill: boolean }[];
+  lines: [number, number, number, number][];
+  bounds: { u0: number; u1: number; z0: number; z1: number };
+  levels: { name: string; elevation: number }[];
+  ground: number;
+  trace?: [Point, Point];
+  rooms?: { name: string; u: number; z: number }[];
+}
+
+/** Scales a contractor reads, largest first: the views use the largest at which they fit. */
+const VIEW_SCALES = [100, 200, 250, 500];
+/** Room on paper, in mm, around a view: its title above, the ground line's run-out and level marks beside. */
+const VIEW_PAD = { left: 6, right: 44, top: 12, bottom: 8 };
+
+const levelText = (z: number) => {
+  const v = Math.round(z * 1000) / 1000;
+  return v === 0 ? '+/-0.000' : `${v > 0 ? '+' : '-'}${Math.abs(v).toFixed(3)}`;
+};
+
+/** A view's size on paper at a scale, in mm. */
+const viewSize = (v: DrawingView, scale: number) => ({
+  w: ((v.bounds.u1 - v.bounds.u0) * 1000) / scale + VIEW_PAD.left + VIEW_PAD.right,
+  h: ((v.bounds.z1 - v.ground) * 1000) / scale + VIEW_PAD.top + VIEW_PAD.bottom,
+});
+
+/** Draws one view with its top-left at (x, y) on the sheet. */
+function drawElevationView(sheet: Sheet, v: DrawingView, x: number, y: number, scale: number): void {
+  const k = 1000 / scale;
+  const X = (u: number) => x + VIEW_PAD.left + (u - v.bounds.u0) * k;
+  const Y = (z: number) => y + VIEW_PAD.top + (v.bounds.z1 - z) * k;
+  sheet.text(v.title, x + VIEW_PAD.left, y + 6, { size: 4, bold: true });
+  sheet.text(`1:${scale}`, x + VIEW_PAD.left + sheet.textWidth(v.title, 4, true) + 4, y + 6, { size: 3, color: MUTED });
+  for (const l of v.lines) sheet.line([X(l[0]), Y(l[1])], [X(l[2]), Y(l[3])], INK, 0.13);
+  for (const c of v.cut) {
+    for (const loop of c.loops) {
+      const pts = loop.map((p): Point => [X(p[0]), Y(p[1])]);
+      if (c.fill) sheet.polygon(pts, INK);
+      else sheet.polyline([...pts, pts[0]!], INK, 0.13);
+    }
+  }
+  for (const room of v.rooms ?? []) {
+    const w = sheet.textWidth(room.name, 2.4);
+    sheet.text(room.name, X(room.u) - w / 2, Y(room.z), { size: 2.4, color: MUTED });
+  }
+  // The ground line runs out past the building.
+  sheet.line([X(v.bounds.u0) - 4, Y(v.ground)], [X(v.bounds.u1) + 4, Y(v.ground)], INK, 0.5);
+  const marks = [
+    ...v.levels.map((l) => ({ z: l.elevation, label: `${l.name} ${levelText(l.elevation)}` })),
+    { z: v.bounds.z1, label: `Top ${levelText(v.bounds.z1)}` },
+    { z: v.ground, label: `Site level ${levelText(v.ground)}` },
+  ];
+  const used: number[] = [];
+  const mx = X(v.bounds.u1) + 5;
+  for (const m of marks) {
+    const my = Y(m.z);
+    if (used.some((u) => Math.abs(u - my) < 3.2)) continue;
+    used.push(my);
+    sheet.line([X(v.bounds.u0), my], [mx + 2, my], RULE, 0.1);
+    sheet.polygon([[mx, my], [mx + 1.2, my - 1.8], [mx - 1.2, my - 1.8]], INK);
+    sheet.text(sheet.fit(m.label, VIEW_PAD.right - 8, 2.4), mx + 3, my + 0.8, { size: 2.4 });
+  }
+}
+
+/** A section's cut line on a plan: a thin chain line with a lettered circle and an arrow at each end. */
+function drawSectionMark(sheet: Sheet, frame: PlanFrame, v: DrawingView): void {
+  if (!v.trace) return;
+  const P = (p: Point): Point => [frame.X(p[0]), frame.Y(p[1])];
+  const [a, b] = v.trace.map(P) as [Point, Point];
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  for (let d = 0; d < len; d += 6) {
+    const t0 = d / len, t1 = Math.min(1, (d + 4) / len);
+    sheet.line([a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0], [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1], INK, 0.25);
+  }
+  const letter = v.title.replace(/^Section\s+/, '').split(/[–-]/)[0]!.trim().slice(0, 2);
+  // On paper y runs down, so the plan's look turns over.
+  const look: Point = [v.look[0], -v.look[1]];
+  for (const end of [a, b]) {
+    const circle: Point[] = Array.from({ length: 20 }, (_, i): Point => [end[0] + 2.6 * Math.cos((i / 20) * Math.PI * 2), end[1] + 2.6 * Math.sin((i / 20) * Math.PI * 2)]);
+    sheet.polygon(circle, PAPER);
+    sheet.polyline([...circle, circle[0]!], INK, 0.3);
+    sheet.text(letter, end[0] - sheet.textWidth(letter, 2.8, true) / 2, end[1] + 1, { size: 2.8, bold: true });
+    const tip: Point = [end[0] + look[0] * 5.2, end[1] + look[1] * 5.2];
+    const side: Point = [-look[1] * 1.6, look[0] * 1.6];
+    const base: Point = [end[0] + look[0] * 2.8, end[1] + look[1] * 2.8];
+    sheet.polygon([tip, [base[0] + side[0], base[1] + side[1]], [base[0] - side[0], base[1] - side[1]]], INK);
+  }
+}
+
+/**
+ * F-230: views packed onto sheets in rows, at the largest scale at which the largest fits, numbered from `first`.
+ * @deterministic
+ */
+export function packViews(views: DrawingView[], area: { w: number; h: number }, first: number): { number: string; scale: number; placed: { view: DrawingView; x: number; y: number }[] }[] {
+  if (!views.length) return [];
+  const scale = VIEW_SCALES.find((s) => views.every((v) => { const size = viewSize(v, s); return size.w <= area.w && size.h <= area.h; })) ?? VIEW_SCALES.at(-1)!;
+  const sheets: { number: string; scale: number; placed: { view: DrawingView; x: number; y: number }[] }[] = [];
+  let current: (typeof sheets)[number] | null = null;
+  let x = 0, y = 0, rowH = 0;
+  for (const view of views) {
+    const size = viewSize(view, scale);
+    if (current && x + size.w > area.w) {
+      x = 0;
+      y += rowH;
+      rowH = 0;
+    }
+    if (!current || y + size.h > area.h) {
+      current = { number: `A-${first + sheets.length}`, scale, placed: [] };
+      sheets.push(current);
+      x = 0; y = 0; rowH = 0;
+    }
+    current.placed.push({ view, x, y });
+    x += size.w;
+    rowH = Math.max(rowH, size.h);
+  }
+  return sheets;
+}
+
+/** F-207: an isometric drawing in metres, y down the page; it is scaled to fit its sheet. */
+export interface IsometricDrawing {
+  number: string;
+  title: string;
+  lines: { color: string; pts: Point[]; width: number; dashed?: boolean }[];
+  labels: { at: Point; text: string; color: string }[];
+  legend: { color: string; label: string }[];
 }
 
 const MARGIN = 10;
@@ -107,11 +278,58 @@ function drawLegend(sheet: Sheet, scale: number, orientation: number): void {
  * The document a contractor prints: cover, one sheet per level at true scale, then notes.
  * @deterministic
  */
+/** E-101, P-101, M-101: the prefix of the services, the number of the level. */
+const serviceNumber = (x: ServicesSheet, layouts: Layout2D[]) => `${x.prefix}-${101 + Math.max(0, layouts.findIndex((l) => l.level.levelId === x.levelId))}`;
+const hex = (h: string): Color => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
+
+/** Runs as coloured lines, points as small squares with their symbol, and a legend in the corner. */
+function drawServices(sheet: Sheet, frame: PlanFrame, x: ServicesSheet): void {
+  const P = (p: Point): Point => [frame.X(p[0]), frame.Y(p[1])];
+  for (const r of x.runs) {
+    const pts = r.path.map(P);
+    if (!r.dashed) sheet.polyline(pts, hex(r.color), r.width);
+    else
+      for (let i = 1; i < pts.length; i++) {
+        // Dashes of 1.5 mm with 1 mm gaps, for what falls by gravity.
+        const [a, b] = [pts[i - 1]!, pts[i]!];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        for (let d = 0; d < len; d += 2.5) {
+          const t0 = d / len;
+          const t1 = Math.min(1, (d + 1.5) / len);
+          sheet.line([a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0], [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1], hex(r.color), r.width);
+        }
+      }
+  }
+  for (const m of x.marks) {
+    const [cx, cy] = P(m.at);
+    sheet.rect(cx - 1.6, cy - 1.6, 3.2, 3.2, PAPER);
+    sheet.frame(cx - 1.6, cy - 1.6, 3.2, 3.2, hex(m.color), 0.3);
+    sheet.text(m.symbol.slice(0, 4), cx - sheet.textWidth(m.symbol.slice(0, 4), 1.4, true) / 2, cy + 0.5, { size: 1.4, bold: true });
+  }
+  let y = MARGIN + 8;
+  const lx = MARGIN + 4;
+  sheet.text(x.title, lx, y, { size: 4, bold: true });
+  y += 5;
+  for (const l of x.legend.slice(0, 18)) {
+    sheet.line([lx, y - 1], [lx + 6, y - 1], hex(l.color), 0.8);
+    sheet.text(l.label, lx + 8, y, { size: 2.6, color: MUTED });
+    y += 3.6;
+  }
+  for (const n of x.notes.slice(0, 6)) {
+    y = sheet.paragraph(n, lx, y + 1, 110, { size: 2.4, color: MUTED });
+  }
+}
+
 export async function buildDrawingSet(layouts: Layout2D[], opts: DrawingSetOptions): Promise<Uint8Array> {
   const [paperW, paperH] = PAPER_MM[opts.paperSize];
   const doc = await Doc.create(opts.titleBlock.title, needsDevanagari(opts.titleBlock.title, layouts.map((layout) => layout.rooms)));
   const numbers = sheetNumbers(layouts);
   const scaleLabel = `1:${opts.scale} at ${opts.paperSize}`;
+  // F-230: elevations from A-201, sections from A-301.
+  const viewArea = planArea(opts.paperSize);
+  const elevationSheets = packViews((opts.views ?? []).filter((v) => v.kind === 'elevation'), viewArea, 201);
+  const sectionSheets = packViews((opts.views ?? []).filter((v) => v.kind === 'section'), viewArea, 301);
+  const viewSheets = [...elevationSheets, ...sectionSheets];
   const page = () => {
     const sheet = doc.addPage(paperW, paperH);
     sheet.rect(0, 0, paperW, paperH, PAPER);
@@ -125,6 +343,11 @@ export async function buildDrawingSet(layouts: Layout2D[], opts: DrawingSetOptio
   const index: (string | number)[][] = [
     [numbers.cover, 'Cover and sheet index'],
     ...layouts.map((layout, i) => [numbers.levels[i]!, `Plan: ${levelTitle(layout.level)}`]),
+    ...viewSheets.map((s) => [s.number, s.placed.map((p) => p.view.title).join(', ')]),
+    ...(opts.services ?? []).map((x) => [serviceNumber(x, layouts), x.title]),
+    ...(opts.oneLine ? [[opts.oneLine.number, opts.oneLine.title]] : []),
+    ...(opts.isometrics ?? []).map((x) => [x.number, x.title]),
+    ...(opts.tables ?? []).map((t) => [t.number, t.title]),
     [numbers.notes, 'Notes'],
   ];
   drawTable(
@@ -139,15 +362,115 @@ export async function buildDrawingSet(layouts: Layout2D[], opts: DrawingSetOptio
 
   layouts.forEach((layout, i) => {
     const sheet = page();
-    drawPlan(sheet, layout, {
+    const frame = drawPlan(sheet, layout, {
       area: planArea(opts.paperSize),
       scale: opts.scale,
       dims: true,
       tagWalls: true,
     });
+    for (const v of opts.views ?? []) if (v.kind === 'section') drawSectionMark(sheet, frame, v);
     drawLegend(sheet, opts.scale, opts.titleBlock.orientation ?? 0);
     drawTitleBlock(sheet, opts.titleBlock, levelTitle(layout.level), scaleLabel, numbers.levels[i]!);
   });
+
+  for (const s of viewSheets) {
+    const sheet = page();
+    for (const { view, x, y } of s.placed) drawElevationView(sheet, view, viewArea.x + x, viewArea.y + y, s.scale);
+    const what = s.placed.every((p) => p.view.kind === 'section') ? 'Sections' : 'Elevations';
+    drawTitleBlock(sheet, opts.titleBlock, what, `1:${s.scale} at ${opts.paperSize}`, s.number);
+  }
+
+  // F-204: the services over each level's plan, without dimensions so they read clearly.
+  for (const x of opts.services ?? []) {
+    const layout = layouts.find((l) => l.level.levelId === x.levelId);
+    if (!layout) continue;
+    const sheet = page();
+    const frame = drawPlan(sheet, layout, { area: planArea(opts.paperSize), scale: opts.scale, dims: false, tagWalls: false });
+    drawServices(sheet, frame, x);
+    drawTitleBlock(sheet, opts.titleBlock, x.title, scaleLabel, serviceNumber(x, layouts));
+  }
+
+  // F-207: the single-line diagram, top to bottom: supply, meter, incomer, protection, busbar, then the circuits in a row.
+  if (opts.oneLine) {
+    const sheet = page();
+    sheet.text(opts.oneLine.title, MARGIN + 5, 25, { size: 6, bold: true });
+    const chain = opts.oneLine.nodes.filter((n) => n.kind !== 'circuit');
+    const circuits = opts.oneLine.nodes.filter((n) => n.kind === 'circuit');
+    const cx = MARGIN + 60;
+    let y = 40;
+    for (const n of chain) {
+      sheet.frame(cx - 22, y - 5, 44, 9, INK, 0.35);
+      sheet.text(sheet.fit(n.label, 42, 3, true), cx - 21, y - 0.6, { size: 3, bold: true });
+      sheet.text(n.detail, cx + 26, y - 0.6, { size: 2.6, color: MUTED });
+      sheet.line([cx, y + 4], [cx, y + 9], INK, 0.35);
+      y += 14;
+    }
+    // The busbar across, a drop to each circuit's breaker.
+    const across = Math.min(paperW - MARGIN * 3 - BLOCK_W - cx + 20, Math.max(40, circuits.length * 26));
+    const step = circuits.length > 1 ? across / (circuits.length - 1) : 0;
+    const bx = cx - 20;
+    sheet.line([bx, y - 5], [bx + across, y - 5], INK, 0.8);
+    circuits.forEach((n, i) => {
+      const x = bx + i * step;
+      sheet.line([x, y - 5], [x, y + 4], INK, 0.35);
+      sheet.frame(x - 2, y + 4, 4, 6, INK, 0.35);
+      const [first, ...rest] = n.detail.split(', ');
+      sheet.text(sheet.fit(n.label, Math.max(step - 2, 20), 2.4, true), x - 2, y + 14, { size: 2.4, bold: true });
+      sheet.text(sheet.fit(first ?? '', Math.max(step - 2, 20), 2.2), x - 2, y + 17.5, { size: 2.2, color: MUTED });
+      sheet.text(sheet.fit(rest.join(', '), Math.max(step - 2, 20), 2.2), x - 2, y + 20.5, { size: 2.2, color: MUTED });
+    });
+    drawTitleBlock(sheet, opts.titleBlock, opts.oneLine.title, 'Not to scale', opts.oneLine.number);
+  }
+  for (const iso of opts.isometrics ?? []) {
+    const sheet = page();
+    sheet.text(iso.title, MARGIN + 5, 25, { size: 6, bold: true });
+    const all = iso.lines.flatMap((l) => l.pts);
+    const xs = all.map((p) => p[0]);
+    const ys = all.map((p) => p[1]);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const areaW = paperW - MARGIN * 4 - BLOCK_W;
+    const areaH = paperH - MARGIN * 2 - 50;
+    const k = Math.min(areaW / Math.max(x1 - x0, 1), areaH / Math.max(y1 - y0, 1));
+    // Centred in the space left of the title block.
+    const left = MARGIN + 10 + (areaW - (x1 - x0) * k) / 2;
+    const P = (p: Point): Point => [left + (p[0] - x0) * k, 40 + (p[1] - y0) * k];
+    for (const l of iso.lines) {
+      const pts = l.pts.map(P);
+      if (!l.dashed) sheet.polyline(pts, hex(l.color), l.width);
+      else
+        for (let i = 1; i < pts.length; i++) {
+          const [a, b] = [pts[i - 1]!, pts[i]!];
+          const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          for (let d = 0; d < len; d += 2.5) {
+            const t0 = d / len;
+            const t1 = Math.min(1, (d + 1.5) / len);
+            sheet.line([a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0], [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1], hex(l.color), l.width);
+          }
+        }
+    }
+    for (const label of iso.labels) {
+      const [x, y] = P(label.at);
+      sheet.text(label.text, x + 1, y - 1, { size: 2.2, bold: label.text.length <= 4, color: label.text.length <= 4 ? INK : MUTED });
+    }
+    let ly = 32;
+    for (const l of iso.legend) {
+      sheet.line([paperW - MARGIN * 2 - BLOCK_W - 40, ly - 1], [paperW - MARGIN * 2 - BLOCK_W - 34, ly - 1], hex(l.color), 0.8);
+      sheet.text(l.label, paperW - MARGIN * 2 - BLOCK_W - 32, ly, { size: 2.6, color: MUTED });
+      ly += 4;
+    }
+    drawTitleBlock(sheet, opts.titleBlock, iso.title, 'Isometric, not to scale', iso.number);
+  }
+  for (const t of opts.tables ?? []) {
+    const fresh = () => {
+      const sheet = page();
+      sheet.text(t.title, MARGIN + 5, 25, { size: 6, bold: true });
+      drawTitleBlock(sheet, opts.titleBlock, t.title, 'Not to scale', t.number);
+      return { sheet, y: 38 };
+    };
+    let at = drawTable(fresh(), MARGIN + 5, t.columns, t.rows, fresh, paperH - MARGIN - 30);
+    at = { ...at, y: at.y + 6 };
+    for (const line of t.lines) at.y = at.sheet.paragraph(line, MARGIN + 5, at.y, paperW - MARGIN * 3 - BLOCK_W - 10, { size: 3, color: MUTED }) + 1;
+  }
 
   const notes = page();
   notes.text('Notes', MARGIN + 5, 25, { size: 6, bold: true });
@@ -156,7 +479,12 @@ export async function buildDrawingSet(layouts: Layout2D[], opts: DrawingSetOptio
     'All dimensions are in metres. Do not scale from a print: use the stated dimensions.',
     'Exterior dimension chains run along wall centerlines. Room dimensions are clear, between wall faces.',
     'Verify all dimensions on site before work starts.',
-    'This set covers plan geometry only. It excludes structural, fire and MEP engineering.',
+    opts.services?.length
+      ? 'The services sheets are an indicative design from the plan: a licensed electrician, plumber and services engineer must check and complete them. Structural and fire engineering are excluded.'
+      : `This set covers the building's geometry${viewSheets.length ? ': plans, elevations and sections' : ' in plan'}. It excludes structural, fire and MEP engineering.`,
+    ...(viewSheets.length
+      ? ['Elevations and sections are drawn from the 3D model. Slab and roof thicknesses there are indicative until the structure is designed; levels are finished floor levels above the ground floor (+/-0.000).']
+      : []),
     'A design review by a licensed professional against local code is required before construction.',
   ];
   general.forEach((note, i) => {

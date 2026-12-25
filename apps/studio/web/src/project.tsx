@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { answerTourSounds } from './tour-sounds.js';
 import { answerTourVoice, MicButton } from './voice-input.js';
 import { SceneTab } from './scene-tab.js';
@@ -8,41 +8,40 @@ import { useConfirm } from './confirm.js';
 import { EditTab } from './editor.js';
 import { PickPanel } from './area-editor.js';
 import type { Mood } from '@openarch3d/tour/realism';
+import type { Layout2D } from '@openarch3d/compiler-2d';
+import type { ServicesView } from '@openarch3d/services/three';
 import { Brand } from './main.js';
 import { MarketingTab } from './marketing.js';
+import { PhotosTab } from './photos.js';
 import { BuyerLinkCard, ShareCard } from './share.js';
 import { ThemeSwitch } from './theme-switch.js';
-import { UndoButton, VersionsMenu } from './versions.js';
-import { RealLookButton } from './real-look.js';
-import { ModelPicker, MODELS_CHANGED } from './models.js';
+import { VersionsMenu } from './versions.js';
+import { ModelPicker, modelsChanged } from './models.js';
 import { shrinkPicture } from './pictures.js';
-import { BriefTab, DesignTab, OptionsTab } from './design.js';
+import { ASK_EVENT, askAssistant, takeAsk, withAsk } from './ask.js';
+import { followPhotos, MARKETING_JOBS, startMaking } from './making.js';
+import { BriefTab, DesignTab } from './design.js';
+import { MapTab } from './map-tab.js';
+import { formatMoney as money } from './money.js';
+import { isEngineeringKind, shownKinds } from './catalog.js';
+import { AskCard } from './ask-card.js';
+import { Ribbon, RIBBON_COMMAND, type ProjectKinds, type RibbonCommandName } from './ribbon.js';
+import './workspace.css';
 
 const Viewer3D = lazy(() => import('./viewer.js'));
-const ServicesTab = lazy(() => import('./services.js'));
+// F-199, F-200: a building's wiring and plumbing, or an area's utilities.
+const ServicesTab = lazy(() => import('./utilities.js'));
+const EngineeringTab = lazy(() => import('./engineering.js'));
 type DetailTile = import('./viewer.js').DetailTile;
 
 const SQFT_PER_M2 = 10.7639;
 /** F-197: one flow across the top, from what was asked to what is handed over. */
-const FLOW = [
-  ['brief', 'Brief'],
-  ['options', 'Options'],
-  ['plan', 'Plan'],
-  ['design', 'Design'],
-  ['services', 'Services'],
-  ['3d', '3D'],
-  ['tour', 'Tour'],
-  ['marketing', 'Video & marketing'],
-  ['exports', 'Export'],
-] as const;
-/** Tools beside the flow, for working on one part by hand. */
-const MORE = [
-  ['parts', 'Parts'],
-  ['edit', 'Edit'],
-  ['scene', 'Scene'],
-] as const;
 /** After these succeed, what the tabs show is out of date. */
-const CHANGES_PLAN = new Set(['parse_brief', 'compile_plan', 'fix_plan', 'update_spec', 'furnish_room', 'edit_district', 'make_object', 'versions', 'plan_options', 'design_services', 'edit_services']);
+const CHANGES_PLAN = new Set(['parse_brief', 'compile_plan', 'fix_plan', 'update_spec', 'furnish_room', 'edit_district', 'add_building', 'make_object', 'versions', 'plan_options', 'design_services', 'edit_services', 'design_utilities', 'edit_utilities']);
+/** F-233: after these, only the pages that show what was made look again; the model and walkthrough stay as they are. */
+const MAKES_FILES = new Set(['engineering_report', 'make_photos', 'create_marketing', 'compose_video', 'create_pictures', 'selling_details']);
+/** The steps that are worth opening before anything is built. */
+const BEFORE_BUILD = new Set(['map', 'brief', 'design', 'scene']);
 
 interface Step {
   name: string;
@@ -106,7 +105,7 @@ function AssistantText({ text }: { text: string }) {
   );
 }
 
-const MAX_PICTURES = 3;
+const MAX_PICTURES = 8;
 
 /**
  * F-190: what the chat asked the walkthrough to show, kept until the walkthrough is ready for it,
@@ -118,24 +117,6 @@ const askWalkthrough = (show: string) => {
   walkthroughWanted = show;
   window.dispatchEvent(new Event(WALKTHROUGH_EVENT));
 };
-/**
- * F-183: open the project in the endless world, in a new tab. The tab opens at once, on the click, so
- * no browser blocks it; it is sent on to the world once the project's model is ready.
- */
-async function openInWorld(project: Project, tab: Window | null): Promise<string | null> {
-  try {
-    const model = await api<{ glbUrl: string }>(`/projects/${project.id}/scene`, {});
-    const file = new URL(model.glbUrl, location.href);
-    const url = `/world/?project=${encodeURIComponent(project.title.slice(0, 80))}&model=${encodeURIComponent(file.pathname + file.search)}`;
-    if (tab) tab.location.href = url;
-    else window.open(url, '_blank');
-    return null;
-  } catch (error) {
-    tab?.close();
-    return (error as Error).message;
-  }
-}
-
 /** The message the walkthrough frame takes for each thing the chat or a button can ask of it. */
 const walkthroughCommand = (show: string): Record<string, unknown> | null =>
   show === 'start-tour' || show === 'stop-tour'
@@ -148,7 +129,7 @@ const walkthroughCommand = (show: string): Record<string, unknown> | null =>
           ? { type: 'tour-command', command: 'style', style: show.slice('style-'.length) }
           : null;
 
-function Chat({ project, onPlanChanged, onProject, onWalkthrough, onBuild }: { project: Project; onPlanChanged: () => void; onProject: () => void; onWalkthrough: (show: string) => void; onBuild: () => void }) {
+function Chat({ project, onPlanChanged, onMade, onProject, onWalkthrough, onBuild, onBusy }: { project: Project; onBusy: (busy: boolean) => void; onPlanChanged: () => void; onMade: () => void; onProject: () => void; onWalkthrough: (show: string) => void; onBuild: () => void }) {
   const [messages, setMessages] = useState<Message[] | null>(null);
   const [pictures, setPictures] = useState<string[]>([]);
   const [pictureError, setPictureError] = useState('');
@@ -170,6 +151,7 @@ function Chat({ project, onPlanChanged, onProject, onWalkthrough, onBuild }: { p
   const [steps, setSteps] = useState<Step[]>([]);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  useEffect(() => onBusy(busy), [busy, onBusy]);
   const [failure, setFailure] = useState<{ message: string; hint?: string } | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const started = useRef(false);
@@ -185,7 +167,7 @@ function Chat({ project, onPlanChanged, onProject, onWalkthrough, onBuild }: { p
           if (event === 'tool_start') setSteps((list) => [...list, { name: data.name, state: 'running' }]);
           else if (event === 'tool_end') {
             // F-192: the chat chose other models; the pickers show it.
-            if (data.name === 'ai_model' && data.ok) window.dispatchEvent(new Event(MODELS_CHANGED));
+            if (data.name === 'ai_model' && data.ok) modelsChanged();
             setSteps((list) => {
               const next = [...list];
               const index = next.findLastIndex((step) => step.name === data.name && step.state === 'running');
@@ -193,7 +175,15 @@ function Chat({ project, onPlanChanged, onProject, onWalkthrough, onBuild }: { p
               return next;
             });
             if (data.ok && CHANGES_PLAN.has(data.name)) onPlanChanged();
-            if (data.name === 'parse_brief') onProject();
+            if (data.ok && MAKES_FILES.has(data.name)) {
+              if (typeof data.jobId === 'string') {
+                if (data.name === 'make_photos') followPhotos(project.id, data.jobId);
+                else if (MARKETING_JOBS[data.name]) startMaking(project.id, { jobId: data.jobId, name: MARKETING_JOBS[data.name]! });
+              }
+              onMade();
+            }
+            // F-259: any of these can be a project's first design, such as a map, and the page looks at it at once.
+            if (data.name === 'parse_brief' || (data.ok && (CHANGES_PLAN.has(data.name) || data.name === 'write_scene'))) onProject();
             if (data.ok && typeof data.show === 'string') onWalkthrough(data.show);
             // F-194: a build the chat started is followed on the Design step.
             if (data.ok && (data.name === 'run_plan' || data.name === 'redo_part')) onBuild();
@@ -209,7 +199,7 @@ function Chat({ project, onPlanChanged, onProject, onWalkthrough, onBuild }: { p
         setBusy(false);
       }
     },
-    [project.id, onPlanChanged, onProject, onWalkthrough, onBuild],
+    [project.id, onPlanChanged, onMade, onProject, onWalkthrough, onBuild],
   );
 
   useEffect(() => {
@@ -230,6 +220,26 @@ function Chat({ project, onPlanChanged, onProject, onWalkthrough, onBuild }: { p
     end.current?.scrollIntoView({ block: 'end' });
   }, [messages, steps, failure]);
 
+  // F-232: a button on any screen put words here, to finish and send.
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const take = () => {
+      const ask = takeAsk();
+      if (!ask) return;
+      setText((now) => withAsk(now, ask));
+      requestAnimationFrame(() => {
+        const area = box.current;
+        if (!area) return;
+        area.focus();
+        area.setSelectionRange(area.value.length, area.value.length);
+        area.scrollTop = area.scrollHeight;
+      });
+    };
+    take();
+    window.addEventListener(ASK_EVENT, take);
+    return () => window.removeEventListener(ASK_EVENT, take);
+  }, []);
+
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const typed = text.trim();
@@ -245,7 +255,7 @@ function Chat({ project, onPlanChanged, onProject, onWalkthrough, onBuild }: { p
     <section className="chat" aria-label="Conversation">
       <ModelPicker compact />
       <div className="messages">
-        {messages?.length === 0 && !busy && <p className="muted">Tell me about the home you have in mind, or ask me anything about it.</p>}
+        {messages?.length === 0 && !busy && <p className="muted">Tell me what you want to build, from one room to a city, and add photos you like, a sketch or a plan. You can ask me anything about it too.</p>}
         {messages?.map((message) => (
           <Fragment key={message.id}>
             {message.content.tools && message.content.tools.length > 0 && <Steps steps={message.content.tools.map((tool) => ({ name: tool.name, state: tool.ok ? 'ok' : 'failed' }))} />}
@@ -300,6 +310,7 @@ function Chat({ project, onPlanChanged, onProject, onWalkthrough, onBuild }: { p
         </button>
         <MicButton disabled={busy} onHeard={(heard) => setText((now) => (now.trim() ? `${now.trim()} ${heard}` : heard))} />
         <textarea
+          ref={box}
           aria-label="Your message"
           rows={1}
           value={text}
@@ -328,7 +339,8 @@ const levelName = (id: string) => `${id.charAt(0).toUpperCase()}${id.slice(1).re
 
 const area = (m2: number) => `${m2.toFixed(1)} m² · ${Math.round(m2 * SQFT_PER_M2).toLocaleString()} sq ft`;
 
-function PlanTab({ project, version, go }: { project: Project; version: number; go: (path: string) => void }) {
+/** The finished drawing with its checks and areas. F-236: a view of the one Plan page. */
+function PlanSheet({ project, version, go, onDrawn }: { project: Project; version: number; go: (path: string) => void; onDrawn: () => void }) {
   const [data, setData] = useState<any>(null);
   const [level, setLevel] = useState(0);
 
@@ -336,14 +348,17 @@ function PlanTab({ project, version, go }: { project: Project; version: number; 
     let live = true;
     setData(null);
     api(`/projects/${project.id}/plan`)
-      .then((result) => live && setData(result))
+      .then((result) => {
+        if (!live) return;
+        setData(result);
+        if (result.plan) onDrawn();
+      })
       .catch((error: Error) => live && setData({ plan: null, error: { message: error.message } }));
     return () => {
       live = false;
     };
   }, [project.id, version]);
 
-  if (!project.specId) return <div className="placeholder">Your floor plan appears here once the assistant has read your requirement.</div>;
   if (!data) return <div className="placeholder">Loading the plan…</div>;
   if (data.sceneOnly) {
     return (
@@ -356,7 +371,7 @@ function PlanTab({ project, version, go }: { project: Project; version: number; 
     );
   }
   if (data.districtOnly) {
-    return <div className="placeholder">This project is an outer area with no building designed in it yet. See it on the Parts tab, or ask the assistant to design a building in it.</div>;
+    return <div className="placeholder">This project is a map with no building of yours yet. Add one on the Map page.</div>;
   }
   if (!data.plan) {
     return (
@@ -456,121 +471,6 @@ function PlanTab({ project, version, go }: { project: Project; version: number; 
   );
 }
 
-interface DistrictView {
-  name: string;
-  svg: string;
-  totals: { builtArea: number; fsi: number; openSpaceShare: number };
-  maxFsi?: number;
-  roads: { name: string; kind: string; width: number }[];
-  rails: { name: string; kind: string; level: string }[];
-  parcels: { name: string; zone: string; area: number; floors: number; fsi: number; building?: string }[];
-  objects: { name: string; placeId: string; elevation: number }[];
-}
-
-interface PartsView {
-  entries: { id: string; label: string; name: string; summary: string; depth: number }[];
-  issues: { partId: string; message: string; hint: string }[];
-}
-
-/** F-173: every part of the project, outer to inner, and anything that does not sit right in its outer part. */
-function PartsList({ parts }: { parts: PartsView }) {
-  return (
-    <div className="parts">
-      <ul className="parts-tree">
-        {parts.entries.slice(0, 400).map((e) => (
-          <li key={e.id} style={{ paddingLeft: `${e.depth * 1.25}rem` }}>
-            <span className="muted small">{e.label}</span> <strong>{e.name}</strong> <span className="muted small">· {e.summary}</span>
-          </li>
-        ))}
-      </ul>
-      {parts.entries.length > 400 && <p className="muted small">And {parts.entries.length - 400} more parts.</p>}
-      {parts.issues.length > 0 && (
-        <ul className="parts-issues">
-          {parts.issues.map((issue, i) => (
-            <li key={i} className="bad">{issue.message} <span className="muted">{issue.hint}</span></li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-/** F-155, F-173: the project as parts, then its outer area, of any size: master plan, numbers, plots, objects and model. */
-function DistrictTab({ project, version }: { project: Project; version: number }) {
-  const [data, setData] = useState<{ district: DistrictView | null; parts?: PartsView | null; error?: string } | null>(null);
-  useEffect(() => {
-    let live = true;
-    setData(null);
-    api<{ district: DistrictView | null }>(`/projects/${project.id}/district`)
-      .then((result) => live && setData(result))
-      .catch((error: Error) => live && setData({ district: null, error: error.message }));
-    return () => {
-      live = false;
-    };
-  }, [project.id, version]);
-  // The sheet is drawn on the server; showing it as a picture keeps its text from ever running as markup.
-  const sheet = useMemo(() => (data?.district ? URL.createObjectURL(new Blob([data.district.svg], { type: 'image/svg+xml' })) : ''), [data]);
-  useEffect(() => () => void (sheet && URL.revokeObjectURL(sheet)), [sheet]);
-
-  if (!data) return <div className="placeholder">Reading the parts…</div>;
-  if (data.error) return <div className="placeholder">{data.error}</div>;
-  const d = data.district;
-  const parts = data.parts ? <PartsList parts={data.parts} /> : null;
-  if (!d) {
-    return (
-      <div className="district">
-        {parts}
-        <div className="placeholder">
-          No outer area yet. Ask in the chat, for example: "Put this home in Dadar, Mumbai", or "Plan a 25 acre township with 5 towers of 20 floors, a school, two parks and a metro line."
-        </div>
-      </div>
-    );
-  }
-  const pct = (n: number) => `${(n * 100).toFixed(1)} %`;
-  return (
-    <div className="district">
-      {parts}
-      <div className="district-head">
-        <h2>{d.name}</h2>
-      </div>
-      <p className="muted small">
-        Built-up {Math.round(d.totals.builtArea).toLocaleString()} m² · FSI {d.totals.fsi.toFixed(2)}{d.maxFsi !== undefined ? ` of ${d.maxFsi}` : ''} · open space {pct(d.totals.openSpaceShare)} · {d.roads.length} roads · {d.rails.length} rail lines · {d.objects.length} objects
-      </p>
-      <img className="district-sheet" src={sheet} alt={`Master plan of ${d.name}`} />
-      <p className="muted small">The whole project in 3D, with this area and every building in it, is on the 3D tab.</p>
-      <h3>Plots</h3>
-      <table className="schedule">
-        <thead>
-          <tr><th>Plot</th><th>Use</th><th>Area</th><th>Floors</th><th>FSI</th><th>Building</th></tr>
-        </thead>
-        <tbody>
-          {d.parcels.map((p) => (
-            <tr key={p.name}>
-              <td>{p.name}</td>
-              <td>{p.zone}</td>
-              <td>{p.area.toLocaleString()} m²</td>
-              <td>{p.floors || '–'}</td>
-              <td className={d.maxFsi !== undefined && p.fsi > d.maxFsi ? 'bad' : ''}>{p.floors ? p.fsi.toFixed(2) : '–'}</td>
-              <td>{p.building ?? ''}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {d.objects.length > 0 && (
-        <>
-          <h3>Objects</h3>
-          <ul className="district-objects">
-            {d.objects.map((o) => (
-              <li key={o.placeId}>{o.name}{o.elevation > 3 ? ' (on the viaduct)' : ''}</li>
-            ))}
-          </ul>
-        </>
-      )}
-      <p className="muted small">Change it in the chat: add a road or a metro line, make a plot taller, or add a train, station or kiosk.</p>
-    </div>
-  );
-}
-
 function ThreeTab({ project, version, onChanged }: { project: Project; version: number; onChanged: () => void }) {
   const [scene, setScene] = useState<{ glbUrl?: string; whole?: boolean; note?: string; tiles?: DetailTile[]; mood?: Mood; error?: string } | null>(null);
   const [pick, setPick] = useState<{ at: [number, number]; height: number; specRef?: string } | null>(null);
@@ -585,8 +485,21 @@ function ThreeTab({ project, version, onChanged }: { project: Project; version: 
       live = false;
     };
   }, [project.id, project.specId, version]);
+  // F-250: the water and power of one building. In a whole area each building stands on its plot, so they would not line up.
+  const [services, setServices] = useState<(ServicesView & { layouts: Layout2D[] }) | 'none' | null>(null);
+  const single = Boolean(scene?.glbUrl && !scene.whole);
+  useEffect(() => {
+    setServices(null);
+    if (!single) return;
+    let live = true;
+    api<{ layouts?: Layout2D[]; calc?: ServicesView | null }>(`/projects/${project.id}/services`)
+      .then(({ layouts, calc }) => live && layouts?.length && setServices(calc ? { runs: calc.runs, marks: calc.marks, layouts } : 'none'))
+      .catch(() => undefined); // The model is shown without them.
+    return () => {
+      live = false;
+    };
+  }, [project.id, project.specId, version, single]);
 
-  if (!project.specId) return <div className="placeholder">The 3D model appears here once there is a plan.</div>;
   if (!scene) return <div className="placeholder">Building the 3D model…</div>;
   if (scene.error) return <div className="placeholder">{scene.error}</div>;
   return (
@@ -594,13 +507,9 @@ function ThreeTab({ project, version, onChanged }: { project: Project; version: 
       <Viewer3D
         url={scene.glbUrl!}
         {...(scene.mood ? { mood: scene.mood } : {})}
+        {...(services && services !== 'none' ? { services } : {})}
+        {...(services === 'none' ? { note: 'Drag to turn. Scroll to zoom. To see water and power flow here, ask the assistant for wiring and plumbing.' } : {})}
         {...(scene.whole ? { onPick: setPick } : {})}
-        tools={
-          <>
-            <RealLookButton project={project} outside label={scene.whole ? 'the whole project, its buildings and the area round them' : 'the building'} />
-            <UndoButton project={project} version={version} onChanged={onChanged} />
-          </>
-        }
         {...(scene.tiles ? { tiles: scene.tiles } : {})}
         {...(scene.whole ? { note: `The whole project: every part in its place. Click a building, road or plot to change or remove it.${scene.note ? ` ${scene.note}` : ''}` } : {})} />
       {pick && <PickPanel project={project} version={version} pick={pick} onChanged={onChanged} onClose={() => setPick(null)} />}
@@ -608,30 +517,65 @@ function ThreeTab({ project, version, onChanged }: { project: Project; version: 
   );
 }
 
-function TourTab({ project, version, go }: { project: Project; version: number; go: (to: string) => void }) {
+/** F-262: the walkthrough's address, opening on the home's pipes and cables, on a background as dark as this page's. */
+const withServices = (url: string) => {
+  const theme = document.documentElement.dataset.theme;
+  const dark = theme ? theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  return `${url}${url.includes('?') ? '&' : '?'}services=first${dark ? '&dark' : ''}`;
+};
+
+/** F-262: on foot among the pipes, cables and devices, drawn as on the Services page. */
+function ServicesWalk({ project, version }: { project: Project; version: number }) {
+  const [has, setHas] = useState<boolean | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    // F-267: the home's own, or else the networks under the area's streets.
+    void (async () => {
+      const home = await api<{ calc?: ServicesView | null }>(`/projects/${project.id}/services`).then(({ calc }) => Boolean(calc && calc.runs.length + calc.marks.length > 0)).catch((failure: Error) => failure);
+      const any = home === true || (await api<{ utilities?: unknown }>(`/projects/${project.id}/utilities`).then(({ utilities }) => Boolean(utilities)).catch(() => null));
+      if (!live) return;
+      if (any === null && home instanceof Error) setError(home.message);
+      else setHas(any === true);
+    })();
+    return () => {
+      live = false;
+    };
+  }, [project.id, version]);
+  if (error) return <div className="placeholder">{error}</div>;
+  if (has === null) return <div className="placeholder">Preparing the walkthrough…</div>;
+  if (!has)
+    return (
+      <AskCard title="No services yet" ideas={[{ label: 'Wiring and plumbing', words: 'Design the electrical wiring and the plumbing.' }]}>
+        Once the services are designed, you can walk among them here, inside see-through walls.
+      </AskCard>
+    );
+  return <TourTab project={project} version={version} into={null} services />;
+}
+
+function TourTab({ project, version, into, services = false }: { project: Project; version: number; into: { buildingId: string; name: string } | null; services?: boolean }) {
   /** F-191: the panel for the buyers' link, opened by its button or from the chat. */
   const [sharing, setSharing] = useState(false);
-  /** F-183: the chat asked to open the project in the world; a click opens the tab. */
-  const [worldOffer, setWorldOffer] = useState(false);
-  const [worldError, setWorldError] = useState('');
-  const toWorld = () => {
-    setWorldOffer(false);
-    setWorldError('');
-    const tab = window.open('about:blank', '_blank');
-    void openInWorld(project, tab).then((error) => error && setWorldError(`It could not be opened in the world: ${error}`));
-  };
   const [mode, setMode] = useState<'free' | 'guided'>('free');
+  const tourCommand = useRef<(name: RibbonCommandName) => void>(() => {});
+  useEffect(() => {
+    const on = (e: Event) => tourCommand.current((e as CustomEvent<RibbonCommandName>).detail);
+    window.addEventListener(RIBBON_COMMAND, on);
+    return () => window.removeEventListener(RIBBON_COMMAND, on);
+  }, []);
   const [tour, setTour] = useState<{ url?: string; error?: string } | null>(null);
   const [saved, setSaved] = useState('');
   const frame = useRef<HTMLIFrameElement>(null);
   /** Bumped after an object is added from the toolbox, so the walkthrough is built again with it. */
   const [reload, setReload] = useState(0);
   /** F-184: the designed building being walked, when one was opened by a click; the first by default. */
-  const [walking, setWalking] = useState<{ buildingId: string; name: string } | null>(null);
+  const [walking, setWalking] = useState(into);
   /** F-184: what was clicked in the walkthrough, to change, remove or walk into. */
   const [pick, setPick] = useState<{ at: [number, number]; height: number; specRef?: string; buildingId?: string; name?: string } | null>(null);
   /** F-190: whether the walkthrough in the frame has loaded, so what the chat asked can go to it. */
   const ready = useRef(false);
+  /** F-216: the walkthrough has drawn its first view; until then a loading note covers the frame. */
+  const [shown, setShown] = useState(false);
   const modeNow = useRef(mode);
   modeNow.current = mode;
   const deliver = useCallback(() => {
@@ -640,11 +584,6 @@ function TourTab({ project, version, go }: { project: Project; version: number; 
     if (show === 'share-buyers') {
       walkthroughWanted = null;
       setSharing(true);
-      return;
-    }
-    if (show === 'world') {
-      walkthroughWanted = null;
-      setWorldOffer(true);
       return;
     }
     if (!show || !ready.current) return;
@@ -658,20 +597,22 @@ function TourTab({ project, version, go }: { project: Project; version: number; 
     if (command) frame.current?.contentWindow?.postMessage(command, '*');
     frame.current?.focus();
   }, []);
+  // A walkthrough that fails never says it is ready: after a while the note steps aside so its own message shows.
+  useEffect(() => {
+    if (shown) return;
+    const timer = setTimeout(() => setShown(true), 30_000);
+    return () => clearTimeout(timer);
+  }, [shown, tour]);
   useEffect(() => {
     window.addEventListener(WALKTHROUGH_EVENT, deliver);
     return () => window.removeEventListener(WALKTHROUGH_EVENT, deliver);
   }, [deliver]);
-  const show = (what: string) => {
-    walkthroughWanted = what;
-    deliver();
-  };
-
   useEffect(() => {
     if (!project.specId) return;
     let live = true;
     setTour(null);
     setPick(null);
+    setShown(false);
     ready.current = false;
     api<{ tourUrl: string }>(`/projects/${project.id}/tour`, { mode, ...(walking ? { buildingId: walking.buildingId } : {}) })
       .then((result) => live && setTour({ url: result.tourUrl }))
@@ -701,6 +642,7 @@ function TourTab({ project, version, go }: { project: Project; version: number; 
       if (event.data?.type === 'tour-ready') {
         api('/metrics/tour', { seconds: event.data.seconds, preset: event.data.preset }).catch(() => undefined);
         ready.current = true;
+        setShown(true);
         deliver();
         return;
       }
@@ -710,16 +652,6 @@ function TourTab({ project, version, go }: { project: Project; version: number; 
         api(`/projects/${project.id}/pictures/upload`, { dataUrl: event.data.dataUrl, label, source: 'photo' })
           .then(() => setSaved('Photo saved with your pictures, in the Marketing tab.'))
           .catch((error: Error) => setSaved(error.message));
-        return;
-      }
-      if (event.data?.type === 'tour-real-look' && typeof event.data.image === 'string') {
-        const reply = (answer: { dataUrl?: string; error?: string }) => frame.current?.contentWindow?.postMessage({ type: 'tour-real-look-result', ...answer }, '*');
-        api<{ dataUrl: string }>(`/projects/${project.id}/real-look`, { image: event.data.image, label: String(event.data.label ?? 'this view').slice(0, 80), outside: event.data.outside === true })
-          .then((result) => {
-            reply({ dataUrl: result.dataUrl });
-            setSaved('Realistic picture kept with your pictures, in the Marketing tab.');
-          })
-          .catch((error: Error) => reply({ error: error.message }));
         return;
       }
       if (event.data?.type === 'tour-make-object' && typeof event.data.description === 'string' && Array.isArray(event.data.at)) {
@@ -745,38 +677,25 @@ function TourTab({ project, version, go }: { project: Project; version: number; 
     return () => removeEventListener('message', onMessage);
   }, [project.id, deliver]);
 
-  if (!project.specId) return <div className="placeholder">The walkthrough appears here once there is a plan.</div>;
   if (!tour) return <div className="placeholder">Preparing the walkthrough…</div>;
   if (tour.error) return <div className="placeholder">{tour.error}</div>;
+  tourCommand.current = (name) => {
+    if (name === 'tour-walk') setMode('free');
+    else if (name === 'tour-guided') setMode('guided');
+    else if (name === 'tour-full') void frame.current?.requestFullscreen?.().catch(() => undefined);
+    else if (name === 'tour-share') setSharing(true);
+    else if (name === 'tour-newtab') window.open(tour.url, '_blank', 'noopener,noreferrer');
+    frame.current?.focus();
+  };
   return (
     <>
-      <iframe ref={frame} className="frame" title="Walkthrough" src={tour.url} sandbox="allow-scripts allow-pointer-lock" allow="fullscreen" allowFullScreen onLoad={() => frame.current?.focus()} />
-      {sharing && <BuyerLinkCard project={project} go={go} onClose={() => setSharing(false)} />}
-      {(worldOffer || worldError) && (
-        <div className="card buyer-card" role="dialog" aria-label="Open in World">
-          <h2>Open in World</h2>
-          <p className="muted small">The whole project stands on a plot in the middle of an endless city, with mountains and sea round it. Walk in, fly over it, or drive round it.</p>
-          {worldError && (
-            <p className="notice bad" role="alert">
-              {worldError}
-            </p>
-          )}
-          <div className="toolbar">
-            <button className="button primary" onClick={toWorld}>
-              Open in World
-            </button>
-            <button
-              className="button quiet"
-              onClick={() => {
-                setWorldOffer(false);
-                setWorldError('');
-              }}
-            >
-              Close
-            </button>
-          </div>
+      <iframe ref={frame} className="frame" title={services ? 'Services walk' : 'Walkthrough'} src={services ? withServices(tour.url!) : tour.url} sandbox="allow-scripts allow-pointer-lock" allow="fullscreen" allowFullScreen onLoad={() => frame.current?.focus()} />
+      {!shown && (
+        <div className="frame-loading" role="status" aria-live="polite">
+          Loading the walkthrough…
         </div>
       )}
+      {sharing && <BuyerLinkCard project={project} onClose={() => setSharing(false)} />}
       {pick && (
         <PickPanel
           project={project}
@@ -798,61 +717,14 @@ function TourTab({ project, version, go }: { project: Project; version: number; 
           }
         />
       )}
-      <div className="frame-bar">
-        {walking && (
+      {/* F-208: the walkthrough's actions are in the ribbon; only leaving a building stays over it. */}
+      {walking && (
+        <div className="frame-bar">
           <button className="button" title="Back to the walkthrough the project opens with" onClick={() => setWalking(null)}>
             ← Leave {walking.name}
           </button>
-        )}
-        <button className={`button ${mode === 'free' ? 'primary' : ''}`} onClick={() => setMode('free')}>
-          Walk
-        </button>
-        <button className={`button ${mode === 'guided' ? 'primary' : ''}`} onClick={() => setMode('guided')}>
-          Guided
-        </button>
-        <button className="button" title="A showing for a buyer: up to the door, through every room with its size, then up above the whole home, with soft music." onClick={() => show('start-tour')}>
-          ▶ Start tour
-        </button>
-        <button
-          className="button"
-          title="A photo-real picture of the view in the walkthrough. It is kept with your pictures."
-          onClick={() => {
-            frame.current?.contentWindow?.postMessage({ type: 'tour-command', command: 'photo' }, '*');
-            frame.current?.focus();
-          }}
-        >
-          Photo
-        </button>
-        <button
-          className="button"
-          title="A realistic picture of the view in the walkthrough, made by AI: real materials and daylight. Takes up to a minute."
-          onClick={() => {
-            frame.current?.contentWindow?.postMessage({ type: 'tour-command', command: 'real-look' }, '*');
-            frame.current?.focus();
-          }}
-        >
-          Real look
-        </button>
-        <button
-          className="button"
-          title="Fill the screen with the walkthrough. Esc comes back."
-          onClick={() => {
-            void frame.current?.requestFullscreen?.().catch(() => undefined);
-            frame.current?.focus();
-          }}
-        >
-          Full screen
-        </button>
-        <button className="button primary" title="A link for buyers: the walkthrough on any phone or computer, opening on a welcome screen with the price and your contact." onClick={() => setSharing(true)}>
-          Share with buyers
-        </button>
-        <button className="button" title="The whole project in the middle of an endless city, in a new tab: walk, fly and drive round it." onClick={toWorld}>
-          Open in World
-        </button>
-        <a className="button" href={tour.url} target="_blank" rel="noopener noreferrer" title="The walkthrough on its own page, to share or keep open beside the studio.">
-          Open in new tab
-        </a>
-      </div>
+        </div>
+      )}
       {saved && (
         <span className="viewer-note" role="status">
           {saved}
@@ -862,7 +734,6 @@ function TourTab({ project, version, go }: { project: Project; version: number; 
   );
 }
 
-const money = (value: number, currency: string) => `${currency} ${value.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 
 const EXPORTS = [
   ['drawing', 'Drawing set', 'Sheets at 1:100 with dimensions, for a contractor. A3, or A1 for a large home.'],
@@ -944,6 +815,63 @@ function IfcCard({ project }: { project: Project }) {
   );
 }
 
+/** F-231: the drawing set as one DWG and one DXF: plans, elevations and sections, for AutoCAD and similar programs. */
+function CadCard({ project, levels }: { project: Project; levels: { levelId: string; dxfUrl: string }[] }) {
+  const [state, setState] = useState<{ busy?: boolean; dwg?: string; dxf?: string; note?: string; error?: string }>({});
+  const run = async () => {
+    setState({ busy: true });
+    try {
+      const made = await api<any>(`/projects/${project.id}/cad`, {});
+      const c = made.counts;
+      setState({
+        dwg: made.dwgUrl,
+        dxf: made.dxfUrl,
+        note: `${c.plans} ${c.plans === 1 ? 'plan' : 'plans'}, ${c.elevations} elevations, ${c.sections} sections and ${c.dimensions} dimensions, in metres, with text sized for 1:100.`,
+      });
+    } catch (error) {
+      setState({ error: (error as Error).message });
+    }
+  };
+  return (
+    <div className="card">
+      <h2>CAD drawings</h2>
+      <p className="muted small">One DWG or DXF for AutoCAD and similar programs, with every plan, the elevations and the sections. Walls, doors, windows, dimensions and services are on layers of their own.</p>
+      {state.dwg ? (
+        <div className="export-row">
+          <a className="button primary" href={state.dwg} download>
+            Download DWG
+          </a>
+          <a className="button" href={state.dxf} download>
+            Download DXF
+          </a>
+        </div>
+      ) : (
+        <button className="button" disabled={state.busy} onClick={run}>
+          {state.busy ? 'Preparing…' : 'Create CAD drawings'}
+        </button>
+      )}
+      {state.note && <p className="muted small">{state.note}</p>}
+      {state.error && (
+        <p className="notice bad" role="alert">
+          {state.error}
+        </p>
+      )}
+      {levels.length > 0 && (
+        <details className="small">
+          <summary>One plan per file (older DXF)</summary>
+          <div className="export-row">
+            {levels.map((level) => (
+              <a key={level.levelId} className="button quiet" href={level.dxfUrl}>
+                {levelName(level.levelId)}
+              </a>
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+
 function ExportsTab({ project, version }: { project: Project; version: number }) {
   const [plan, setPlan] = useState<any>(null);
   const [cost, setCost] = useState<any>(null);
@@ -953,9 +881,8 @@ function ExportsTab({ project, version }: { project: Project; version: number })
     api(`/projects/${project.id}/cost`).then(setCost).catch(() => setCost(null));
   }, [project.id, project.specId, version]);
 
-  if (!project.specId) return <div className="placeholder">Documents can be created once there is a plan.</div>;
   if (plan?.sceneOnly) return <div className="placeholder">Drawings and documents are made from a floor plan. This project is a 3D scene the AI wrote as code, with no plan: see it on the Scene tab.</div>;
-  if (plan?.districtOnly) return <div className="placeholder">Drawings and documents are made for a building. This project is an outer area with none yet: its master plan is on the Parts tab.</div>;
+  if (plan?.districtOnly) return <div className="placeholder">Drawings and documents are made for a building. This project is a map with none yet: its plan sheet is on the Map page.</div>;
   return (
     <div className="stack">
       <ShareCard project={project} />
@@ -964,15 +891,7 @@ function ExportsTab({ project, version }: { project: Project; version: number })
           <ExportCard key={type} project={project} type={type} title={title} text={text} />
         ))}
         <IfcCard project={project} />
-        <div className="card">
-          <h2>CAD drawing</h2>
-          <p className="muted small">DXF files that open in AutoCAD and similar tools.</p>
-          {plan?.plan?.levels.map((level: any) => (
-            <a key={level.levelId} className="button" href={level.dxfUrl}>
-              Download {levelName(level.levelId)}
-            </a>
-          ))}
-        </div>
+        <CadCard project={project} levels={plan?.plan?.levels ?? []} />
       </div>
       {cost?.cost && (
         <div className="card">
@@ -1014,14 +933,61 @@ function ExportsTab({ project, version }: { project: Project; version: number })
   );
 }
 
-export function ProjectPage({ id, tab: asked, go, status }: { id: string; tab: string; go: (to: string) => void; status: Status }) {
-  // Links saved before F-173 name the Parts tab by its old name.
-  const tab = asked === 'district' ? 'parts' : asked;
+const topIcon = (body: ReactNode) => (
+  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {body}
+  </svg>
+);
+/** F-223: the top bar's icons. */
+const TOP_ICONS = {
+  export: topIcon(<><path d="M12 15V3M8 7l4-4 4 4" /><path d="M5 13v7h14v-7" /></>),
+  trash: topIcon(<><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" /></>),
+  signOut: topIcon(<><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10" /></>),
+};
+
+export function ProjectPage({ id, tab: asked, go, status, email, onSignOut }: { id: string; tab: string; go: (to: string, replace?: boolean) => void; status: Status; email?: string; onSignOut?: () => void }) {
+  // F-259: the Map page took the place of the two Parts pages; their old links open it.
+  // F-221: the Options step is gone (the chat lays the rooms out again on request); an old link opens the plan.
+  const wanted = asked === 'district' || asked === 'parts' || asked === 'overview' ? 'map' : asked === 'options' || asked === 'edit' ? 'plan' : asked;
   const [project, setProject] = useState<Project | null>(null);
+  // F-208: what the project has, so the ribbon offers only the tools that apply to it.
+  const [kinds, setKinds] = useState<ProjectKinds | null>(null);
+  // F-242: the Brief step is only for starting; once something is built, its links open what was built: a township's map (F-261), else the plan.
+  const tab = wanted === 'brief' && project?.specId ? (kinds?.area ? 'map' : kinds?.scene && !kinds.building ? 'scene' : 'plan') : wanted === 'check' || wanted === 'services' ? 'electrical' : wanted === 'plan' && project && kinds?.area && !kinds.building ? 'map' : wanted;
+  /** F-259: the building to walk into, chosen on the Map page. */
+  const [walkInto, setWalkInto] = useState<{ buildingId: string; name: string } | null>(null);
+  /** F-259: the assistant is at work, so an empty page says so. */
+  const [working, setWorking] = useState(false);
   const [missing, setMissing] = useState(false);
   const [version, setVersion] = useState(0);
   const [deleteError, setDeleteError] = useState('');
   const [confirm, confirmDialog] = useConfirm();
+  // F-208: the assistant is a side panel that folds away, remembered between visits.
+  const [chatOpen, setChatOpenState] = useState(() => {
+    try {
+      // F-259: a request typed on the home page is sent by the assistant, so it opens for it, on a phone too.
+      if (sessionStorage.getItem(`pending:${id}`)) return true;
+      const saved = localStorage.getItem('oa3d.chat');
+      // On a phone the assistant is a full-screen sheet, so it starts folded unless it was left open.
+      return saved ? saved !== 'closed' : !window.matchMedia('(max-width: 900px)').matches;
+    } catch {
+      return true;
+    }
+  });
+  const setChatOpen = (on: boolean) => {
+    setChatOpenState(on);
+    try {
+      localStorage.setItem('oa3d.chat', on ? 'open' : 'closed');
+    } catch {
+      /* private window: not remembered */
+    }
+  };
+
+  // F-261: a township without a building opens its map; it stays there when its first building is added.
+  const settled = asked === 'plan' && tab === 'map';
+  useEffect(() => {
+    if (settled) go(`/s/${id}/map`, true);
+  }, [settled, go, id]);
 
   const load = useCallback(() => {
     api<{ project: Project }>(`/projects/${id}`)
@@ -1030,16 +996,72 @@ export function ProjectPage({ id, tab: asked, go, status }: { id: string; tab: s
   }, [id]);
   useEffect(load, [load]);
   const onPlanChanged = useCallback(() => setVersion((v) => v + 1), []);
+  const [made, setMade] = useState(0);
+  const onMade = useCallback(() => setMade((n) => n + 1), []);
   // F-190: the chat asked the walkthrough for something: open it, and it is passed on once loaded.
   const onWalkthrough = useCallback(
     (what: string) => {
+      // F-234: the services have a 3D page of their own.
+      if (what === 'services-3d' || what === 'services-walk') return go(`/s/${id}/${what}`);
       askWalkthrough(what);
       if (tab !== 'tour') go(`/s/${id}/tour`);
     },
     [tab, go, id],
   );
 
-  const onBuild = useCallback(() => go(`/s/${id}/design`), [go, id]);
+  // The version moves on too, so a Design step already open follows the new build.
+  const onBuild = useCallback(() => {
+    onPlanChanged();
+    go(`/s/${id}/design`);
+  }, [go, id, onPlanChanged]);
+  // F-232: a screen's button has words for the assistant: open it, and it takes them.
+  useEffect(() => {
+    const open = () => setChatOpen(true);
+    window.addEventListener(ASK_EVENT, open);
+    return () => window.removeEventListener(ASK_EVENT, open);
+  }, []);
+  useEffect(() => {
+    // F-209: before anything is built the chosen types decide what shows. F-259: after that, what is built does,
+    // so a flat that is put on a map gains its Utilities.
+    const chosen = project ? shownKinds(project.types ?? []) : null;
+    if (!project?.specId) return setKinds(project ? { building: chosen?.building ?? true, area: chosen?.area ?? false, scene: false, designed: false, empty: true } : null);
+    let live = true;
+    // F-216: one question to the server, instead of probing routes that answer 400 for the kind a project lacks.
+    void api<{ building: boolean; area: boolean; scene: boolean; planned: boolean; designed: boolean }>(`/projects/${project.id}/kinds`).then(
+      (k) => {
+        // A written scene has its code, or is a project with nothing else in it yet.
+        const scene = k.scene || (!k.planned && !k.building && !k.area);
+        if (live) setKinds({ building: k.building, area: k.area, scene, designed: k.designed, empty: false });
+      },
+      () => live && setKinds({ building: true, area: false, scene: false, designed: true, empty: false }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [project?.id, project?.specId, version]);
+  // A menu in the top bar closes once something in it is chosen, on a click anywhere else, and on Escape.
+  useEffect(() => {
+    const close = (event: MouseEvent | KeyboardEvent) => {
+      if (event instanceof KeyboardEvent && event.key !== 'Escape') return;
+      for (const menu of document.querySelectorAll<HTMLDetailsElement>('details.menu[open]')) {
+        const inside = event.target instanceof Element && menu.contains(event.target);
+        if (event instanceof KeyboardEvent) {
+          menu.open = false;
+          if (inside) menu.querySelector('summary')?.focus();
+        } else if (!inside || (event.target as Element).closest('.menu-list')) menu.open = false;
+      }
+    };
+    document.addEventListener('click', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('click', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, []);
+  // F-208: a new step opens at its top.
+  useEffect(() => {
+    document.querySelector('.project .tab-body')?.scrollTo({ top: 0 });
+  }, [tab]);
 
   if (missing) {
     return (
@@ -1070,24 +1092,53 @@ export function ProjectPage({ id, tab: asked, go, status }: { id: string; tab: s
       setDeleteError(`The project could not be deleted: ${(failure as Error).message}`);
     }
   };
-  const full = tab === '3d' || tab === 'tour';
+  const signOut = async () => {
+    if (!onSignOut) return;
+    if (await confirm({ title: 'Sign out?', message: `You will need your password to sign in${email ? ` to ${email}` : ''} again. Your projects stay saved.`, action: 'Sign out' })) onSignOut();
+  };
+  const full = tab === '3d' || tab === 'tour' || tab === 'services-walk';
+  // F-237: one Services page, open on the system its tab names (F-264).
+  const focus = tab === 'electrical' ? 'electrical' : tab === 'plumbing' ? 'plumbing' : tab === 'mechanical' ? 'extras' : tab === 'services-3d' ? 'all' : tab === 'utilities' ? 'area' : null;
+  const open = (step: string) => go(`/s/${project.id}/${step}`);
 
   return (
     <div className="project">
       <header className="topbar">
+        <button className="button quiet back" onClick={() => go('/')} title="Back to your projects">
+          ←<span className="back-label"> Projects</span>
+        </button>
         <Brand go={go} />
-        <span className="muted small topbar-text">{project.title}</span>
+        <h1 className="topbar-title" title={project.title}>
+          {project.title}
+        </h1>
         <span className="spacer" />
         <ThemeSwitch />
         <VersionsMenu project={project} version={version} onChanged={onPlanChanged} />
-        {project.specId && (
-          <a className="button quiet" href={`/api/projects/${project.id}/spec`} download title="The saved design as a JSON file: every building, the area round them and the furniture.">
-            Download spec
-          </a>
-        )}
-        <button className="button quiet" onClick={() => void remove()}>
-          Delete
+        {/* F-223: export, delete and sign out, each one click from the top. */}
+        <details className="menu">
+          <summary className="button quiet top-icon" aria-label="Export" title="Export">
+            {TOP_ICONS.export}
+          </summary>
+          <div className="menu-list" role="menu">
+            <button role="menuitem" onClick={(e) => { (e.currentTarget.closest('details') as HTMLDetailsElement).open = false; open('exports'); }}>
+              Drawings, PDF, DXF, IFC, 3D…
+            </button>
+            {project.specId && (
+              <a role="menuitem" href={`/api/projects/${project.id}/spec`} download title="The saved design as a JSON file: every building, the area round them and the furniture.">
+                Design file (JSON)
+              </a>
+            )}
+          </div>
+        </details>
+        <button className="button quiet top-icon danger-text" aria-label="Delete project" title="Delete project" onClick={() => void remove()}>
+          {TOP_ICONS.trash}
         </button>
+        {onSignOut && (
+          <button className="button quiet icon-label" title="Sign out" aria-label="Sign out" onClick={() => void signOut()}>
+            {TOP_ICONS.signOut}
+            <span className="icon-label-text">Sign out</span>
+          </button>
+        )}
         {confirmDialog}
       </header>
       {deleteError && (
@@ -1095,45 +1146,69 @@ export function ProjectPage({ id, tab: asked, go, status }: { id: string; tab: s
           {deleteError}
         </p>
       )}
-      <div className="workspace">
-        <Chat project={project} onPlanChanged={onPlanChanged} onProject={load} onWalkthrough={onWalkthrough} onBuild={onBuild} />
+      <Ribbon step={tab} open={(step) => (setWalkInto(null), open(step))} has={kinds} />
+      <div className={`workspace ${chatOpen ? '' : 'chat-closed'}`}>
+        <aside className="side" aria-label="Assistant">
+          {chatOpen ? (
+            <>
+              <div className="side-head">
+                <span>Assistant</span>
+                <button className="icon-button" onClick={() => setChatOpen(false)} aria-label="Hide the assistant" title="Hide">
+                  «
+                </button>
+              </div>
+              <Chat project={project} onPlanChanged={onPlanChanged} onMade={onMade} onProject={load} onWalkthrough={onWalkthrough} onBuild={onBuild} onBusy={setWorking} />
+            </>
+          ) : (
+            <button className="side-rail" onClick={() => setChatOpen(true)} aria-label="Show the assistant" title="Ask the assistant">
+              <span>»</span>
+              <span className="side-rail-label">Assistant</span>
+            </button>
+          )}
+        </aside>
         <section className="panel" aria-label="Results">
-          <div className="tabs flow" role="tablist" aria-label="Steps">
-            {FLOW.map(([key, label], i) => (
-              <button key={key} role="tab" aria-selected={tab === key} aria-label={label} className="tab step" onClick={() => go(`/s/${project.id}/${key}`)}>
-                <span className="step-number" aria-hidden="true">{i + 1}</span>
-                {label}
-              </button>
-            ))}
-            <span className="spacer" />
-            {MORE.map(([key, label]) => (
-              <button key={key} role="tab" aria-selected={tab === key} className="tab more" onClick={() => go(`/s/${project.id}/${key}`)}>
-                {label}
-              </button>
-            ))}
-          </div>
           <div className={`tab-body ${full ? 'full' : ''}`} role="tabpanel">
             {!status.llmConfigured && !project.specId && (
               <p className="notice" style={{ margin: full ? 16 : '0 0 16px' }}>
-                The AI assistant is not connected, so this project cannot start yet.
+                The AI assistant is not connected, so this project cannot start yet. <a href="/settings">Add an AI provider’s key in Settings</a>.
               </p>
             )}
-            {tab === 'brief' && <BriefTab project={project} version={version} go={go} onProject={load} />}
-            {tab === 'options' && <OptionsTab project={project} version={version} onChanged={onPlanChanged} />}
+            {tab === 'map' && <MapTab project={project} version={version} working={working} go={go} onChanged={onPlanChanged} onProject={load} onWalk={(building) => (setWalkInto(building), open('tour'))} />}
+            {tab === 'brief' && <BriefTab project={project} version={version} onProject={load} />}
             {tab === 'design' && <DesignTab project={project} version={version} onChanged={onPlanChanged} onProject={load} />}
-            {tab === 'services' && (
-              <Suspense fallback={<div className="placeholder">Loading…</div>}>
-                <ServicesTab project={project} version={version} onChanged={onPlanChanged} />
-              </Suspense>
-            )}
-            {tab === 'plan' && <PlanTab project={project} version={version} go={go} />}
-            {tab === 'parts' && <DistrictTab project={project} version={version} />}
-            {tab === 'edit' && <EditTab project={project} version={version} onChanged={onPlanChanged} />}
             {tab === 'scene' && <SceneTab project={project} version={version} onChanged={onPlanChanged} onProject={load} go={go} />}
-            {tab === 'marketing' && <MarketingTab project={project} version={version} />}
-            {tab === '3d' && <ThreeTab project={project} version={version} onChanged={onPlanChanged} />}
-            {tab === 'tour' && <TourTab project={project} version={version} go={go} />}
-            {tab === 'exports' && <ExportsTab project={project} version={version} />}
+            {/* F-233: every other step shows something built, so with nothing built they all say one thing. */}
+            {!project.specId && !BEFORE_BUILD.has(tab) && (
+              <div className="placeholder">
+                <div>
+                  <p>Nothing is built yet, so there is nothing to show here.</p>
+                  <button type="button" className="button primary" style={{ marginTop: 12 }} onClick={() => askAssistant('')}>
+                    Ask the assistant
+                  </button>
+                </div>
+              </div>
+            )}
+            {project.specId && (
+              <>
+                {focus && (
+                  <Suspense fallback={<div className="placeholder">Loading…</div>}>
+                    <ServicesTab project={project} version={version} onChanged={onPlanChanged} focus={focus} />
+                  </Suspense>
+                )}
+                {isEngineeringKind(tab) && (
+                  <Suspense fallback={<div className="placeholder">Loading…</div>}>
+                    <EngineeringTab project={project} version={version + made} kind={tab} currency={status.regions.find((r) => r.id === project.region)?.currency ?? ''} regions={status.regions} />
+                  </Suspense>
+                )}
+                {tab === 'plan' && <EditTab project={project} version={version} onChanged={onPlanChanged} sheet={(drawn) => <PlanSheet project={project} version={version} go={go} onDrawn={drawn} />} />}
+                {tab === 'marketing' && <MarketingTab project={project} version={version + made} />}
+                {tab === 'photos' && <PhotosTab project={project} version={version + made} />}
+                {tab === '3d' && <ThreeTab project={project} version={version} onChanged={onPlanChanged} />}
+                {tab === 'tour' && <TourTab key="tour" project={project} version={version} into={walkInto} />}
+                {tab === 'services-walk' && <ServicesWalk project={project} version={version} />}
+                {tab === 'exports' && <ExportsTab project={project} version={version} />}
+              </>
+            )}
           </div>
         </section>
       </div>

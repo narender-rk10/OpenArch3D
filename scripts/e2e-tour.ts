@@ -557,7 +557,7 @@ try {
   server.close();
   await sleep(300);
   try {
-    rmSync(profile, { recursive: true, force: true });
+    rmSync(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 400 });
   } catch {
     /* Chrome may still hold the profile briefly. It lives in the temp folder. */
   }

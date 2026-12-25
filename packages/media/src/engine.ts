@@ -126,6 +126,12 @@ async function serveTour<T>(html: string, work: (urls: { page: string; upload: s
   }
 }
 
+/** F-260: a view named by where it is taken from and what it looks at: `from:x,y,z,x,y,z`. */
+const pointsOf = (shot: string): [number[], number[]] => {
+  const n = shot.slice('from:'.length).split(',').map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0));
+  return [n.slice(0, 3), n.slice(3, 6)];
+};
+
 async function openTour(page: ChromePage, url: string, mode: 'free' | 'guided', size: { width: number; height: number }): Promise<void> {
   await page.size(size.width, size.height);
   await page.send('Page.navigate', { url: `${url}?capture=1&quality=desktop&mode=${mode}` });
@@ -265,7 +271,9 @@ export function createMediaEngine(opts: { chromePath?: string | undefined; recor
             await openTour(page, url, 'free', size);
             const out: Photo[] = [];
             for (const request of requests) {
-              const call = request.shot.startsWith('aerial:')
+              const call = request.shot.startsWith('from:')
+                ? `window.tour.capture.from(...${JSON.stringify(pointsOf(request.shot))})`
+                : request.shot.startsWith('aerial:')
                 ? `window.tour.capture.aerial(${JSON.stringify(request.shot.slice('aerial:'.length))})`
                 : `window.tour.capture.room(${JSON.stringify(request.shot)})`;
               const data = await page.eval<string>(`(() => { ${call}; return window.tour.capture.canvas.toDataURL('image/jpeg', 0.92); })()`);

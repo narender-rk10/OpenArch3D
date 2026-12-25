@@ -5,31 +5,31 @@
  * and the stitcher writes them into one project that every tab reads. A live board says where each
  * part is; a change remakes only the part it touches.
  */
+import { createHash } from 'node:crypto';
+import { compileDistrict } from '@openarch3d/compiler-2d';
 import { settle } from '@openarch3d/integrator';
 import {
   applyDesign,
-  BIBLE_SYSTEM,
   bibleText,
   Budget,
-  COPY_SYSTEM,
   CopySchema,
-  CRITIC_SYSTEM,
   CriticSchema,
-  EXTERIOR_SYSTEM,
   ExteriorSchema,
   FALLBACK_BIBLE,
   FALLBACK_EXTERIOR,
   FALLBACK_INTERIOR,
-  INTERIOR_SYSTEM,
+  featurePrompt,
   InteriorSchema,
   isAreaScope,
-  LIMITS,
   planDesign,
+  picturesOf,
   planStart,
   refine,
+  roomBrief,
   routeBrief,
   runTasks,
   sitePrompt,
+  STREETS_TASK,
   StyleBibleSchema,
   type AskJson,
   type Output,
@@ -43,11 +43,16 @@ import {
 } from '@openarch3d/orchestrator';
 import { canonicalJson, SpecError, validateSpec, withBuilding, type BuildingSpec, type Design, type DesignPart, type ProjectSpec, type StyleBible } from '@openarch3d/spec';
 import { solveLayout } from '@openarch3d/solver';
-import { codeProblems, extractCode, repairPrompt, SCENE_SYSTEM } from '@openarch3d/tour/scene-code';
+import { codeProblems, extractCode, movesItself, repairPrompt, roomPrompt, withWalls } from '@openarch3d/tour/scene-code';
+import { canWriteStreets } from '@openarch3d/tour/street';
 import { canChooseModels, completeJson } from './llm.js';
+import { patient } from './patient.js';
+import { prompt as promptText } from './prompts/index.js';
 import { checkScene } from './scene.js';
 import { designServices } from './services.js';
-import { editDistrict, ensureSolved, furnishRoom, parseBrief, type ToolContext } from './tools.js';
+import { writeStreets } from './streets.js';
+import { designUtilities } from './utilities.js';
+import { editDistrict, ensureSolved, furnishRoom, parseBrief, roomPicture, type ToolContext } from './tools.js';
 
 export interface BuildInput {
   brief: string;
@@ -60,6 +65,8 @@ export interface BuildInput {
   specId?: string | undefined;
   /** Model calls this run may make. */
   budget?: number | undefined;
+  /** F-206: furnish every room richly in code; otherwise read from the brief's words. */
+  look?: 'standard' | 'rich' | undefined;
   /** Remake only this part, with this instruction (redo_part). */
   only?: { partId: string; instruction?: string | undefined } | undefined;
 }
@@ -78,10 +85,28 @@ export interface Board {
 
 /** The default model-call budget of one run, and the most a caller may ask for. */
 export const DEFAULT_BUDGET = Number(process.env.OPENARCH3D_BUILD_BUDGET) || 60;
+/** F-261: a township is its streets, its parks and rides, and a few buildings designed inside. */
+export const AREA_BUDGET = Math.max(DEFAULT_BUDGET, 120);
+export const budgetFor = (scope?: Scope) => (scope && isAreaScope(scope) ? AREA_BUDGET : DEFAULT_BUDGET);
 export const MAX_BUDGET = 400;
 const REFERENCE_SECONDS = 365 * 24 * 3600;
 /** The most a model may write for a built part. Thinking counts towards it, and slow thinkers (Gemini 4 Neon) need all of it. */
+/** Runs a part's code in this process and says what is wrong with it: a throw, or nothing built. */
+async function runProblems(code: string, seed: number): Promise<string[]> {
+  try {
+    const { runSceneCode } = await import('@openarch3d/tour/scene-run');
+    const run = runSceneCode(new Function(`${code}; return build;`)(), seed);
+    return run.problems.filter((p) => !/floats? in the air/.test(p));
+  } catch (error) {
+    return [(error as Error).message];
+  }
+}
+
 const PART_MAX_TOKENS = 65_536;
+/** F-261: the most floors a township's building is planned with room by room. */
+const FULL_FLOORS = 8;
+/** A room scored this or more is shown as it is. */
+const ROOM_GOOD = 8;
 const boards = new Map<string, Board>();
 const BOARDS_KEPT = 200;
 
@@ -116,13 +141,14 @@ function referenceImages(ctx: ToolContext, design: Design | undefined): string[]
 /** What a run of a brief would do: its route and the tasks it would run. Nothing is changed. */
 export async function planProject(input: BuildInput, ctx: ToolContext): Promise<{ route: Route; tasks: { taskId: string; kind: string; title: string; deps: string[] }[]; questions: string[] }> {
   const stored = input.specId ? await ctx.specs.getProject(ctx.orgId, input.specId) : undefined;
-  const route = stored?.spec.design && !input.brief ? routeOf(stored.spec.design, stored.spec.metadata.brief) : await routeBrief(input, askWith(ctx, null));
+  const route = stored?.spec.design && !input.brief ? routeOf(stored.spec.design, stored.spec.metadata.brief) : await routeBrief(input, askWith(ctx, null), promptText('route'));
   const start = planStart(route, { pictures: input.images?.length ?? 0 });
   const plan = stored ? planDesign(route, stored.spec, start) : start;
   return { route, tasks: plan.tasks.map(({ taskId, kind, title, deps }) => ({ taskId, kind, title, deps })), questions: route.questions };
 }
 
 const routeOf = (design: Design, brief: string): Route => ({
+  look: design.look ?? 'standard',
   scope: design.scope,
   title: design.title,
   structureBrief: brief || design.title,
@@ -131,12 +157,15 @@ const routeOf = (design: Design, brief: string): Route => ({
   fullDesign: design.parts.filter((p) => p.kind === 'building').length,
   questions: [],
   assumptions: [],
+  shows: design.shows ?? [],
+  inside: [],
+  features: design.parts.flatMap((p) => (p.partId.startsWith('feature-') && p.value ? [p.value as Route['features'][number]] : [])),
 });
 
 /** Start a run as a job; the board fills as it goes. */
 export async function startBuild(input: BuildInput, ctx: ToolContext): Promise<{ jobId: string; job: unknown }> {
   if (input.specId && !(await ctx.specs.getProject(ctx.orgId, input.specId))) throw new SpecError('SPEC_INVALID', `No project "${input.specId}".`, { hint: 'Leave out specId to start a new one.' });
-  const limit = Math.min(MAX_BUDGET, Math.max(1, input.budget ?? DEFAULT_BUDGET));
+  const limit = Math.min(MAX_BUDGET, Math.max(1, input.budget ?? budgetFor(input.scope)));
   const budget = new Budget(limit);
   const board: Board = { jobId: '', route: null, statuses: [], used: 0, limit, stage: 'routing', notes: [], ...(input.specId ? { specId: input.specId } : {}) };
   const job = ctx.jobs.enqueue(ctx.orgId, 'design', { traceId: ctx.traceId }, async (report) => {
@@ -154,6 +183,78 @@ export async function startBuild(input: BuildInput, ctx: ToolContext): Promise<{
   return { jobId: job.jobId, job };
 }
 
+/** F-260: the part that says how a map's own buildings look. */
+export const STREETS = STREETS_TASK;
+
+/** F-260: the AI writes the buildings of a project's map, as a run of one part, on the same live board. */
+export async function startStreets(input: { specId: string; instruction?: string }, ctx: ToolContext): Promise<{ jobId: string; job: unknown }> {
+  const stored = await ctx.specs.getProject(ctx.orgId, input.specId);
+  const plan = stored ? compileDistrict(stored.spec) : null;
+  if (!stored || !plan || !(plan.context?.buildings.length || plan.parcels.some((p) => p.footprint && p.floors > 0 && !p.buildingId))) throw new SpecError('SPEC_INVALID', 'This project has no township with buildings in it.', { hint: 'Plan a township first.' });
+  if (!canWriteStreets(plan)) throw new SpecError('SPEC_INVALID', 'This area is too large to draw building by building.', { hint: 'Use a smaller area, up to about 2 km across.' });
+  const title = `The buildings of ${plan.name}`.slice(0, 200);
+  const limit = 4;
+  const status: TaskStatus = { taskId: STREETS, title, kind: 'street', state: 'running', calls: 0 };
+  const board: Board = { jobId: '', route: null, statuses: [status], used: 0, limit, stage: 'design', notes: [], specId: input.specId };
+  const job = ctx.jobs.enqueue(ctx.orgId, 'design', { traceId: ctx.traceId }, async (report) => {
+    try {
+      // Asked again with a change, the change is added to what was asked before.
+      const before = stored.spec.design?.parts.find((p) => p.kind === 'street');
+      const asked = typeof before?.value?.['words'] === 'string' ? before.value['words'] : '';
+      const words = [asked, input.instruction ?? ''].filter(Boolean).join('\n').slice(-2000);
+      const at = plan.context?.origin;
+      const made = await writeStreets(ctx, stored, {
+        place: `${plan.name}${at ? `, near latitude ${at.lat.toFixed(2)}, longitude ${at.lng.toFixed(2)}` : ''}`,
+        words: words || (plan.context ? '' : stored.spec.metadata.brief),
+        references: picturesOf(referenceImages(ctx, stored.spec.design), stored.spec.design?.shows, ['building', 'street']),
+        ...(stored.spec.design?.bible ? { style: bibleText(stored.spec.design.bible) } : {}),
+        call: () => {
+          status.calls = ++board.used;
+          report(Math.min(0.9, board.used / (limit + 1)));
+        },
+        step: (what) => (status.note = `${what}.`),
+        looked: (pictures) => {
+          status.pictureUrl = ctx.artifacts.put(ctx.orgId, input.specId, 'streets.jpg', Buffer.from(pictures[0]!.slice(pictures[0]!.indexOf(',') + 1), 'base64'), 7 * 24 * 3600).url;
+        },
+      });
+      // The project may have changed while this was written: the part goes into it as it is now.
+      const now = (await ctx.specs.getProject(ctx.orgId, input.specId)) ?? stored;
+      const old = now.spec.design?.parts.find((p) => p.kind === 'street');
+      const model = modelName(ctx);
+      const part: DesignPart = {
+        partId: STREETS,
+        kind: 'street',
+        title,
+        key: createHash('sha256').update(made.code).digest('hex').slice(0, 16),
+        version: (old?.version ?? 0) + 1,
+        value: { words },
+        code: made.code,
+        ...(made.score !== undefined ? { score: made.score } : {}),
+        notes: made.notes.map((n) => n.slice(0, 400)).slice(0, 10),
+        ...(model ? { model } : {}),
+        madeAt: ctx.now().toISOString(),
+        history: old ? [{ version: old.version, ...(old.score !== undefined ? { score: old.score } : {}), madeAt: old.madeAt }, ...old.history].slice(0, 5) : [],
+      };
+      const design: Design = now.spec.design ?? { scope: 'township', title: plan.name.slice(0, 80), style: '', outputs: ['3d', 'tour'], references: [], parts: [] };
+      const checked = validateSpec({ ...now.spec, design: { ...design, parts: [...design.parts.filter((p) => p.kind !== 'street'), part] } });
+      if (!checked.spec) throw new SpecError('SPEC_INVALID', checked.issues[0]?.message ?? 'The buildings could not be saved.');
+      await ctx.specs.putProject(ctx.orgId, { spec: checked.spec, furniture: now.furniture }, old ? 'Buildings drawn again' : 'Buildings drawn');
+      Object.assign(status, { state: 'done', note: made.notes.join(' ') || undefined, ...(made.score !== undefined ? { score: made.score } : {}) });
+      board.stage = 'done';
+      return { specId: input.specId, statuses: board.statuses, notes: made.notes };
+    } catch (error) {
+      Object.assign(status, { state: 'failed', note: (error as Error).message.slice(0, 300) });
+      board.stage = 'failed';
+      board.notes.push(`Its buildings stay as they were: ${(error as Error).message}`);
+      throw error;
+    }
+  });
+  board.jobId = job.jobId;
+  boards.set(job.jobId, board);
+  while (boards.size > BOARDS_KEPT) boards.delete(boards.keys().next().value!);
+  return { jobId: job.jobId, job };
+}
+
 async function build(input: BuildInput, ctx: ToolContext, budget: Budget, board: Board, report: (progress: number) => void) {
   const stored = input.specId ? await ctx.specs.getProject(ctx.orgId, input.specId) : undefined;
   const previous = stored?.spec.design;
@@ -161,7 +262,8 @@ async function build(input: BuildInput, ctx: ToolContext, budget: Budget, board:
   const route = previous && (input.only || !input.brief) ? routeOf(previous, stored!.spec.metadata.brief) : await routeBrief(input, async (schema, request) => {
     if (!budget.take()) throw new SpecError('INTERNAL', 'No model calls left.');
     return completeJson(ctx.llm, schema, roomy(request));
-  });
+  }, promptText('route'));
+  if (!input.images?.length && !route.shows.length && previous?.shows) route.shows = previous.shows;
   board.route = route;
   board.used = budget.used;
   const images = input.images?.length ? input.images : referenceImages(ctx, previous);
@@ -179,7 +281,7 @@ async function build(input: BuildInput, ctx: ToolContext, budget: Budget, board:
       return part ? { value: part.code ? { code: part.code } : part.value, calls: 0, ...(part.score !== undefined ? { score: part.score } : {}) } : { value: null, calls: 0, note: 'Not part of this change.' };
     }
     if (task.kind === 'structure' && stored && (stored.spec.buildings.length > 0 || stored.spec.district)) return { value: { specId: stored.spec.specId }, calls: 0, note: 'The project already has its structure.' };
-    if (task.kind === 'bible' && previous?.bible && !input.images?.length && previous.style === route.style) return { value: previous.bible, calls: 0 };
+    if (task.kind === 'bible' && previous?.bible && previous.bible.summary !== FALLBACK_BIBLE.summary && !input.images?.length && previous.style === route.style) return { value: previous.bible, calls: 0 };
     const part = previous?.parts.find((p) => p.partId === task.taskId && p.key === task.key);
     if (part && !input.only) return { value: part.code ? { code: part.code } : part.value, calls: 0, ...(part.score !== undefined ? { score: part.score } : {}) };
     return undefined;
@@ -254,27 +356,22 @@ interface ExecEnv {
 async function execute(task: Task, run: RunContext, env: ExecEnv): Promise<TaskResult> {
   const { ctx, route, images } = env;
   const ask = askWith(ctx, run);
-  const pictures = images.slice(0, 4);
+  // F-261: each part is given the pictures that show its own kind of thing.
+  const about = task.target.kind === 'feature' ? (['ride', 'park'] as const) : task.kind === 'room' || task.kind === 'interior' ? (['room'] as const) : task.kind === 'site' ? (['park', 'street'] as const) : (['building', 'street'] as const);
+  const pictures = (isAreaScope(route.scope) ? picturesOf(images, route.shows, about) : images).slice(0, 4);
   const bible = env.bible ?? FALLBACK_BIBLE;
   const instruction = env.input.only?.partId === task.taskId && env.input.only.instruction ? `\nThe user asks for this change: ${env.input.only.instruction}` : '';
   switch (task.kind) {
     case 'bible': {
-      if (pictures.length === 0 && !route.style) return { value: FALLBACK_BIBLE, calls: 0, note: 'No pictures or style given, so the plain style is used.' };
-      const value = await ask(StyleBibleSchema, { system: BIBLE_SYSTEM, user: `Brief: ${env.input.brief}\nStyle asked for: ${route.style || '(none)'}`, images: pictures, maxTokens: 2000 });
+      // F-258: always asked, even with no style named: one plain style for all of them is what made homes look alike.
+      const value = await ask(StyleBibleSchema, { system: promptText('bible'), user: `Brief: ${route.structureBrief}\n${env.input.brief}\nStyle asked for: ${route.style || '(none: choose one from the brief)'}`, images: images.slice(0, 8), maxTokens: 2000 });
       return { value, calls: 0 };
     }
     case 'structure': {
-      if (isAreaScope(route.scope) && route.place) {
-        // F-172: a real place, from OpenStreetMap; no model call is needed for it.
-        const { name, lat, lng, size } = route.place;
-        const made = await editDistrict({ map: { lat, lng, size, name } }, ctx);
-        const stored = (await ctx.specs.getProject(ctx.orgId, made.specId))!.spec;
-        const context = stored.district?.context;
-        return { value: { specId: made.specId }, calls: 0, note: `${name} from OpenStreetMap: ${context?.buildings.length ?? 0} buildings, ${stored.district?.roads.length ?? 0} roads, ${context?.areas.length ?? 0} parks, water and platforms.` };
-      }
       if (isAreaScope(route.scope)) {
         run.call();
-        const made = await editDistrict({ brief: route.structureBrief }, ctx);
+        const wants = route.features.length ? `\nIt has at least one park, with room for: ${route.features.map((f) => f.name).join(', ')}.` : '';
+        const made = await editDistrict({ brief: `${route.structureBrief}${wants}`.slice(0, 4000) }, ctx);
         return { value: { specId: made.specId }, calls: 0, note: `${made.parcels.length} plots laid out.` };
       }
       run.call();
@@ -287,14 +384,14 @@ async function execute(task: Task, run: RunContext, env: ExecEnv): Promise<TaskR
       const target = task.target.kind === 'rooms' ? task.target : null;
       const sizes = target && env.project ? describeRooms(env.project, target.buildingId, target.roomIds) : '';
       const made = await refine({
-        make: (fixes) => ask(InteriorSchema, { system: `${INTERIOR_SYSTEM}\n\n${bibleText(bible)}`, user: `Room type: ${target?.label ?? task.title}. ${sizes}${fixes.length ? `\nChange: ${fixes.join('; ')}` : ''}${instruction}`, images: pictures.slice(0, 2), maxTokens: 1500 }),
+        make: (fixes) => ask(InteriorSchema, { system: `${promptText('interior')}\n\n${bibleText(bible)}`, user: `Room type: ${target?.label ?? task.title}. ${sizes}${fixes.length ? `\nChange: ${fixes.join('; ')}` : ''}${instruction}`, images: pictures.slice(0, 2), maxTokens: 1500 }),
         fallback: () => FALLBACK_INTERIOR,
       });
       return { value: made.value, calls: 0, ...(made.fellBack ? { fallback: true } : {}), note: made.notes.join(' ') || undefined } as TaskResult;
     }
     case 'exterior': {
       const made = await refine({
-        make: (fixes) => ask(ExteriorSchema, { system: `${EXTERIOR_SYSTEM}\n\n${bibleText(bible)}`, user: `${task.title}, for: ${route.structureBrief.slice(0, 600)}${fixes.length ? `\nChange: ${fixes.join('; ')}` : ''}${instruction}`, images: pictures.slice(0, 2), maxTokens: 1000 }),
+        make: (fixes) => ask(ExteriorSchema, { system: `${promptText('exterior')}\n\n${bibleText(bible)}`, user: `${task.title}, for: ${route.structureBrief.slice(0, 600)}${fixes.length ? `\nChange: ${fixes.join('; ')}` : ''}${instruction}`, images: pictures.slice(0, 2), maxTokens: 1000 }),
         fallback: () => FALLBACK_EXTERIOR,
       });
       return { value: made.value, calls: 0, ...(made.fellBack ? { fallback: true } : {}) };
@@ -306,9 +403,110 @@ async function execute(task: Task, run: RunContext, env: ExecEnv): Promise<TaskR
       const report = await designServices({ specId: env.project.specId, buildingId: target.buildingId, systems: target.systems, brief: `${env.input.brief}${instruction}` }, ctx);
       return { value: { summary: report.summary, systems: target.systems, source: report.source }, calls: 0, note: report.summary };
     }
+    case 'utilities': {
+      if (!env.project) throw new Error('The utilities need the roads and plots first.');
+      run.call();
+      const report = await designUtilities({ specId: env.project.specId, brief: `${env.input.brief}${instruction}` }, ctx);
+      return { value: { summary: report.summary, networks: report.networks, source: report.source }, calls: 0, note: report.summary };
+    }
+    case 'room': {
+      // F-206: one room furnished in code, with the kit's furniture, inside the walls the plan already has.
+      const target = task.target.kind === 'room' ? task.target : null;
+      if (!target || !env.project) throw new Error('A room needs the plan first.');
+      const room = roomBrief(env.project, target.buildingId, target.roomId);
+      if (!room) throw new Error(`${target.label} is not on the plan.`);
+      const style = [route.style, bible.summary, `Materials: ${bible.materials}`, `Furniture: ${bible.furniture}`, `Light: ${bible.light}`].filter(Boolean).join(' ').slice(0, 1200);
+      const prompt = roomPrompt(room, style, env.input.only ? route.structureBrief : env.input.brief || route.structureBrief) + (pictures.length ? ' Photos of the real room are attached: furnish it to match them, with the same pieces, their sizes, positions and colours.' : '') + instruction;
+      const seed = 1 + (Number.parseInt(task.key.slice(0, 6), 16) % 100_000);
+      const what = `${target.label}, furnished: ${style.slice(0, 300)}`;
+      const check = async (code: string) => {
+        let problems = codeProblems(code);
+        let pictureUrl: string | undefined;
+        if (problems.length === 0 && ctx.media?.sceneCheck) {
+          const checked = await checkScene(ctx, env.project!.specId, { prompt: what, code, animated: false, seed });
+          problems = checked.errors.length ? checked.errors : (checked.report?.problems ?? []);
+          pictureUrl = checked.shotUrls[0];
+        }
+        // No Chrome: the code is still run here, because code that throws would leave an empty room that nothing mends.
+        if (problems.length === 0 && !ctx.media?.sceneCheck) problems = await runProblems(code, seed);
+        return { problems, pictureUrl };
+      };
+      // F-258: a busy provider costs this one call again, not the whole room written once more.
+      const say = (request: Parameters<typeof ctx.llm.complete>[0]) => patient(ctx.llm, request, () => run.call());
+      const small = (problems: string[]) => problems.every((p) => /floats? in the air|through the walls/.test(p));
+      run.call();
+      // What hangs on the room's walls is hung there, not floating.
+      let floating = '';
+      let written = extractCode(await say({ system: promptText('room'), user: prompt, maxTokens: PART_MAX_TOKENS, json: false, ...(pictures.length ? { images: pictures.slice(0, 3) } : {}) }));
+      let code = withWalls(written, room);
+      let checked = await check(code);
+      if (checked.problems.length > 0) {
+        run.call();
+        // The model mends its own code; the walls are put round it again.
+        written = extractCode(await say({ system: promptText('room'), user: repairPrompt(prompt, written, checked.problems), maxTokens: PART_MAX_TOKENS, json: false }));
+        code = withWalls(written, room);
+        checked = await check(code);
+        // A few small parts a little off the floor are not worth an empty room: kept, and said.
+        const minor = checked.problems.length > 0 && small(checked.problems);
+        if (checked.problems.length > 0 && !minor) throw new Error(checked.problems[0]);
+        if (minor) floating = checked.problems[0]!.split(':')[0]!;
+      }
+      // F-258: it looks at the room from inside, as a visitor will, and improves it once if it falls short.
+      let score: number | undefined;
+      const improved: string[] = [];
+      let pictureUrl = checked.pictureUrl;
+      if (ctx.media) {
+        const show = async (shown: string) => {
+          const picture = await roomPicture(ctx, env.project!, target.buildingId, target.roomId, shown, seed);
+          if (picture) pictureUrl = ctx.artifacts.put(ctx.orgId, env.project!.specId, `${task.taskId}.jpg`, Buffer.from(picture.slice(picture.indexOf(',') + 1), 'base64'), 7 * 24 * 3600).url;
+          return picture;
+        };
+        try {
+          const picture = await show(code);
+          if (picture) run.call();
+          const seen = picture ? await completeJson({ complete: say }, CriticSchema, roomy({ system: promptText('room-review'), user: `${prompt}\n\nThe first picture is the room as made.`, images: [picture, ...pictures.slice(0, 2)], maxTokens: 1200 })) : null;
+          score = seen?.score;
+          if (seen && seen.score < ROOM_GOOD && seen.fixes.length > 0) {
+            run.call();
+            const next = withWalls(extractCode(await say({ system: promptText('room'), user: repairPrompt(prompt, written, seen.fixes.map((f) => `Seen from inside the room: ${f}`)) + (seen.keep?.length ? `\nThese are right and must stay: ${seen.keep.slice(0, 4).join('; ')}`.slice(0, 1200) : ''), maxTokens: PART_MAX_TOKENS, json: false, ...(picture ? { images: [picture] } : {}) })), room);
+            const again = await check(next);
+            // The first version is kept when the second does not run.
+            if (small(again.problems)) {
+              code = next;
+              improved.push(`Scored ${seen.score}/10 when looked at, then improved: ${seen.fixes.slice(0, 2).join('; ')}`.slice(0, 300));
+              // The score was the first version's.
+              score = undefined;
+              await show(code);
+            } else improved.push(`The improved version did not work, so the first was kept: ${again.problems[0]}`.slice(0, 300));
+          }
+        } catch (error) {
+          // Out of calls, a model that cannot see, or a picture that failed: the room that runs is kept.
+          improved.push(`It could not be looked over: ${(error as Error).message.slice(0, 120)}`);
+        }
+      }
+      const note = [ctx.media?.sceneCheck ? '' : 'Checked as code only: this server has no Chrome to run it.', floating ? `Kept with ${floating.toLowerCase()}.` : '', ...improved].filter(Boolean).join(' ') || undefined;
+      return { value: { code }, calls: 0, ...(score !== undefined ? { score } : {}), ...(pictureUrl ? { pictureUrl } : {}), ...(note ? { note } : {}) };
+    }
+    case 'street': {
+      // F-261: the buildings nobody walks into, written once for them all to match the pictures.
+      if (!env.project) throw new Error('The buildings need the roads and plots first.');
+      const stored = (await ctx.specs.getProject(ctx.orgId, env.project.specId))!;
+      let pictureUrl: string | undefined;
+      const made = await writeStreets(ctx, stored, {
+        place: `${stored.spec.district!.name}, ${route.title}`,
+        words: env.input.brief || route.structureBrief,
+        references: pictures,
+        style: bibleText(bible),
+        call: () => run.call(),
+        looked: (seen) => {
+          if (seen[0]) pictureUrl = ctx.artifacts.put(ctx.orgId, stored.spec.specId, 'streets.jpg', Buffer.from(seen[0].slice(seen[0].indexOf(',') + 1), 'base64'), 7 * 24 * 3600).url;
+        },
+      });
+      return { value: { code: made.code }, calls: 0, ...(made.score !== undefined ? { score: made.score } : {}), ...(pictureUrl ? { pictureUrl } : {}), ...(made.notes.length ? { note: made.notes.join(' ') } : {}) };
+    }
     case 'copy': {
       const facts = env.project ? projectFacts(env.project) : route.title;
-      const value = await ask(CopySchema, { system: COPY_SYSTEM, user: `Facts: ${facts}\nStyle: ${bible.summary}${instruction}`, maxTokens: 800 });
+      const value = await ask(CopySchema, { system: promptText('copy'), user: `Facts: ${facts}\nStyle: ${bible.summary}${instruction}`, maxTokens: 800 });
       return { value, calls: 0 };
     }
     case 'building': {
@@ -316,38 +514,43 @@ async function execute(task: Task, run: RunContext, env: ExecEnv): Promise<TaskR
       if (!target) throw new Error('A building task needs a plot.');
       const [w, d] = target.size.map((n) => Math.max(12, Math.floor(n * 0.6)));
       run.call();
-      const parsed = await parseBrief({ brief: `A ${target.zone} building on a plot of ${w} m by ${d} m, part of: ${route.structureBrief.slice(0, 600)}. Style: ${bible.summary}${instruction}` }, ctx);
+      const parsed = await parseBrief({ brief: `${target.name ? `${target.name}: a` : 'A'} ${target.zone} building${target.floors ? ` of ${Math.min(target.floors, FULL_FLOORS)} floor${Math.min(target.floors, FULL_FLOORS) === 1 ? '' : 's'}` : ''} on a plot of ${w} m by ${d} m, part of: ${route.structureBrief.slice(0, 600)}. Style: ${bible.summary}${instruction}` }, ctx);
       const solved = await solveOnRoomierSite(ctx, parsed.spec, parsed.assumptions);
       return { value: { spec: solved.spec, parcelId: target.parcelId, zone: target.zone }, calls: 0, note: `${solved.spec.program.rooms.length} rooms.` };
     }
     case 'site': {
+      const feature = task.target.kind === 'feature' ? task.target : null;
       const target = task.target.kind === 'plot' || task.target.kind === 'parcel' ? task.target : null;
-      if (!target) throw new Error('A built part needs a place.');
-      const what = task.title.includes('Garden')
+      if (!target && !feature) throw new Error('A built part needs a place.');
+      const what = feature ? `${feature.name}: ${feature.what}` : task.title.includes('Garden')
         ? `The garden, paths, planting and boundary round a ${route.scope}, with the building's footprint left empty in the middle`
         : task.target.kind === 'parcel' && task.target.zone === 'platform'
           ? 'A busy railway station platform and its forecourt: platform canopies on columns, benches, signs, lamps, a footbridge stair, people waiting and walking, and rickshaws and taxis at the forecourt. Keep the track bed itself clear'
           : task.target.kind === 'parcel' && task.target.zone === 'park' ? 'A real-looking public park: lawns, trees, paths, benches, lamps, a small pavilion and people' : task.target.kind === 'parcel' ? 'A civic square: paving, trees in planters, seating, a water feature and people' : 'The forecourt and landscape round a building: drive, parking bays, planting and lamps, with the building footprint left empty';
-      const prompt = sitePrompt(what, target.size, bible) + instruction;
+      // The scene's z runs south, so north on the plan is -z.
+      const clear = task.target.kind === 'parcel' && task.target.clear?.length ? `\nOther things stand in it, made apart. Leave these circles empty and flat, and lead a path to each: ${task.target.clear.map((c) => `[${c.at[0]}, ${-c.at[1] || 0}] radius ${c.radius} m`).join('; ')}.` : '';
+      const prompt = (feature ? featurePrompt(feature, feature.size, bible) : sitePrompt(what, target!.size, bible)) + clear + (pictures.length ? '\nReference pictures are attached: where they show this, match it.' : '') + instruction;
+      const shown = pictures.length ? { images: pictures.slice(0, 3) } : {};
       const seed = 1 + (Number.parseInt(task.key.slice(0, 6), 16) % 100_000);
+      const say = (request: Parameters<typeof ctx.llm.complete>[0]) => patient(ctx.llm, request, () => run.call());
       const write = async (fixes: string[], previous?: { code: string }) => {
         run.call();
-        let code = extractCode(await ctx.llm.complete({ system: SCENE_SYSTEM, user: previous && fixes.length ? repairPrompt(prompt, previous.code, fixes.map((f) => `It does not look right yet: ${f}`)) : prompt, maxTokens: PART_MAX_TOKENS, json: false }));
+        let code = extractCode(await say({ system: promptText('scene'), user: previous && fixes.length ? repairPrompt(prompt, previous.code, fixes.map((f) => `It does not look right yet: ${f}`)) : prompt, maxTokens: PART_MAX_TOKENS, json: false, ...shown }));
         let problems = codeProblems(code);
         let shots: string[] = [];
         let pictureUrl: string | undefined;
         if (problems.length === 0 && ctx.media?.sceneCheck && env.project) {
-          const check = await checkScene(ctx, env.project.specId, { prompt: what, code, animated: /\bupdate\s*\(/.test(code), seed });
+          const check = await checkScene(ctx, env.project.specId, { prompt: what, code, animated: movesItself(code), seed });
           problems = check.errors.length ? check.errors : (check.report?.problems ?? []);
           shots = check.shots ?? [];
           pictureUrl = check.shotUrls[0];
         }
         if (problems.length > 0) {
           run.call();
-          code = extractCode(await ctx.llm.complete({ system: SCENE_SYSTEM, user: repairPrompt(prompt, code, problems), maxTokens: PART_MAX_TOKENS, json: false }));
+          code = extractCode(await say({ system: promptText('scene'), user: repairPrompt(prompt, code, problems), maxTokens: PART_MAX_TOKENS, json: false }));
           problems = codeProblems(code);
           if (problems.length === 0 && ctx.media?.sceneCheck && env.project) {
-            const check = await checkScene(ctx, env.project.specId, { prompt: what, code, animated: /\bupdate\s*\(/.test(code), seed });
+            const check = await checkScene(ctx, env.project.specId, { prompt: what, code, animated: movesItself(code), seed });
             problems = check.errors.length ? check.errors : (check.report?.problems ?? []);
             shots = check.shots ?? [];
             pictureUrl = check.shotUrls[0];
@@ -358,7 +561,7 @@ async function execute(task: Task, run: RunContext, env: ExecEnv): Promise<TaskR
       };
       const made = await refine({
         make: write,
-        judge: async (part) => (part.shots.length && pictures.length ? ask(CriticSchema, { system: `${CRITIC_SYSTEM}\n\n${bibleText(bible)}`, user: `The part: ${what}. The first ${Math.min(2, part.shots.length)} picture(s) are the part, the rest the references.`, images: [...part.shots.slice(0, 2), ...pictures.slice(0, 2)], maxTokens: 1200 }) : null),
+        judge: async (part) => (part.shots.length && (pictures.length || feature) ? ask(CriticSchema, { system: `${promptText('critic')}\n\n${bibleText(bible)}`, user: `The part: ${what}. The first ${Math.min(2, part.shots.length)} picture(s) are the part, ${pictures.length ? 'the rest the references' : 'and there are no references'}.`, images: [...part.shots.slice(0, 2), ...pictures.slice(0, 2)], maxTokens: 1200 }) : null),
         fallback: () => ({ code: '', shots: [] }),
       });
       const note = [ctx.media?.sceneCheck ? '' : 'Checked as code only: this server has no Chrome to run it.', ...made.notes].filter(Boolean).join(' ');
@@ -373,7 +576,7 @@ async function execute(task: Task, run: RunContext, env: ExecEnv): Promise<TaskR
  * assumed, never one the user gave), then "must be next to" read as "best next to", then very small
  * storage and utility rooms left out. Nothing is loosened when the rooms fit as asked.
  */
-async function solveOnRoomierSite(ctx: ToolContext, spec: BuildingSpec, assumptions: string[]) {
+export async function solveOnRoomierSite(ctx: ToolContext, spec: BuildingSpec, assumptions: string[]) {
   const assumedSite = assumptions.some((a) => /assumed a .* site/.test(a));
   const note = (s: BuildingSpec, words: string): BuildingSpec => ({ ...s, metadata: { ...s.metadata, assumptions: [...s.metadata.assumptions, words] } });
   const grow = (s: BuildingSpec): BuildingSpec => {
@@ -496,8 +699,10 @@ async function stitch(
       const made = result.value as { spec: BuildingSpec; parcelId: string; zone: string };
       added.push({ ...made.spec, building: { buildingId: task.taskId.replace(/^building-/, 'b-').slice(0, 60), name: `${made.zone[0]!.toUpperCase()}${made.zone.slice(1)} building ${added.length + 1}`, use: made.zone === 'office' ? 'office' : made.zone === 'commercial' ? 'retail' : made.zone === 'mixed' ? 'mixed' : 'residential', origin: [0, 0], units: [] } });
     }
-    const code = task.kind === 'site' ? ((result.value as { code?: string }).code ?? '') : '';
-    const place = task.target.kind === 'plot' || task.target.kind === 'parcel' ? { at: task.target.centre } : undefined;
+    const code = task.kind === 'site' || task.kind === 'room' || task.kind === 'street' ? ((result.value as { code?: string }).code ?? '') : '';
+    // A room's code is in its building's frame: it stands at the building's origin.
+    const roomOrigin = task.target.kind === 'room' ? (!project.district ? [0, 0] : project.buildings.find((b) => b.buildingId === (task.target as { buildingId: string }).buildingId)?.origin ?? [0, 0]) : undefined;
+    const place = task.target.kind === 'plot' || task.target.kind === 'parcel' || task.target.kind === 'feature' ? { at: task.target.centre } : roomOrigin ? { at: roomOrigin as [number, number] } : undefined;
     const version = (old?.version ?? 0) + 1;
     parts.push({
       partId: task.taskId,
@@ -505,8 +710,11 @@ async function stitch(
       title: task.title.slice(0, 200),
       key: task.key,
       version,
-      ...(task.kind !== 'site' && task.kind !== 'building' ? { value: result.value as Record<string, unknown> } : {}),
+      ...(task.kind !== 'site' && task.kind !== 'building' && task.kind !== 'room' && task.kind !== 'street' ? { value: result.value as Record<string, unknown> } : {}),
       ...(task.kind === 'building' ? { value: { parcelId: (result.value as { parcelId: string }).parcelId } } : {}),
+      ...(task.target.kind === 'feature' ? { value: { name: task.target.name, what: task.target.what, size: task.target.size } } : {}),
+      // F-261: whose room it is, when it is not the first building's.
+      ...(task.target.kind === 'room' && task.taskId !== `room-${task.target.roomId}` ? { value: { buildingId: task.target.buildingId, roomId: task.target.roomId } } : {}),
       ...(code ? { code } : {}),
       ...(code && place ? { place } : {}),
       ...(result.score !== undefined ? { score: result.score } : {}),
@@ -517,6 +725,9 @@ async function stitch(
       history: old ? [{ version: old.version, ...(old.score !== undefined ? { score: old.score } : {}), madeAt: old.madeAt }, ...old.history].slice(0, 5) : [],
     });
   }
+
+  // F-260: how a map's own buildings look is no task of a run, and stays through one.
+  if (!parts.some((p) => p.kind === 'street')) parts.push(...(previous?.parts.filter((p) => p.kind === 'street') ?? []));
 
   // An area's buildings designed in full go on to plots of their own.
   for (const spec of added) project = withBuilding(project, spec);
@@ -530,8 +741,10 @@ async function stitch(
     title: run.route.title,
     style: run.route.style,
     outputs: run.route.outputs,
+    ...(run.route.look === 'rich' ? { look: 'rich' as const } : {}),
     bible: run.bible,
     references,
+    ...((run.route.shows.length ? run.route.shows : previous?.shows ?? []).length ? { shows: (run.route.shows.length ? run.route.shows : previous!.shows!).slice(0, 8) } : {}),
     parts: parts.slice(0, 200),
   };
   const designed = applyDesign({ ...project, design });
@@ -556,7 +769,9 @@ async function stitch(
   if (main && main.levels.some((l) => l.walls.length > 0)) {
     for (const part of parts.filter((p) => p.kind === 'interior' && p.value && (!run.only || p.partId === run.only))) {
       const roomType = part.partId.replace(/^interior-/, '');
-      const rooms = main.program.rooms.filter((r) => r.type === roomType).slice(0, 3);
+      // A room written in code has its furniture: choosing it from the catalogue too would waste a call.
+      const written = new Set(parts.filter((p) => p.kind === 'room' && p.code && !p.fallback).map((p) => p.partId));
+      const rooms = main.program.rooms.filter((r) => r.type === roomType && !written.has(`room-${r.roomId}`)).slice(0, 3);
       for (const room of rooms) {
         const intent = run.budget.take() ? String((part.value as { furniture?: string }).furniture ?? '') : undefined;
         try {
@@ -572,6 +787,3 @@ async function stitch(
   if (run.budget.left === 0) notes.push(`All ${run.budget.limit} model calls of this run were used.`);
   return notes;
 }
-
-/** The interiors limit, for the tool's description. */
-export const DESIGN_LIMITS = LIMITS;

@@ -159,6 +159,18 @@ const MIGRATIONS: string[] = [
   -- F-192: what an account has chosen, such as which AI models answer it.
   ALTER TABLE orgs ADD COLUMN settings jsonb NOT NULL DEFAULT '{}';
   `,
+  `
+  -- F-209: what a project is made of, chosen by the person at the start: [{ type, name?, count? }].
+  ALTER TABLE projects ADD COLUMN types jsonb NOT NULL DEFAULT '[]';
+  `,
+  `
+  -- F-211: the settings of each engineering report of a project, by kind: { cost: {...}, solar: {...} }.
+  ALTER TABLE projects ADD COLUMN engineering jsonb NOT NULL DEFAULT '{}';
+  `,
+  `
+  -- F-226: the project's own wording of the AI's prompts, by prompt id: { interior: "...", chat: "..." }.
+  ALTER TABLE projects ADD COLUMN prompts jsonb NOT NULL DEFAULT '{}';
+  `,
 ];
 
 /** F-192: an account's choices. Every field is optional: unset means the server's default. */
@@ -347,10 +359,20 @@ export class PgJobStore implements JobStore {
   }
 }
 
+/** F-209: one part of a project, by catalogue type. A township can hold ten buildings and a power network. */
+export interface ProjectPart {
+  type: string;
+  name?: string;
+  count: number;
+}
+
 export interface Project {
   id: string;
   title: string;
   region: string;
+  types: ProjectPart[];
+  /** F-211: settings of each engineering report, by kind. */
+  engineering: Record<string, Record<string, unknown>>;
   specId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -367,7 +389,8 @@ export interface StoredMessage {
 export interface StoredOutput {
   id: string;
   specId: string;
-  kind: 'video' | 'marketing' | 'picture';
+  /** A tour is a list of 360° pictures and the links between them (F-225), kept as one JSON file. */
+  kind: 'video' | 'marketing' | 'picture' | 'tour';
   format: string;
   relative: string;
   createdAt: string;
@@ -377,6 +400,8 @@ const toProject = (row: Record<string, any>): Project => ({
   id: row.id,
   title: row.title,
   region: row.region,
+  types: Array.isArray(row.types) ? row.types : [],
+  engineering: row.engineering && typeof row.engineering === 'object' && !Array.isArray(row.engineering) ? row.engineering : {},
   specId: row.spec_id ?? null,
   createdAt: new Date(row.created_at).toISOString(),
   updatedAt: new Date(row.updated_at).toISOString(),
@@ -399,10 +424,23 @@ export class Projects {
     return this.db.asOrg(orgId, async (query) => (await query('SELECT * FROM projects WHERE id = $1', [id])).map(toProject)[0]);
   }
 
-  create(orgId: string, title: string, region: string): Promise<Project> {
+  create(orgId: string, title: string, region: string, types: ProjectPart[] = []): Promise<Project> {
     return this.db.asOrg(orgId, async (query) =>
-      toProject((await query('INSERT INTO projects (id, org_id, title, region) VALUES ($1, $2, $3, $4) RETURNING *', [newId(), orgId, title, region]))[0]!),
+      toProject((await query('INSERT INTO projects (id, org_id, title, region, types) VALUES ($1, $2, $3, $4, $5::jsonb) RETURNING *', [newId(), orgId, title, region, JSON.stringify(types)]))[0]!),
     );
+  }
+
+  setTypes(orgId: string, id: string, types: ProjectPart[]): Promise<void> {
+    return this.db.asOrg(orgId, async (query) => {
+      await query('UPDATE projects SET types = $1::jsonb, updated_at = now() WHERE id = $2', [JSON.stringify(types), id]);
+    });
+  }
+
+  /** F-211: keep the settings of one engineering report. An empty object clears them. */
+  setEngineering(orgId: string, id: string, kind: string, options: Record<string, unknown>): Promise<void> {
+    return this.db.asOrg(orgId, async (query) => {
+      await query('UPDATE projects SET engineering = jsonb_set(engineering, ARRAY[$1::text], $2::jsonb, true), updated_at = now() WHERE id = $3', [kind, JSON.stringify(options), id]);
+    });
   }
 
   setSpec(orgId: string, id: string, specId: string): Promise<void> {

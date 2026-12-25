@@ -327,11 +327,54 @@ function massingSolids(parcel: ParcelPlan): { body: Solid; bands: Solid; roof: S
  * rail on ballast or on a viaduct, every parcel's massing in storeys, and trees.
  * @deterministic
  */
-export function buildDistrictScene(plan: DistrictPlan, specId: string, catalog: readonly ObjectDef[] = []): SceneGraph {
-  return freeing(() => districtScene(plan, specId, catalog));
+export function buildDistrictScene(plan: DistrictPlan, specId: string, catalog: readonly ObjectDef[] = [], opts: DistrictOptions = {}): SceneGraph {
+  return freeing(() => districtScene(plan, specId, catalog, opts));
 }
 
-function districtScene(plan: DistrictPlan, specId: string, catalog: readonly ObjectDef[]): SceneGraph {
+export interface DistrictOptions {
+  /** F-260: the buildings that stand there, and what lines the streets, are written by the AI: left out here. */
+  written?: boolean;
+  /** F-261: plots whose ground is a designed scene of its own, such as a park: no lawn or trees of ours in it. */
+  laid?: readonly string[];
+}
+
+/**
+ * F-260: the ground between roads, plots, parks and water, level with the footpaths, as triangles of
+ * [x, z] points in glTF metres: what is really there between the buildings of a town, instead of lawn.
+ * @deterministic
+ */
+export function openGround(plan: DistrictPlan): { points: number[]; triangles: number[] } {
+  return freeing(() => {
+    const taken = [
+      ...plan.roads.map((road) => corridor(road.centerline, road.width)),
+      ...plan.rails.filter((rail) => (rail.level ?? 'ground') === 'ground').map((rail) => corridor(rail.centerline, rail.corridor)),
+      ...plan.parcels.map((p) => section(p.polygon)),
+      ...(plan.context?.areas ?? []).map((a) => section(a.polygon)),
+    ];
+    const open = taken.length ? CrossSection.difference(section(plan.boundary), CrossSection.union(taken)) : section(plan.boundary);
+    const solid = slab(open.simplify(0.05), 0, 1);
+    if (!solid) return { points: [], triangles: [] };
+    const { positions, indices } = meshOf(solid);
+    // Its top face alone.
+    const points: number[] = [];
+    const at = new Map<number, number>();
+    const triangles: number[] = [];
+    for (let i = 0; i < indices.length; i += 3) {
+      const corners = [indices[i]!, indices[i + 1]!, indices[i + 2]!];
+      if (corners.some((c) => positions[c * 3 + 1]! < 0.99)) continue;
+      for (const c of corners) {
+        if (!at.has(c)) {
+          at.set(c, points.length / 2);
+          points.push(Math.round(positions[c * 3]! * 100) / 100, Math.round(positions[c * 3 + 2]! * 100) / 100);
+        }
+        triangles.push(at.get(c)!);
+      }
+    }
+    return { points, triangles };
+  });
+}
+
+function districtScene(plan: DistrictPlan, specId: string, catalog: readonly ObjectDef[], opts: DistrictOptions): SceneGraph {
   const nodes: SceneNode[] = [];
   const used = new Set<string>();
   const add = (id: string, group: SceneGroup, material: string, solid: Solid | null, specRef: string) => {
@@ -343,6 +386,7 @@ function districtScene(plan: DistrictPlan, specId: string, catalog: readonly Obj
   // F-177: a region tens of kilometres across has millions of sleepers, dashes and street trees,
   // which no one sees from the height it is looked at from. Its roads, rails and water still show.
   const lean = drawsLight(plan);
+  const written = !lean && opts.written === true;
 
   // Ground, a little wider than the district so its edge is not a cliff. Under a region it lies a
   // metre down: seen from tens of kilometres away, a graphics card cannot tell centimetres apart.
@@ -372,7 +416,8 @@ function districtScene(plan: DistrictPlan, specId: string, catalog: readonly Obj
   const allRoad = CrossSection.intersection(CrossSection.union(plan.roads.map((road) => corridor(road.centerline, road.width))), boundary);
   const allCarriage = CrossSection.union(carriageways);
   add('roads:carriageway', 'floors', 'asphalt', slab(allCarriage, -0.02, 0.02), 'district:roads');
-  add('roads:footpath', 'floors', 'footpath-paving', slab(CrossSection.difference(allRoad, allCarriage), -0.02, KERB), 'district:roads');
+  // F-260: a town's footpath is plain concrete; the cobbles belong to a planned district.
+  add('roads:footpath', 'floors', written ? 'concrete-sealed' : 'footpath-paving', slab(CrossSection.difference(allRoad, allCarriage), -0.02, KERB), 'district:roads');
   plan.roads.forEach((road, r) => {
     // Only roads that reach this one can cut its markings: joining every other road made each road
     // cost as much as the whole map, so a big area took minutes.
@@ -388,7 +433,7 @@ function districtScene(plan: DistrictPlan, specId: string, catalog: readonly Obj
           for (const s of stations(offsetLine(road.centerline, side * (0.8 + k * laneWidth)), 9)) marks.push(plank(s.at, s.dir, 3, 0.15));
         }
       }
-    } else {
+    } else if (!written || road.kind !== 'lane') {
       for (const s of stations(road.centerline, 6)) marks.push(plank(s.at, s.dir, 3, 0.15));
     }
     if (marks.length > 0) {
@@ -428,10 +473,11 @@ function districtScene(plan: DistrictPlan, specId: string, catalog: readonly Obj
   }
 
   // Parcels: the plot, then its building.
+  const laid = new Set(opts.laid ?? []);
   for (const parcel of plan.parcels) {
-    // A designed building's plot is level with its ground floor, which is at 0.
-    add(`parcel:${parcel.parcelId}:ground`, 'floors', GROUND_OF[parcel.zone], slab(section(parcel.polygon), -0.02, parcel.buildingId ? -0.01 : KERB), `parcel:${parcel.parcelId}`);
-    const solids = massingSolids(parcel);
+    // A designed building's plot is level with its ground floor, which is at 0; so is a designed park.
+    add(`parcel:${parcel.parcelId}:ground`, 'floors', GROUND_OF[parcel.zone], slab(section(parcel.polygon), -0.02, parcel.buildingId || laid.has(parcel.parcelId) ? -0.01 : KERB), `parcel:${parcel.parcelId}`);
+    const solids = written ? null : massingSolids(parcel);
     if (!solids) continue;
     const curtain = CURTAIN_WALL.has(parcel.zone);
     add(`parcel:${parcel.parcelId}:glazing`, 'walls', 'glass-curtain', solids.body.translate([0, 0, KERB]), `parcel:${parcel.parcelId}`);
@@ -448,7 +494,7 @@ function districtScene(plan: DistrictPlan, specId: string, catalog: readonly Obj
     if (lean) {
       pushMesh(nodes, used, 'context:blocks', 'walls', 'plaster-facade', mergeMeshes(context.buildings.map((b) => prism(b.outline, 0, b.height))), 'district:context');
     }
-    for (const b of lean ? [] : context.buildings) {
+    for (const b of lean || written ? [] : context.buildings) {
       const outline = section(b.outline);
       const inner = outline.offset(-0.3, 'Miter');
       const floors = Math.max(1, Math.round(b.height / 3.2));
@@ -477,13 +523,13 @@ function districtScene(plan: DistrictPlan, specId: string, catalog: readonly Obj
   }
 
   // Trees: in parks, and along footpaths where no junction or rail is.
-  const spots: Point[] = plan.parcels.flatMap((p) => p.trees);
+  const spots: Point[] = plan.parcels.flatMap((p) => (laid.has(p.parcelId) ? [] : p.trees));
   const roadOutlines = carriageways.flatMap((c) => c.offset(1.2, 'Miter').toPolygons().map((poly) => poly.map((q) => [q[0], q[1]] as Point)));
   const clear = (p: Point) =>
     insidePolygon(p, plan.boundary) &&
     !roadOutlines.some((outline) => insidePolygon(p, outline)) &&
     !plan.rails.some((rail) => (rail.level ?? 'ground') === 'ground' && rail.centerline.some((_, i, l) => i > 0 && distanceToSegment(p, l[i - 1]!, l[i]!) < rail.corridor / 2 + 1));
-  for (const road of lean ? [] : plan.roads) {
+  for (const road of lean || written ? [] : plan.roads) {
     if (road.footpath < 2) continue;
     for (const side of [-1, 1]) {
       for (const s of stations(offsetLine(road.centerline, side * (road.width / 2 - road.footpath / 2)), STREET_TREE_SPACING)) if (clear(s.at)) spots.push(s.at);

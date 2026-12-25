@@ -13,6 +13,11 @@
       "workspace-source": "./src/three.ts",
       "types": "./dist/three.d.ts",
       "default": "./dist/three.js"
+    },
+    "./city-three": {
+      "workspace-source": "./src/city/three.ts",
+      "types": "./dist/city/three.d.ts",
+      "default": "./dist/city/three.js"
     }
   },
   "files": [

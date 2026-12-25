@@ -18,12 +18,13 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@msgpack/msgpack": "3.1.3",
     "@openarch3d/assets": "workspace:*",
     "@openarch3d/compiler-2d": "workspace:*",
     "@openarch3d/compiler-3d": "workspace:*",
+    "@openarch3d/compiler-cad": "workspace:*",
     "@openarch3d/compiler-ifc": "workspace:*",
     "@openarch3d/compiler-pdf": "workspace:*",
+    "@openarch3d/engineering": "workspace:*",
     "@openarch3d/integrator": "workspace:*",
     "@openarch3d/media": "workspace:*",
     "@openarch3d/orchestrator": "workspace:*",
@@ -36,7 +37,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "pngjs": "7.0.0",
-    "@types/pngjs": "6.0.5"
+    "@types/pngjs": "6.0.5",
+    "pngjs": "7.0.0"
   }
 }

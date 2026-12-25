@@ -105,7 +105,9 @@ describe('F-199 wiring and plumbing from the chat', () => {
     const report = await value('design_services', { specId, brief: 'An AC in the bedroom, a chimney, a geyser in the bathroom' }, ctx);
     expect(llm.asked).toContain('services');
     expect(report.source).toBe('model');
+    // F-239: the AC is where the owner said, the bedroom, and in no other room.
     expect(report.electrical.points).toBe(7);
+    expect(report.points.filter((p: { kind: string }) => p.kind === 'ac').map((p: { room: string }) => p.room)).toEqual([expect.stringMatching(/bedroom/i)]);
     expect(report.electrical.circuits.some((c: any) => c.name.startsWith('AC'))).toBe(true);
     expect(report.plumbing.fixtures.map((f: any) => f.fixture).sort()).toEqual(['shower', 'sink', 'wc']);
     expect(report.drawings.map((d: any) => d.system).sort()).toEqual(['electrical', 'plumbing']);

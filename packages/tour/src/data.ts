@@ -1,4 +1,4 @@
-import { computeServices } from '@openarch3d/services';
+import { computeServices, wallPlacer } from '@openarch3d/services';
 import type { ServicesView } from '@openarch3d/services/three';
 import { materialFor, SWATCHES, type Material } from '@openarch3d/assets';
 import { centroid, dimension, openingSides, pointInPolygon, resolveRef, specIdOf, type Layout2D } from '@openarch3d/compiler-2d';
@@ -98,6 +98,7 @@ export function buildTourData(spec: BuildingSpec, scene: SceneGraph): TourData {
     materials,
     swatches: { floor: SWATCHES.floor, ceiling: SWATCHES.ceiling },
     ...servicesOf(spec, scene),
+    ...(scene.climbs?.length ? { climbs: scene.climbs } : {}),
     ...(spec.decor?.objects?.length
       ? { objects: spec.decor.objects.map(({ src, levelId, position, rotation, scale, model }) => ({ src, levelId, position, rotation, scale, model })) }
       : {}),
@@ -109,10 +110,13 @@ function servicesOf(spec: BuildingSpec, scene: SceneGraph): { services?: Service
   if (!spec.services) return {};
   const calc = computeServices(spec.services, scene.layouts);
   if (!calc.runs.length && !calc.marks.length) return {};
+  const place = wallPlacer(scene.layouts);
   return {
     services: {
-      runs: calc.runs.map(({ system, color, size, path3, levelId, circuitId }) => ({ system, color, size, path3, levelId, ...(circuitId ? { circuitId } : {}) })),
-      marks: calc.marks.map(({ system, kind, at, z, color, levelId, label }) => ({ system, kind, at, z, color, levelId, label })),
+      // F-218: each part's extra system and the circuits' names, for the walkthrough's picker and its key.
+      runs: calc.runs.map(({ system, color, size, path3, levelId, circuitId, group }) => ({ system, color, size, path3, levelId, ...(circuitId ? { circuitId } : {}), ...(group ? { group } : {}) })),
+      marks: calc.marks.map(({ system, kind, at, z, color, levelId, label, group }) => ({ system, kind, at, z, color, levelId, label, place: place({ levelId, at }), ...(group ? { group } : {}) })),
+      circuitNames: calc.circuits.map((c) => ({ id: c.circuit.id, name: c.circuit.name })),
     },
   };
 }

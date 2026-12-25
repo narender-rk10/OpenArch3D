@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compilePlan, storeyLayouts, unitSchedule } from '@openarch3d/compiler-2d';
+import { compilePlan, storeyLayouts } from '@openarch3d/compiler-2d';
 import { buildBuilding, exportGLB, readGLB, sceneStats } from '@openarch3d/compiler-3d';
 import { buildingSpec, parseSpec, storeys, type BuildingSpec } from '@openarch3d/spec';
 import { lintPlan } from '@openarch3d/validate';
@@ -73,20 +73,8 @@ describe('F-154 a 20-storey tower with four flats a floor', () => {
     const ground = scene.nodes.filter((node) => node.levelId === 'ground').length;
     const roof = scene.nodes.filter((node) => /^(roof|parapet):/.test(node.id)).length;
     expect(roof).toBe(2);
-    expect(doc.getRoot().listMeshes()).toHaveLength(ground + typical + roof);
+    // F-255: the top storey differs in two: nothing climbs through its ceiling, and a rail guards its stairwell.
+    expect(doc.getRoot().listMeshes()).toHaveLength(ground + typical + roof + 2);
   });
 
-  it('adds up unit areas to the building\'s area less the shared parts', () => {
-    const schedule = unitSchedule(spec, layouts);
-    expect(schedule.units).toHaveLength(8);
-    const flats = schedule.units.reduce((sum, unit) => sum + unit.count, 0);
-    expect(flats).toBe(80);
-    const builtUp = schedule.units.reduce((sum, unit) => sum + unit.builtUp * unit.count, 0);
-    expect(builtUp).toBeCloseTo(schedule.gross - schedule.shared.builtUp, 2);
-    const saleable = schedule.units.reduce((sum, unit) => sum + unit.saleable * unit.count, 0);
-    expect(saleable).toBeCloseTo(schedule.gross, 1);
-    expect(schedule.shared.roomIds).toEqual(['g-lift', 'g-lobby', 'g-stair', 't-lift', 't-lobby', 't-stair']);
-    const carpet = schedule.units.reduce((sum, unit) => sum + unit.carpet * unit.count, 0);
-    expect(carpet).toBeLessThan(builtUp);
-  });
 });

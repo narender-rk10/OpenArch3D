@@ -2,7 +2,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ENV_PREFIX, SpecError } from '@openarch3d/spec';
-import type { CatalogBackend, CatalogItem } from './index.js';
 
 const ONE_GB = 1024 ** 3;
 
@@ -113,21 +112,4 @@ export class AssetCache {
       total -= file.size;
     }
   }
-}
-
-/** A catalog whose model files are downloaded through the cache as items are resolved. */
-export function cachedBackend(backend: CatalogBackend, cache: AssetCache): CatalogBackend & { resolveWithFile(id: string): Promise<(CatalogItem & { glbPath?: string }) | undefined> } {
-  return {
-    resolve: async (id) => {
-      const item = await backend.resolve(id);
-      if (item?.glbUrl) await cache.get(item.glbUrl);
-      return item;
-    },
-    search: (query) => backend.search(query),
-    resolveWithFile: async (id) => {
-      const item = await backend.resolve(id);
-      if (!item?.glbUrl) return item;
-      return { ...item, glbPath: (await cache.get(item.glbUrl)).path };
-    },
-  };
 }

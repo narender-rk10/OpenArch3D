@@ -22,6 +22,7 @@ import {
 import { z } from 'zod';
 import { ELECTRIC, FIXTURE, PRESETS } from './kinds.js';
 import { doorsOf, INSET, placeInRoom, SIDES, type Side } from './place.js';
+import { addStacks } from './stacks.js';
 
 const At = { room: z.string().min(1).max(80), side: z.enum(SIDES), along: z.number().min(0).max(1).default(0.5) };
 
@@ -58,7 +59,7 @@ function sideTowards(from: Point, to: Point): 'north' | 'south' | 'east' | 'west
 }
 
 /** The side of a room nearest an outside wall, where a stack or a window goes. */
-function outsideSide(layout: Layout2D, room: Room): 'north' | 'south' | 'east' | 'west' {
+export function outsideSide(layout: Layout2D, room: Room): 'north' | 'south' | 'east' | 'west' {
   const c = centroid(room.polygon);
   let best = { d: Infinity, at: [c[0], c[1] - 1] as Point };
   for (const w of layout.level.walls) {
@@ -228,6 +229,13 @@ export function fromAnswer(answer: ServicesAnswer, layouts: readonly Layout2D[],
   const find = finder(layouts);
   const skipped: string[] = [];
   const services: Services = { ...(previous ?? {}) };
+  // F-237: a new design is laid afresh, so hand moves of the old one go; those of a system left alone stay.
+  if (services.moves) {
+    const redone = (run: string) => (run.startsWith('cable:') ? !!answer.electrical : /^(cold|hot|drain|vent):/.test(run) ? !!answer.plumbing : false);
+    const kept = services.moves.filter((m) => !redone(m.run));
+    if (kept.length) services.moves = kept;
+    else delete services.moves;
+  }
   if (answer.electrical) {
     const e = answer.electrical;
     const points: ElectricPoint[] = [];
@@ -321,7 +329,8 @@ export function fromAnswer(answer: ServicesAnswer, layouts: readonly Layout2D[],
       nodes.push({ id: id(), kind: 'geyser', levelId: level.level.levelId, at: [round(near[0] + 0.4), round(near[1])], height: solar ? level.level.height + 0.8 : 1.9, label: solar ? 'Solar water heater' : 'Central water heater' });
     }
     const plumbing: Plumbing = { nodes, hotWater: p.hotWater ?? 'geyser', notes: p.notes ?? [] };
-    services.plumbing = plumbing;
+    // F-240: a stack in reach of every bathroom and kitchen, not one for the whole building.
+    services.plumbing = addStacks(plumbing, layouts);
   }
   return { services, skipped };
 }
@@ -329,7 +338,7 @@ export function fromAnswer(answer: ServicesAnswer, layouts: readonly Layout2D[],
 const round = (v: number) => Math.round(v * 1000) / 1000;
 
 /** A point `reach` metres outside the building, past the outside wall nearest `p`. */
-function outsidePoint(layout: Layout2D, p: Point, reach: number): Point {
+export function outsidePoint(layout: Layout2D, p: Point, reach: number): Point {
   const all = layout.rooms.flatMap((room) => room.polygon);
   const c = all.length ? centroid(all) : p;
   let best = { d: Infinity, at: p, out: [0, -1] as Point };
@@ -364,12 +373,8 @@ export function roomsForModel(layouts: readonly Layout2D[]): string {
     .join('\n');
 }
 
-export const SERVICES_SYSTEM = `You are a building services engineer designing the electrical wiring and the plumbing of a home or office from its rooms and a description of what the owner built or wants.
-Answer which points go in which room and on which wall; never coordinates. A room is named by its id. A side is north, south, east or west (the wall facing that way, seen from inside), "door" (beside the room's door, for switch boards), "ceiling" (lights, fans) or "floor" (floor traps). along is 0 to 1 along that wall from left to right as you face it; count puts several of one point side by side.
-Electrical points: socket (6 A), socket2 (double), socket_wet (splash-proof, bathrooms and by sinks), power (16 A: fridge, microwave, oven, chimney, iron, heater), switch (a switch board at each door), switch2 (two-way, at stairs and long corridors), light, light_wall, fan, ac, geyser (water heater point), data (TV, internet), outdoor, junction.
-Rules: a switch board at every door; at least one light per room; a fan in living rooms and bedrooms in a hot climate; an AC point high on an outside wall where asked; 16 A power points in the kitchen for each big appliance; no ordinary socket within 0.6 m of a shower or bath; geysers on their own point in each bathroom with hot water. The board (distribution board) goes near the front door.
-Plumbing fixtures: wc, basin, shower, bath, sink, washer, dishwasher, tap. Put the stack (soil and waste pipe) on an outside wall of a bathroom, so the bathrooms of every floor drain into it. hotWater: geyser (one per wet room), central, solar or none.
-Follow the owner's words exactly where they say what is there; assume the usual for the rest and say what you assumed in notes. Only design the systems you are asked for.`;
+/** F-226: the words the model is told are kept with the other prompts, where a person can read and change them. */
+export { SERVICES_SYSTEM } from './prompts.js';
 
 /** What the model is asked. */
 export function servicesUser(layouts: readonly Layout2D[], brief: string, systems: readonly ServicesSystem[], current?: Services): string {

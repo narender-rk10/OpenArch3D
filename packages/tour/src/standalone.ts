@@ -34,8 +34,9 @@ export function standaloneHtml(opts: {
   const scans = opts.scans
     ? {
         materials: opts.scans.materials,
-        sets: Object.fromEntries(Object.entries(opts.scans.sets).map(([name, set]) => [name, { size: set.size, color: b64(set.color), normal: b64(set.normal), roughness: b64(set.roughness) }])),
+        sets: Object.fromEntries(Object.entries(opts.scans.sets).map(([name, set]) => [name, { size: set.size, ...(set.tint ? { tint: true } : {}), color: b64(set.color), normal: b64(set.normal), roughness: b64(set.roughness) }])),
         sky: b64(opts.scans.sky),
+        ...(opts.scans.view ? { view: b64(opts.scans.view) } : {}),
       }
     : null;
   // Labels are user text. With every "<" escaped, nothing in the JSON can read as markup.

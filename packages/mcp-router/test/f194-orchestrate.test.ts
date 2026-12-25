@@ -1,7 +1,8 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { SpecError } from '@openarch3d/spec';
 import { ArtifactStore, boardOf, callTool, FileSpecStore, JobQueue, type Llm, type ToolContext } from '../src/index.js';
 
 const ROOMS = {
@@ -21,12 +22,19 @@ const GARDEN = '```js\nfunction build({ THREE, kit }) {\n  const scene = new THR
 /** A model that answers each kind of question the orchestrator asks, and counts them. */
 class DesignLlm implements Llm {
   readonly asked: string[] = [];
+  /** What each room's writer was told. */
+  readonly heard: string[] = [];
   constructor(
     private readonly scope = 'flat',
     private readonly rooms: unknown = ROOMS,
   ) {}
-  async complete(request: { system: string; user: string }): Promise<string> {
+  async complete(request: { system: string; user: string; images?: readonly string[] }): Promise<string> {
     const s = request.system;
+    if (s.startsWith('You are a strict art director')) {
+      this.asked.push('look');
+      expect(request.images?.[0]).toMatch(/^data:image\/jpeg/);
+      return JSON.stringify({ score: 4, fixes: ['The bolsters stand on end: lay them down along the wall.'] });
+    }
     const kind = s.includes('router of an architecture studio')
       ? 'route'
       : s.startsWith('You are the art director of an architecture studio')
@@ -45,7 +53,9 @@ class DesignLlm implements Llm {
                     ? 'furnish'
                     : s.includes('district planner')
                       ? 'district'
-                      : 'other';
+                      : s.includes('You furnish ONE room')
+                        ? 'room'
+                        : 'other';
     this.asked.push(kind);
     switch (kind) {
       case 'route':
@@ -64,6 +74,21 @@ class DesignLlm implements Llm {
         return GARDEN;
       case 'furnish':
         return JSON.stringify({ itemIds: [] });
+      case 'room': {
+        this.heard.push(request.user);
+        // A sofa and a rug in the middle of whatever room it is told of.
+        const outline = JSON.parse(/Outline \(x, z\): (\[.*\])/.exec(request.user)![1]!) as [number, number][];
+        const cx = outline.reduce((a, p) => a + p[0], 0) / outline.length;
+        const cz = outline.reduce((a, p) => a + p[1], 0) / outline.length;
+        return `\`\`\`js
+function build({ THREE, kit }) {
+  const scene = new THREE.Group();
+  scene.add(kit.rug({ at: [${cx}, 0, ${cz}], width: 1.6, depth: 1.2 }));
+  scene.add(kit.armchair({ at: [${cx}, 0, ${cz}] }));
+  return { scene };
+}
+\`\`\``;
+      }
       case 'district':
         return JSON.stringify({ name: 'Green Park', areaHectares: 12, uses: [{ zone: 'residential', name: 'Homes', count: 4, floors: 4 }, { zone: 'park', name: 'Park', count: 1 }], metro: 'none', railway: false, unresolved: [] });
       default:
@@ -106,7 +131,7 @@ describe('F-194 to F-196: one brief, built part by part', () => {
   it('builds a flat: rooms from the solver, finishes and paint from the designed parts, one version, ready for every output', async () => {
     const llm = new DesignLlm('flat');
     const ctx = context(llm);
-    const { jobId } = await value('run_plan', { brief: 'A warm 2 bedroom flat of 90 m2' }, ctx);
+    const { jobId } = await value('run_plan', { brief: 'A warm 2 bedroom flat of 90 m2', look: 'standard' }, ctx);
     const job = await finished(jobId);
     expect(job.status, JSON.stringify(job.error)).toBe('succeeded');
     const result = job.result as { specId: string; statuses: { taskId: string; state: string }[]; used: number };
@@ -128,6 +153,76 @@ describe('F-194 to F-196: one brief, built part by part', () => {
     const ifc = await value('export_ifc', { specId: result.specId }, ctx);
     expect(ifc.counts.spaces).toBeGreaterThan(3);
   });
+
+  it('designs every room in code for the brief of any home, told in the words of its owner, and the walkthrough lets it replace the catalogue furniture', async () => {
+    const llm = new DesignLlm('flat');
+    const ctx = context(llm);
+    const { jobId } = await value('run_plan', { brief: 'A 2 bedroom flat of 90 m2 for a potter' }, ctx);
+    const job = await finished(jobId);
+    expect(job.status, JSON.stringify(job.error)).toBe('succeeded');
+    const { specId } = job.result as { specId: string };
+    const stored = (await ctx.specs.getProject('org-a', specId))!;
+    const design = stored.spec.design!;
+    // F-258: the writer of each room hears who it is for, and no call goes on catalogue furniture for a room already written.
+    expect(llm.heard.every((user) => user.includes('for a potter'))).toBe(true);
+    expect(llm.heard.length).toBeGreaterThan(3);
+    expect(llm.asked).not.toContain('furnish');
+    expect(design.look).toBe('rich');
+    const rooms = design.parts.filter((p) => p.kind === 'room');
+    expect(rooms.length).toBe(stored.spec.buildings[0]!.program.rooms.length);
+    expect(rooms.every((p) => p.code?.includes('kit.armchair') && p.place)).toBe(true);
+    expect(design.dressing?.rich).toBe(true);
+    await value('create_tour', { specId }, ctx);
+    const html = readdirSync(join(dir, 'artifacts'), { recursive: true }).map(String).filter((f) => f.endsWith('.html'));
+    expect(html.some((f) => readFileSync(join(dir, 'artifacts', f), 'utf8').includes('"rich":true'))).toBe(true);
+  });
+
+  it('looks at each room it wrote from inside, and writes it once more when it falls short (F-258)', async () => {
+    const llm = new DesignLlm('flat');
+    const seen: string[] = [];
+    const report = { stats: { triangles: 1, meshes: 1, lights: 0, box: [], animated: false }, colliders: [], spawn: { x: 0, y: 0, yaw: 0 }, bounds: [], problems: [] };
+    const media = {
+      sceneCheck: async () => ({ errors: [], report, shots: [], glb: new Uint8Array(4) }),
+      photos: async (_html: string, asked: { label: string; shot: string }[]) => (seen.push(asked[0]!.shot), [{ label: asked[0]!.label, jpeg: Buffer.from('picture') }]),
+    };
+    const ctx = { ...context(llm), media } as unknown as ToolContext;
+    const { jobId } = await value('run_plan', { brief: 'A 1 bedroom flat of 90 m2 for a dancer', outputs: ['3d'] }, ctx);
+    const job = await finished(jobId);
+    expect(job.status, JSON.stringify(job.error)).toBe('succeeded');
+    const design = (await ctx.specs.getProject('org-a', (job.result as { specId: string }).specId))!.spec.design!;
+    const rooms = design.parts.filter((p) => p.kind === 'room');
+    // Pictured as made and as improved; judged once each.
+    expect(llm.asked.filter((k) => k === 'look').length).toBe(rooms.length);
+    expect(seen.length).toBe(rooms.length * 2);
+    expect(llm.heard.filter((user) => user.includes('Seen from inside the room: The bolsters stand on end')).length).toBe(rooms.length);
+    expect(rooms.every((p) => p.notes.join(' ').includes('Scored 4/10'))).toBe(true);
+  }, 60_000);
+
+  it('asks a busy provider for the one call again, without writing the room once more (F-258)', async () => {
+    let busy = 0;
+    class BusyLlm extends DesignLlm {
+      override async complete(request: { system: string; user: string; images?: readonly string[] }): Promise<string> {
+        const answer = await super.complete(request);
+        // Every other look at a room is refused, as a provider under load does.
+        if (request.system.startsWith('You are a strict art director') && busy++ % 2 === 0) throw new SpecError('INTERNAL', 'The LLM gateway returned HTTP 503.', { retryable: true });
+        return answer;
+      }
+    }
+    const one = { ...ROOMS, rooms: [{ roomId: 'living', label: 'Living', type: 'living', targetArea: 28 }] };
+    const llm = new BusyLlm('room', one);
+    const report = { stats: { triangles: 1, meshes: 1, lights: 0, box: [], animated: false }, colliders: [], spawn: { x: 0, y: 0, yaw: 0 }, bounds: [], problems: [] };
+    const media = {
+      sceneCheck: async () => ({ errors: [], report, shots: [], glb: new Uint8Array(4) }),
+      photos: async (_html: string, asked: { label: string }[]) => [{ label: asked[0]!.label, jpeg: Buffer.from('picture') }],
+    };
+    const ctx = { ...context(llm), media } as unknown as ToolContext;
+    const { jobId } = await value('run_plan', { brief: 'A living room for a dancer', outputs: ['3d'] }, ctx);
+    const job = await finished(jobId);
+    expect(job.status, JSON.stringify(job.error)).toBe('succeeded');
+    // Refused once and asked again; the room itself was written only as made and as improved.
+    expect(llm.asked.filter((k) => k === 'look').length).toBe(2);
+    expect(llm.asked.filter((k) => k === 'room').length).toBe(2);
+  }, 60_000);
 
   it('gives a house a garden written as code and stitched round it, and remakes only the part asked for', async () => {
     const llm = new DesignLlm('house');

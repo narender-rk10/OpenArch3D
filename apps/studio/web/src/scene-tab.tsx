@@ -1,9 +1,10 @@
 /**
- * F-188: a scene the assistant writes in three.js. Describe it and it is written, checked, pictured
+ * F-188: a scene the assistant writes in three.js. Described in the chat, it is written, checked, pictured
  * and improved before it is kept; or change its code by hand and run it. Every run that passes is
  * saved as a version. Walk it in the Tour tab.
  */
 import { useEffect, useState } from 'react';
+import { AskCard } from './ask-card.js';
 import { api, type Project } from './api.js';
 
 interface SceneInfo {
@@ -22,9 +23,8 @@ interface SceneAnswer {
 
 export function SceneTab({ project, version, onChanged, onProject, go }: { project: Project; version: number; onChanged: () => void; onProject: () => void; go: (path: string) => void }) {
   const [info, setInfo] = useState<SceneInfo | null>(null);
-  const [prompt, setPrompt] = useState('');
   const [code, setCode] = useState('');
-  const [busy, setBusy] = useState<'' | 'writing' | 'running'>('');
+  const [busy, setBusy] = useState<'' | 'running'>('');
   const [answer, setAnswer] = useState<SceneAnswer | null>(null);
   const [error, setError] = useState('');
 
@@ -43,13 +43,12 @@ export function SceneTab({ project, version, onChanged, onProject, go }: { proje
     };
   }, [project.id, version]);
 
-  const send = async (body: { prompt: string; code?: string }, what: 'writing' | 'running') => {
+  const send = async (body: { prompt: string; code?: string }, what: 'running') => {
     setBusy(what);
     setError('');
     try {
       const result = await api<SceneAnswer>(`/projects/${project.id}/scene-code`, body);
       setAnswer(result);
-      setPrompt('');
       onProject();
       onChanged();
     } catch (failure) {
@@ -64,43 +63,27 @@ export function SceneTab({ project, version, onChanged, onProject, go }: { proje
   if (info?.planned) {
     return (
       <div className="placeholder">
-        <p>This project is a plan of buildings, drawn from its rooms. A written scene is a project of its own: start a new project and describe the scene, here or in the chat.</p>
+        <p>This project is a plan of buildings, drawn from its rooms. A written scene is a project of its own: start a new project and describe the scene to the assistant.</p>
       </div>
     );
   }
   const scene = info?.scene ?? null;
   return (
     <div className="scene-tab">
-      <form
-        className="scene-ask"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (prompt.trim()) void send({ prompt: prompt.trim() }, 'writing');
-        }}
-      >
-        <label htmlFor="scene-prompt">
-          <strong>{scene ? 'Change the scene' : 'Describe a scene'}</strong>
-          <span className="small muted"> The assistant writes it in three.js, checks it, looks at it and improves it before keeping it. It can take a few minutes.</span>
-        </label>
-        <textarea
-          id="scene-prompt"
-          rows={3}
-          value={prompt}
-          maxLength={4000}
-          placeholder={scene ? 'Such as: add a fountain in the middle and make it evening traffic' : 'Such as: a tree-lined high street with shops, cafés with seating outside, buses and people'}
-          onChange={(event) => setPrompt(event.target.value)}
-        />
-        <div className="scene-actions">
-          <button className="button primary" disabled={Boolean(busy) || !prompt.trim()}>
-            {busy === 'writing' ? 'Writing, checking and improving…' : scene ? 'Change it' : 'Write the scene'}
-          </button>
-          {scene && (
+      {/* One chat: the scene is described to the assistant, not typed in a second box here. */}
+      {scene ? (
+        <div className="scene-ask">
+          <div className="scene-actions">
             <button type="button" className="button" onClick={() => go(`/s/${project.id}/tour`)}>
               Walk it
             </button>
-          )}
+          </div>
         </div>
-      </form>
+      ) : (
+        <AskCard title="No scene yet" ideas={[{ label: 'A high street', words: 'Write a scene of a tree-lined high street with shops, cafés with seating outside, buses and people.' }]}>
+          The assistant writes a scene in three.js, looks at it and improves it before keeping it. It can take a few minutes.
+        </AskCard>
+      )}
       {error && (
         <p className="notice bad" role="alert">
           {error}

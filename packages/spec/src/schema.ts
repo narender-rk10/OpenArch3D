@@ -29,9 +29,6 @@ export const RoomTypeSchema = z.enum([
   'parking',
 ]);
 
-/** Room types that serve a whole building, such as a stair and lift core, rather than one unit in it. */
-export const SHARED_ROOM_TYPES: readonly RoomType[] = ['stair', 'lift', 'shaft', 'lobby', 'parking'];
-
 export const AdjacencySchema = z.strictObject({
   to: SlugSchema,
   strength: z.enum(['require', 'prefer']),
@@ -282,9 +279,79 @@ export const PlumbingSchema = z.strictObject({
   hotWater: z.enum(['geyser', 'central', 'solar', 'none']).default('geyser'),
   notes: z.array(z.string().max(300)).max(12).default([]),
 });
+/** F-201: the region whose standards the services and utilities are designed to. */
+export const CodeRegionSchema = z.enum(['IN', 'US', 'EU']);
+
+/** F-228: one row of a sizing table: a pipe bore, mm, and the most it may carry. */
+const SizeRowSchema = z.strictObject({ dia: z.number().int().min(25).max(300), max: z.number().positive().max(10000) });
+/**
+ * F-228: the country's own design figures for the services, as the AI gave them with their source. Each one
+ * given replaces the cited figure of the region's rule set; what is left out keeps it.
+ */
+export const ServiceRulesSchema = z.strictObject({
+  /** The codes and tables the figures come from, as the AI named them. */
+  source: z.string().min(2).max(400),
+  country: z.string().max(80).optional(),
+  model: z.string().max(80).optional(),
+  askedAt: z.string().max(40).optional(),
+  notes: z.string().max(600).optional(),
+  /** Fastest water in a supply pipe, m/s. */
+  maxVelocity: z.number().min(0.5).max(4).optional(),
+  /** Least head at the highest outlet, metres of water. */
+  minHead: z.number().min(0.5).max(40).optional(),
+  /** Soil stack and horizontal branch capacities, drainage fixture units by bore. */
+  stack: z.array(SizeRowSchema).min(1).max(8).optional(),
+  branch: z.array(SizeRowSchema).min(1).max(8).optional(),
+  /** Longest drain from a fixture's trap to its vent, metres, by the drain's bore. */
+  trapArm: z.array(z.strictObject({ dia: z.number().int().min(25).max(300), maxM: z.number().min(0.3).max(20) })).min(1).max(8).optional(),
+  /** Most voltage drop from the meter to the farthest point, per cent. */
+  maxDropPct: z.number().min(1).max(10).optional(),
+  /** Above this demand a home takes a three-phase supply, kW. */
+  threePhaseAboveKw: z.number().min(2).max(100).optional(),
+  /** Prospective fault current at the supply's cut-out, kA. */
+  faultKa: z.number().min(1).max(50).optional(),
+});
+
+/** F-203: the other systems of a building, laid out from its plan by the rules. */
+export const EXTRA_SYSTEMS = ['hvac', 'tanks', 'lowvoltage', 'solar', 'earthing', 'fire', 'gas'] as const;
+export const ExtrasSchema = z.strictObject({
+  systems: z.array(z.enum(EXTRA_SYSTEMS)).min(1),
+  /** Rooms to air-condition, by id; by default the bedrooms and living rooms. */
+  acRooms: z.array(SlugSchema).optional(),
+  /** People living there, for water storage; by default two a bedroom. */
+  people: z.number().int().min(1).max(500).optional(),
+  /** Rooftop solar to fit, kWp; by default what half the roof takes. */
+  solarKwp: z.number().positive().max(1000).optional(),
+  /** A battery with the solar, for power cuts. */
+  battery: z.boolean().optional(),
+  /** F-207: split units in each room, or one ducted unit a floor with supply ducts to the rooms. */
+  acType: z.enum(['split', 'ducted']).optional(),
+  /** Piped gas from the street, or an LPG cylinder bank. */
+  gasSource: z.enum(['piped', 'lpg']).optional(),
+});
+
+/**
+ * F-237: one straight piece of a pipe, duct or cable moved by hand: which run and piece, how far, and where its
+ * two ends were, so a move that no longer fits its run is left out.
+ */
+export const RunMoveSchema = z.strictObject({
+  run: z.string().min(1).max(120),
+  leg: z.number().int().min(0).max(200),
+  by: z.tuple([z.number().min(-100).max(100), z.number().min(-100).max(100), z.number().min(-100).max(100)]),
+  was: z.array(z.number()).length(6),
+});
+
 export const ServicesSchema = z.strictObject({
   electrical: ElectricalSchema.optional(),
   plumbing: PlumbingSchema.optional(),
+  /** F-203: air conditioning, tanks, low voltage, solar, earthing, fire detection and gas. */
+  extras: ExtrasSchema.optional(),
+  /** F-237: pipes, ducts and cables moved by hand, in the order they were moved. */
+  moves: z.array(RunMoveSchema).max(300).optional(),
+  /** F-201: whose standards; India by default. */
+  code: CodeRegionSchema.optional(),
+  /** F-228: the country's own figures, from the AI with their source, over the region's cited ones. */
+  rules: ServiceRulesSchema.optional(),
   /** How they were made: by the model from a description, by the rules from the plan, or edited by hand since. */
   source: z.enum(['model', 'rules', 'edited']).optional(),
   brief: z.string().max(4000).optional(),
@@ -443,6 +510,46 @@ export const ContextSchema = z.strictObject({
   labels: z.array(z.strictObject({ text: z.string().min(1), at: PointSchema })),
 });
 
+/** F-200: the networks a city's utilities can have, under and along its roads. */
+export const UTILITY_NETWORKS = ['water', 'sewer', 'storm', 'power', 'streetlight', 'gas', 'telecom', 'waste'] as const;
+/** F-200: the plants and stations the networks start or end at. */
+export const FACILITY_KINDS = ['reservoir', 'treatment', 'stp', 'outfall', 'substation', 'gas_station', 'exchange', 'transfer', 'fire_station', 'bus_depot'] as const;
+
+/** A plant or station of the utilities, where the designer put it. */
+export const FacilitySchema = z.strictObject({
+  facilityId: SlugSchema,
+  kind: z.enum(FACILITY_KINDS),
+  at: PointSchema,
+  name: z.string().min(1).max(80).optional(),
+});
+
+/**
+ * F-200: a city's utilities: which networks it has and where their plants stand. The mains themselves are
+ * always laid again from these and the roads and plots, so they can never disagree with the plan.
+ */
+export const UtilitiesSchema = z.strictObject({
+  networks: z.array(z.enum(UTILITY_NETWORKS)).min(1),
+  facilities: z.array(FacilitySchema),
+  /** Design rainfall for the storm drains, in mm an hour. */
+  rainIntensity: z.number().positive().max(300).optional(),
+  /** Rain in a year, in mm, for what roofs and parks can harvest. */
+  annualRain: z.number().positive().max(12000).optional(),
+  /** F-201: whose standards; India by default. */
+  code: CodeRegionSchema.optional(),
+  /** F-205: the lie of the land: a terrain grid from a map, or a stated even fall. Level when absent. */
+  ground: z
+    .discriminatedUnion('kind', [
+      z.strictObject({ kind: z.literal('grid'), source: z.string().max(200), origin: PointSchema, cell: z.number().positive(), cols: z.number().int().min(2).max(400), rows: z.number().int().min(2).max(400), z: z.array(z.number()).max(160_000) }),
+      z.strictObject({ kind: z.literal('plane'), source: z.string().max(200), z0: z.number(), slope: z.tuple([z.number().min(-0.2).max(0.2), z.number().min(-0.2).max(0.2)]) }),
+    ])
+    .optional(),
+  /** F-201: water round the clock, or for some hours a day; the peak factors differ. */
+  supply: z.enum(['24x7', 'intermittent']).optional(),
+  source: z.enum(['model', 'rules', 'edited']).optional(),
+  brief: z.string().max(4000).optional(),
+  notes: z.array(z.string().max(400)).max(30).optional(),
+});
+
 /** F-173: how big the outer area is, from a single site to a whole country. Only names and defaults depend on it. */
 export const AreaScaleSchema = z.enum(['site', 'campus', 'neighbourhood', 'city', 'region', 'country']);
 
@@ -462,6 +569,8 @@ export const DistrictSchema = z.strictObject({
   objects: z.array(PlacementSchema).optional(),
   /** F-172: real surroundings imported from a map. */
   context: ContextSchema.optional(),
+  /** F-200: water, sewers, drains, power, lights, gas, telecom and waste for the whole area. */
+  utilities: UtilitiesSchema.optional(),
 });
 
 /**
@@ -492,7 +601,7 @@ export const StyleBibleSchema = z.strictObject({
 /** F-194: one designed part of a project, as the orchestrator's registry keeps it. */
 export const DesignPartSchema = z.strictObject({
   partId: SlugSchema,
-  kind: z.enum(['interior', 'exterior', 'site', 'building', 'copy', 'services']),
+  kind: z.enum(['interior', 'exterior', 'site', 'building', 'copy', 'services', 'utilities', 'room', 'street']),
   title: z.string().min(1).max(200),
   /** The fingerprint of what it was made from: the same key means it need not be made again. */
   key: z.string().min(1).max(64),
@@ -520,13 +629,24 @@ export const DesignSchema = z.strictObject({
   scope: z.enum(['room', 'flat', 'house', 'building', 'township', 'city']),
   title: z.string().min(1).max(80),
   style: z.string().max(400),
-  outputs: z.array(z.enum(['plan', '3d', 'tour', 'video', 'marketing', 'electrical', 'plumbing'])),
+  outputs: z.array(z.enum(['plan', '3d', 'tour', 'video', 'marketing', 'electrical', 'plumbing', 'utilities'])),
   bible: StyleBibleSchema.optional(),
   /** The stored reference pictures every task was given. */
   references: z.array(z.string().min(1).max(300)).max(8),
+  /** F-261: what each of them shows, in the same order. */
+  shows: z.array(z.enum(['building', 'street', 'park', 'ride', 'room', 'plan', 'other'])).max(8).optional(),
   parts: z.array(DesignPartSchema).max(200),
+  /** F-206: standard furniture from the catalogue, or each room furnished richly in code. */
+  look: z.enum(['standard', 'rich']).optional(),
   /** The built parts stitched into one scene, shown round the buildings in the tour. Up to eight parts of a scene's size each. */
-  dressing: SceneCodeSchema.extend({ prompt: z.string().min(1).max(4000), code: z.string().min(1).max(1_700_000) }).optional(),
+  dressing: SceneCodeSchema.extend({
+    prompt: z.string().min(1).max(4000),
+    code: z.string().min(1).max(1_700_000),
+    /** F-206: it furnishes rooms, so the catalogue furniture gives way to it. */
+    rich: z.boolean().optional(),
+    /** The rooms it furnished, by id: only these give up their catalogue furniture. */
+    rooms: z.array(z.string().max(80)).max(400).optional(),
+  }).optional(),
 });
 
 /**
@@ -591,6 +711,13 @@ export type Rail = z.infer<typeof RailSchema>;
 export type Massing = z.infer<typeof MassingSchema>;
 export type Parcel = z.infer<typeof ParcelSchema>;
 export type District = z.infer<typeof DistrictSchema>;
+export type Utilities = z.infer<typeof UtilitiesSchema>;
+export type Extras = z.infer<typeof ExtrasSchema>;
+export type ExtraSystem = (typeof EXTRA_SYSTEMS)[number];
+export type CodeRegion = z.infer<typeof CodeRegionSchema>;
+export type Facility = z.infer<typeof FacilitySchema>;
+export type UtilityNetwork = (typeof UTILITY_NETWORKS)[number];
+export type FacilityKind = (typeof FACILITY_KINDS)[number];
 export type AreaScale = z.infer<typeof AreaScaleSchema>;
 export type Mood = z.infer<typeof MoodSchema>;
 export type DistrictContext = z.infer<typeof ContextSchema>;
@@ -603,6 +730,8 @@ export type RecipePart = z.infer<typeof RecipePartSchema>;
 export type ObjectDef = z.infer<typeof ObjectDefSchema>;
 export type Placement = z.infer<typeof PlacementSchema>;
 export type Services = z.infer<typeof ServicesSchema>;
+export type RunMove = z.infer<typeof RunMoveSchema>;
+export type ServiceRules = z.infer<typeof ServiceRulesSchema>;
 export type Electrical = z.infer<typeof ElectricalSchema>;
 export type ElectricPoint = z.infer<typeof ElectricPointSchema>;
 export type ElectricKind = ElectricPoint['kind'];

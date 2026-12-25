@@ -9,7 +9,6 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   addFurniture,
-  assignMaterials,
   buildBuilding,
   buildScene,
   CIRCULATION,
@@ -216,14 +215,6 @@ describe('F-043 materials', () => {
     expect(node(s, 'floor:living').material).toBe('oak-floor');
   });
 
-  it('swapping living.floor changes exactly one node', () => {
-    const before = scene('03-2br-90m2');
-    const after = assignMaterials(before, { 'living.floor': 'carpet-tile' });
-    const changed = after.nodes.filter((n, i) => n.material !== before.nodes[i]!.material);
-    expect(changed.map((n) => n.id)).toEqual(['floor:living']);
-    expect(node(before, 'floor:living').material).toBe('oak-floor');
-  });
-
   it('every material used has complete PBR values', () => {
     const s = scene('05-small-office-120m2');
     for (const n of s.nodes) {
@@ -232,12 +223,6 @@ describe('F-043 materials', () => {
       expect(m.roughness).toBeGreaterThanOrEqual(0);
       expect(m.metalness).toBeGreaterThanOrEqual(0);
     }
-  });
-
-  it('rejects an unknown material or surface', () => {
-    const s = scene('01-studio-40m2');
-    expect(() => assignMaterials(s, { 'living.floor': 'gold-leaf' })).toThrow(/No material/);
-    expect(() => assignMaterials(s, { 'attic.floor': 'oak-floor' })).toThrow(/No surface/);
   });
 });
 

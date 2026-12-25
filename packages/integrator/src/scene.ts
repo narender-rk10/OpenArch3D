@@ -1,5 +1,5 @@
 import { compileDistrict } from '@openarch3d/compiler-2d';
-import { buildDistrictScene, type SceneGraph, type SceneNode } from '@openarch3d/compiler-3d';
+import { buildDistrictScene, type DistrictOptions, type SceneGraph, type SceneNode } from '@openarch3d/compiler-3d';
 import type { Building, ProjectSpec } from '@openarch3d/spec';
 
 export interface AssembledPart {
@@ -34,14 +34,16 @@ function placeNodes(nodes: readonly SceneNode[], building: Building): SceneNode[
  * out and said so, rather than failing the whole model.
  * @deterministic when `building` is
  */
-export function assembleScene(project: ProjectSpec, building: (b: Building) => SceneGraph | null): AssembledScene {
+export function assembleScene(project: ProjectSpec, building: (b: Building) => SceneGraph | null, opts: DistrictOptions = {}): AssembledScene {
   const nodes: SceneNode[] = [];
   const materials: SceneGraph['materials'] = {};
   const parts: AssembledPart[] = [];
 
   const plan = project.district ? compileDistrict(project) : null;
   if (plan) {
-    const area = buildDistrictScene(plan, project.specId, project.catalog);
+    // F-261: a park or a square the AI designed stands on ground of its own.
+    const laid = (project.design?.parts ?? []).flatMap((p) => (p.kind === 'site' && p.code && !p.fallback && p.partId.startsWith('site-') ? [p.partId.slice(5)] : []));
+    const area = buildDistrictScene(plan, project.specId, project.catalog, { ...(laid.length ? { laid } : {}), ...opts });
     nodes.push(...area.nodes.map((node) => ({ ...node, id: `area/${node.id}` })));
     Object.assign(materials, area.materials);
     parts.push({ partId: 'area' });

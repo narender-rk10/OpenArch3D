@@ -22,6 +22,8 @@ export type VoiceCommand =
   | { kind: 'weather' }
   /** F-199: the wiring, the plumbing, both or neither, through the walls. */
   | { kind: 'services'; show: 'none' | 'electrical' | 'plumbing' | 'both' }
+  /** F-200: the area's utilities under the roads. */
+  | { kind: 'utilities'; show: 'none' | 'wet' | 'dry' | 'all' }
   /** F-190: how it is seen, a plain white model, and a showing for a buyer. */
   | { kind: 'view'; view: 'walk' | 'fly' | 'top' }
   | { kind: 'clay'; on: boolean | null }
@@ -103,6 +105,10 @@ export function parseVoice(said: string, rooms: readonly VoiceRoom[]): VoiceComm
   if (has(text, 'mute', 'sound off', 'quiet', 'silence')) return { kind: 'sound', on: false };
   if (has(text, 'sound on', 'unmute')) return { kind: 'sound', on: true };
   if (has(text, 'photo', 'picture', 'snapshot')) return { kind: 'photo' };
+  if (has(text, 'hide the utilities', 'hide utilities', 'hide the city services')) return { kind: 'utilities', show: 'none' };
+  if (has(text, 'utilities', 'infrastructure', 'city services', 'everything underground')) return { kind: 'utilities', show: 'all' };
+  if (has(text, 'sewer', 'sewers', 'sewage', 'storm drains', 'water mains')) return { kind: 'utilities', show: 'wet' };
+  if (has(text, 'power lines', 'streetlights', 'street lights', 'transformers', 'gas lines', 'fibre', 'fiber')) return { kind: 'utilities', show: 'dry' };
   if (has(text, 'hide the wiring', 'hide wiring', 'hide the pipes', 'hide pipes', 'hide services', 'no services')) return { kind: 'services', show: 'none' };
   if (has(text, 'wiring and plumbing', 'wires and pipes', 'all services', 'services')) return { kind: 'services', show: 'both' };
   if (has(text, 'wiring', 'wires', 'cables', 'electrical', 'electric')) return { kind: 'services', show: 'electrical' };

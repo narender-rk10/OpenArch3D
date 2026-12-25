@@ -3,23 +3,6 @@
   /* The plan needs the room: wider than the other steps' reading width. */
   max-width: 1500px;
 }
-.services .svc-ask textarea {
-  width: 100%;
-  box-sizing: border-box;
-  font: inherit;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--ink);
-  resize: vertical;
-}
-.services .svc-examples {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 8px 0;
-}
 .services .section-row label {
   display: inline-flex;
   gap: 6px;
@@ -29,30 +12,6 @@
 .svc-bar {
   flex-wrap: wrap;
   gap: 8px;
-}
-.segmented {
-  display: inline-flex;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--surface);
-}
-.segmented button {
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  padding: 6px 14px;
-  font: inherit;
-  font-size: 0.9rem;
-  cursor: pointer;
-}
-.segmented button[aria-pressed='true'] {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-.segmented button:disabled {
-  opacity: 0.4;
-  cursor: default;
 }
 .svc-editor {
   display: grid;
@@ -102,7 +61,12 @@
   fill: #9aa5b1;
 }
 .svc-room-label {
-  fill: #9aa5b1;
+  /* F-216: readable on the room fill (7:1), with a white edge where it crosses a cable. */
+  fill: #3e4c59;
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-width: 3px;
+  stroke-linejoin: round;
   font: 600 11px sans-serif;
   text-anchor: middle;
   pointer-events: none;
@@ -214,16 +178,25 @@
   border-radius: 3px;
   vertical-align: -1px;
 }
-.svc-3d-host {
-  width: 100%;
-  border-radius: 12px;
-  overflow: hidden;
-}
-.svc-3d-host canvas {
-  display: block;
-}
 .notice.good {
   color: var(--good);
+}
+/* Where the page is narrower, the plan takes the width and the panel goes under it. */
+@media (max-width: 1500px) {
+  .svc-editor {
+    grid-template-columns: 140px minmax(0, 1fr);
+  }
+  .svc-editor > .svc-toolbox {
+    position: static;
+  }
+  .svc-editor > .svc-side {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  }
+}
+.svc-bar .segmented {
+  flex-wrap: wrap;
 }
 @media (max-width: 1100px) {
   .svc-editor {
@@ -233,5 +206,239 @@
     flex-direction: row;
     flex-wrap: wrap;
     position: static;
+  }
+}
+
+/* F-200: the area's utilities. */
+.svc-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+.svc-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.svc-tile strong {
+  font-size: 1.15rem;
+}
+.svc-tile .small {
+  font-size: 0.78rem;
+}
+.segmented .swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  vertical-align: -1px;
+}
+.svc-map .svc-plan {
+  overflow: hidden;
+}
+.svc-map .svc-plan svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.svc-over {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.svc-over:not(.tool-select):not(.tool-delete) {
+  cursor: crosshair;
+}
+.svc-over .svc-handle {
+  cursor: grab;
+}
+.svc-over.tool-delete .svc-handle {
+  cursor: not-allowed;
+}
+.svc-scroll {
+  max-height: 420px;
+  overflow: auto;
+}
+.svc-checks li.warn strong {
+  color: #b7791f;
+}
+/* F-216: the --muted colour alone, not faded further, so the source of each rule stays readable (4.5:1). */
+.svc-rule { display: block; font-size: 0.78rem; }
+
+/* F-207: the engineering card. */
+.svc-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 8px 0 12px; font-size: 13px; }
+.svc-facts dt { color: var(--muted); }
+.svc-facts dd { margin: 0; }
+.svc-oneline { overflow-x: auto; margin: 6px 0 12px; }
+.svc-ol-box { fill: none; stroke: currentColor; stroke-width: 1; }
+.svc-ol-wire { stroke: currentColor; stroke-width: 1; }
+.svc-ol-bus { stroke: currentColor; stroke-width: 3; }
+.svc-ol-label { font-size: 11px; font-weight: 600; fill: currentColor; }
+.svc-ol-detail { font-size: 10px; fill: currentColor; opacity: 0.7; }
+
+/* F-229: the 3D view's drawing colours, read by the scene, each with a dark value. */
+.svc-3d {
+  --s3d-bg: #f3f1ec;
+  --s3d-sky: #ffffff;
+  --s3d-ground: #b9b2a6;
+  --s3d-glass: #d8d3ca;
+  --s3d-floor: #e6e0d6;
+  --s3d-edge: #9aa5b1;
+}
+:root[data-theme='dark'] .svc-3d {
+  --s3d-bg: #1b1d21;
+  --s3d-sky: #c9ccd2;
+  --s3d-ground: #2a2c31;
+  --s3d-glass: #6b7079;
+  --s3d-floor: #30333a;
+  --s3d-edge: #7d8794;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .svc-3d {
+    --s3d-bg: #1b1d21;
+    --s3d-sky: #c9ccd2;
+    --s3d-ground: #2a2c31;
+    --s3d-glass: #6b7079;
+    --s3d-floor: #30333a;
+    --s3d-edge: #7d8794;
+  }
+}
+/* F-228: the plumbing riser diagram. Drawing colours, each with a dark value. */
+.svc-riser {
+  --riser-water: #2f6fd6;
+  --riser-drain: #7a5a3a;
+  margin: 8px 0 12px;
+  max-width: 100%;
+  overflow-x: auto;
+}
+:root[data-theme='dark'] .svc-riser {
+  --riser-water: #7aa7ff;
+  --riser-drain: #c9a27e;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .svc-riser {
+    --riser-water: #7aa7ff;
+    --riser-drain: #c9a27e;
+  }
+}
+.svc-riser figcaption { margin-bottom: 4px; font-weight: 600; }
+.svc-riser svg { max-width: 100%; height: auto; color: var(--ink); }
+/* On a phone the diagram keeps a readable size and scrolls in its own frame. */
+@media (max-width: 560px) {
+  .svc-riser svg { max-width: none; width: 560px; }
+}
+.svc-rd-water { stroke: var(--riser-water); stroke-width: 2.5; }
+.svc-rd-drain { stroke: var(--riser-drain); stroke-width: 3.5; }
+.svc-rd-floor { stroke: var(--line); stroke-width: 1; stroke-dasharray: 6 4; }
+.svc-rd-joint { fill: var(--ink); }
+.svc-rules-from { margin: 0 0 8px; padding: 8px 12px; border-radius: 12px; background: var(--sunken); }
+
+.svc-isos { display: flex; flex-wrap: wrap; gap: 16px; margin: 8px 0 12px; }
+.svc-iso { margin: 0; overflow-x: auto; max-width: 100%; }
+.svc-iso figcaption { margin-bottom: 4px; font-weight: 600; }
+.svc-oneline, .svc-isos, .svc-iso svg { max-width: 100%; }
+.svc-iso svg { height: auto; }
+
+/* The open system's name, at the head of its own tools. */
+
+/* The checks stand in the side column as plain rows, not a card in a card. */
+.svc-page .me-props .card {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.svc-page .svc-checks {
+  max-height: none;
+}
+.svc-page .svc-checks li button {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.svc-page .segmented button {
+  min-height: 40px;
+}
+.svc-page .swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  border-radius: 3px;
+  vertical-align: -1px;
+}
+.svc-page .me-problem span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* F-237: the Services page: the model editor's frame at the top of a page that scrolls on to the tables. */
+.editor.model-editor.svc-page {
+  height: max(540px, calc(100dvh - 230px));
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.svc-page .svc-systems {
+  flex-wrap: wrap;
+  border-radius: 20px;
+}
+.svc-page .me-plan .svc-plan {
+  display: block;
+  height: 100%;
+}
+.svc-page select.svc-add {
+  max-width: 190px;
+}
+.svc-page select.svc-add[data-on='true'] {
+  background-color: var(--accent);
+  color: var(--accent-ink);
+}
+.svc-page .me-field select {
+  min-width: 0;
+  max-width: 150px;
+  min-height: 40px;
+}
+.svc-page .me-item span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.svc-hit {
+  stroke: transparent;
+  stroke-width: 14;
+  stroke-linecap: round;
+  cursor: pointer;
+}
+.svc-picked {
+  fill: none;
+  stroke: var(--me-pick);
+  stroke-width: 6;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.svc-picked.soft {
+  stroke-width: 5;
+  opacity: 0.35;
+}
+.svc-regroup {
+  float: right;
+  min-height: 40px;
+}
+@container (max-width: 860px) {
+  .svc-page .svc-systems {
+    flex: none;
+    flex-wrap: nowrap;
   }
 }

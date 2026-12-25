@@ -290,32 +290,3 @@ export function VersionsMenu({ project, version, onChanged }: { project: Project
     </div>
   );
 }
-
-/** F-178: one click back to the version before the newest, for the 3D view's own tools. */
-export function UndoButton({ project, version, onChanged }: { project: Project; version: number; onChanged: () => void }) {
-  const [previous, setPrevious] = useState<VersionInfo | null>(null);
-  const { restore, dialog, error } = useRestore(project, onChanged);
-  useEffect(() => {
-    let live = true;
-    api<{ versions: VersionInfo[] }>(`/projects/${project.id}/versions`)
-      .then((result) => live && setPrevious(result.versions[1] ?? null))
-      .catch(() => live && setPrevious(null));
-    return () => {
-      live = false;
-    };
-  }, [project.id, version]);
-  if (!previous) return null;
-  return (
-    <>
-      <button className="viewer-button" onClick={() => void restore(previous, 'Undo the last change?')} title={`Go back to version ${previous.version}: ${previous.label}`}>
-        Undo
-      </button>
-      {error && (
-        <span className="viewer-error small" role="alert">
-          {error}
-        </span>
-      )}
-      {dialog}
-    </>
-  );
-}

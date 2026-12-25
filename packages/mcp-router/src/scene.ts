@@ -10,7 +10,8 @@ import { SCAN_MATERIALS, loadScanPack } from '@openarch3d/assets/scans';
 import type { SceneCheck } from '@openarch3d/media';
 import { canonicalJson, newId, SpecError, SPEC_VERSION, validateSpec, type ProjectSpec, type SceneCode } from '@openarch3d/spec';
 import type { TourData } from '@openarch3d/tour/core';
-import { codeProblems, extractCode, repairPrompt, REVIEW_SYSTEM, SCENE_SYSTEM } from '@openarch3d/tour/scene-code';
+import { codeProblems, extractCode, movesItself, repairPrompt } from '@openarch3d/tour/scene-code';
+import { prompt as promptText } from './prompts/index.js';
 import { standaloneHtml } from '@openarch3d/tour/standalone';
 import { z } from 'zod';
 import { completeJson } from './llm.js';
@@ -108,7 +109,7 @@ export async function writeScene(input: { specId?: string; prompt: string; code?
   const existing = stored?.spec.scene;
   const spec = stored?.spec ?? sceneProject();
   const seed = existing?.seed ?? Number.parseInt(createHash('sha256').update(spec.specId).digest('hex').slice(0, 7), 16);
-  const ask = (user: string) => ctx.llm.complete({ system: SCENE_SYSTEM, user, maxTokens: SCENE_MAX_TOKENS, json: false });
+  const ask = (user: string) => ctx.llm.complete({ system: promptText('scene'), user, maxTokens: SCENE_MAX_TOKENS, json: false });
   const notes: string[] = [];
   let code =
     input.code ??
@@ -124,7 +125,7 @@ export async function writeScene(input: { specId?: string; prompt: string; code?
     problems = codeProblems(code);
     let check: Awaited<ReturnType<typeof checkScene>> | null = null;
     if (problems.length === 0) {
-      check = await checkScene(ctx, spec.specId, { prompt: input.prompt, code, animated: /\bupdate\s*\(/.test(code), seed });
+      check = await checkScene(ctx, spec.specId, { prompt: input.prompt, code, animated: movesItself(code), seed });
       problems = check.errors.length > 0 ? check.errors : (check.report?.problems ?? ['The scene did not report what it made.']);
     }
     if (problems.length === 0 && check) {
@@ -132,7 +133,7 @@ export async function writeScene(input: { specId?: string; prompt: string; code?
       // Code from the person's own editor is theirs: it is checked and kept, not rewritten.
       if (input.code || review || !check.shots?.length) break;
       try {
-        review = await completeJson(ctx.llm, ReviewSchema, { system: REVIEW_SYSTEM, user: `The request: ${input.prompt}`, images: check.shots, maxTokens: 1200 });
+        review = await completeJson(ctx.llm, ReviewSchema, { system: promptText('review'), user: `The request: ${input.prompt}`, images: check.shots, maxTokens: 1200 });
       } catch {
         // A model that cannot look at pictures still makes the scene; it is not reviewed.
         break;

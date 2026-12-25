@@ -21,7 +21,7 @@ export interface Placement {
 }
 
 /** A rectangle's corners, given its centre, the direction of its width, and its size. */
-function footprint(center: Point, ux: number, uy: number, w: number, d: number): Polygon {
+export function footprint(center: Point, ux: number, uy: number, w: number, d: number): Polygon {
   const [hw, hd] = [w / 2, d / 2];
   const [nx, ny] = [-uy, ux];
   return [
@@ -32,7 +32,7 @@ function footprint(center: Point, ux: number, uy: number, w: number, d: number):
   ];
 }
 
-const insideRoom = (rect: Polygon, room: Room) => {
+export const insideRoom = (rect: Polygon, room: Room) => {
   const center: Point = [(rect[0]![0] + rect[2]![0]) / 2, (rect[0]![1] + rect[2]![1]) / 2];
   // Pull corners in by a hair, because a wall-backed item legitimately sits near the wall face.
   return rect.every((corner) =>
@@ -41,7 +41,7 @@ const insideRoom = (rect: Polygon, room: Room) => {
 };
 
 /** Door swings in this room, plus the 0.6 m of floor that must stay clear in front of each door. */
-function doorKeepOuts(room: Room, layout: Layout2D): Polygon[] {
+export function doorKeepOuts(room: Room, layout: Layout2D): Polygon[] {
   const walls = new Map(layout.level.walls.map((w) => [w.wallId, w]));
   const zones: Polygon[] = [];
   for (const opening of layout.openings) {

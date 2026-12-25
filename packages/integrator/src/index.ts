@@ -1,7 +1,7 @@
 import { partTree, type Part, type PartTree, type ProjectSpec } from '@openarch3d/spec';
 import { moduleFor, SCALE_WORDS, type FitIssue } from './modules.js';
 
-export { buildingFit, findSpot, settle, PLOT_MARGIN, type Placed, type Settled, type Spot } from './fit.js';
+export { buildingFit, findSpot, settle, PLOT_MARGIN, ZONE_OF, type Placed, type Settled, type Spot } from './fit.js';
 export { assembleScene, splitDetail, type AssembledPart, type AssembledScene, type DetailTile, type SplitScene } from './scene.js';
 export { moduleFor, registerModule, SCALE_WORDS, type FitIssue, type PartModule } from './modules.js';
 

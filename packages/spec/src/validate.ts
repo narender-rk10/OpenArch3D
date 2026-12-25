@@ -567,11 +567,6 @@ export function parseSpec(input: unknown): ProjectSpec {
   return orThrow(validateSpec(input));
 }
 
-/** Parse one building or throw. */
-export function parseBuilding(input: unknown): BuildingSpec {
-  return orThrow(validateBuilding(input));
-}
-
 /**
  * One building from a document in either shape: a project of any version, or one building alone.
  * @deterministic

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { api, type Project } from './api.js';
+import { askAssistant } from './ask.js';
 
 type Point = [number, number];
 
@@ -65,6 +66,13 @@ type Selection =
   | null;
 type Tool = 'select' | 'plot' | 'road';
 
+/** F-259: something chosen from the list beside the map, to show on it. `turn` moves on with each press. */
+export interface MapFocus {
+  kind: 'plot' | 'building';
+  id: string;
+  turn: number;
+}
+
 const ZONES = ['residential', 'commercial', 'office', 'mixed', 'school', 'civic', 'industrial', 'park', 'parking'];
 const ZONE_FILL: Record<string, string> = {
   residential: '#f3d9a4',
@@ -81,6 +89,12 @@ const SCALES = ['site', 'campus', 'neighbourhood', 'city', 'region', 'country'];
 
 const round = (n: number) => Math.round(n * 100) / 100;
 const shift = (points: Point[], by: Point): Point[] => points.map(([x, y]) => [round(x + by[0]), round(y + by[1])]);
+/** The middle of an outline's box, east and north. */
+const middleOf = (points: readonly Point[]): Point => {
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+};
 const flip = (points: readonly Point[]) => points.map(([x, y]) => `${x},${-y}`).join(' ');
 const nameOf = (base: string, taken: Set<string>) => {
   let n = taken.size + 1;
@@ -93,7 +107,7 @@ const nameOf = (base: string, taken: Set<string>) => {
  * line, plot, existing building, object and designed building can be chosen, moved or removed, plots
  * and roads drawn, and their details changed. Each change is checked on the server before it is kept.
  */
-export function AreaEditor({ project, version, onChanged }: { project: Project; version: number; onChanged: () => void }) {
+export function AreaEditor({ project, version, onChanged, list, focus }: { project: Project; version: number; onChanged: () => void; /** F-259: what the project holds, above the details of what is chosen. */ list?: ReactNode; focus?: MapFocus | null }) {
   const [data, setData] = useState<AreaData | null>(null);
   const [problem, setProblem] = useState<{ message: string; hint?: string } | null>(null);
   const [saved, setSaved] = useState('');
@@ -170,12 +184,33 @@ export function AreaEditor({ project, version, onChanged }: { project: Project; 
     return [round(p.x), round(-p.y)];
   }, []);
 
+  // F-259: chosen in the list: it is chosen on the map too, and the map moves to it.
+  useEffect(() => {
+    if (!focus || !data?.area) return;
+    const index = focus.kind === 'plot' ? data.area.parcels.findIndex((p) => p.parcelId === focus.id) : data.buildings.findIndex((b) => b.buildingId === focus.id);
+    if (index < 0) return;
+    const outline = focus.kind === 'plot' ? data.area.parcels[index]!.polygon : data.buildings[index]!.outline;
+    setTool('select');
+    setDrawing([]);
+    setSelected({ kind: focus.kind, index: focus.kind === 'plot' ? index : data.buildings[index]!.index });
+    if (!outline) return;
+    const [cx, cy] = middleOf(outline);
+    const reach = Math.max(...outline.map((p) => Math.hypot(p[0] - cx, p[1] - cy)));
+    setView((v) => {
+      if (!v) return v;
+      const w = Math.max(80, reach * 6);
+      const h = (v.h / v.w) * w;
+      return { x: cx - w / 2, y: -cy - h / 2, w, h };
+    });
+    // Only a press in the list moves the map, not every save.
+  }, [focus]);
+
   const area = data?.area ?? null;
   const parcelOf = useMemo(() => new Map((area?.parcels ?? []).flatMap((p, i) => (p.buildingId ? [[p.buildingId, i] as const] : []))), [area]);
 
-  if (!project.specId) return <div className="placeholder">The area appears here once there is one.</div>;
-  if (!data) return <div className="placeholder">{problem ? problem.message : 'Loading the area…'}</div>;
-  if (!area || !view) return <div className="placeholder">This project has no outer area yet. Ask in the chat to plan one, or to show a real place.</div>;
+  if (!project.specId) return <div className="placeholder">The map appears here once there is one.</div>;
+  if (!data) return <div className="placeholder">{problem ? problem.message : 'Loading the map…'}</div>;
+  if (!area || !view) return <div className="placeholder">This project has no map yet. Ask the assistant to plan a township.</div>;
 
   const zoom = (factor: number, about?: Point) => {
     setView((v) => {
@@ -288,9 +323,11 @@ export function AreaEditor({ project, version, onChanged }: { project: Project; 
   return (
     <div className="area-editor">
       <div className="area-toolbar" role="toolbar" aria-label="Area tools">
-        <button className={`button ${tool === 'select' ? 'primary' : ''}`} onClick={() => { setTool('select'); setDrawing([]); }} title="Choose, drag to move, drag the empty ground to pan">Select</button>
-        <button className={`button ${tool === 'plot' ? 'primary' : ''}`} onClick={() => { setTool('plot'); setSelected(null); setDrawing([]); }} title="Click each corner; double-click to finish">Draw plot</button>
-        <button className={`button ${tool === 'road' ? 'primary' : ''}`} onClick={() => { setTool('road'); setSelected(null); setDrawing([]); }} title="Click along the road; double-click to finish">Draw road</button>
+        <div className="segmented" role="group" aria-label="What a click does">
+        <button aria-pressed={tool === 'select'} onClick={() => { setTool('select'); setDrawing([]); }} title="Choose, drag to move, drag the empty ground to pan">Select</button>
+        <button aria-pressed={tool === 'plot'} onClick={() => { setTool('plot'); setSelected(null); setDrawing([]); }} title="Click each corner; double-click to finish">Draw plot</button>
+        <button aria-pressed={tool === 'road'} onClick={() => { setTool('road'); setSelected(null); setDrawing([]); }} title="Click along the road; double-click to finish">Draw road</button>
+        </div>
         <span className="spacer" />
         <button className="button" onClick={() => zoom(0.7)} aria-label="Zoom in">+</button>
         <button className="button" onClick={() => zoom(1 / 0.7)} aria-label="Zoom out">−</button>
@@ -357,6 +394,8 @@ export function AreaEditor({ project, version, onChanged }: { project: Project; 
             <polyline points={flip(hover ? [...drawing, hover] : drawing)} className={`area-draft ${tool}`} strokeWidth={tool === 'road' ? 12 : undefined} style={tool === 'plot' ? hairline : undefined} />
           )}
         </svg>
+        <div className="area-side">
+        {list}
         <AreaPanel
           area={area}
           buildings={data.buildings}
@@ -365,6 +404,7 @@ export function AreaEditor({ project, version, onChanged }: { project: Project; 
           onChange={(patch, note) => void send(patch, note)}
           onRemove={() => selected && void send(removePatch(selected), 'Removed.')}
         />
+        </div>
       </div>
       <div className="area-status" role="status">
         {busy ? 'Checking and saving…' : problem ? <span className="bad">{problem.message}{problem.hint ? ` ${problem.hint}` : ''}</span> : saved}
@@ -437,9 +477,8 @@ function AreaPanel({
         {field('Name', text(area.name, '/district/name', 'Renamed.'))}
         {field('Size', choice(area.scale ?? 'neighbourhood', SCALES, '/district/scale', 'Size changed.'))}
         <p className="muted small">
-          {area.roads.length} roads · {area.rails.length} rail lines · {area.parcels.length} plots · {area.context?.buildings.length ?? 0} existing buildings · {buildings.length} designed
+          {area.roads.length} roads · {area.rails.length} rail lines · {area.parcels.length} {area.parcels.length === 1 ? 'plot' : 'plots'} · {area.context?.buildings.length ?? 0} existing buildings · {buildings.length} designed
         </p>
-        <p className="muted small">To design a building on a plot, ask in the chat, for example: "Design a 2 bedroom home on Plot 3".</p>
       </aside>
     );
   }
@@ -488,6 +527,9 @@ function AreaPanel({
             <>
               {field('Planned floors', number(p.massing?.floors, `${at}/massing`, 'Floors changed.', 1, 200, 1, (floors) => ({ ...(p.massing ?? { coverage: 0.4 }), floors: Math.round(floors) })))}
               <p className="muted small">Planned floors are a massing block until a building is designed here.</p>
+              <button type="button" className="button" onClick={() => askAssistant(`Add a building on plot ${p.name && p.name !== p.parcelId ? `"${p.name}" (${p.parcelId})` : p.parcelId}: `)}>
+                Design a building here
+              </button>
             </>
           )
         )}
@@ -502,6 +544,9 @@ function AreaPanel({
         <h3>{b.name ?? 'Existing building'}</h3>
         {field('Height (m)', number(Math.round(b.height * 10) / 10, `/district/context/buildings/${index}/height`, 'Height changed.', 1, 500, 0.5))}
         <p className="muted small">From {area.context!.source}{b.estimated ? '; its height was estimated' : ''}.</p>
+        <button type="button" className="button" onClick={() => askAssistant(`Replace the building at ${middleOf(b.outline).map((n) => Math.round(n)).join(', ')} on the map with: `)}>
+          Replace with my own
+        </button>
         {remove}
       </aside>
     );
@@ -519,7 +564,7 @@ function AreaPanel({
   return (
     <aside className="area-panel">
       <h3>{b.name}</h3>
-      <p className="small">A designed building. Drag it to move it with its plot; open the Building plan to change its rooms.</p>
+      <p className="small">A designed building. Drag it to move it with its plot.</p>
     </aside>
   );
 }

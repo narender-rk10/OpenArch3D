@@ -9,6 +9,10 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { vehicleGroup } from '../city.js';
 import { armGeometry, hairGeometry, headGeometry, legGeometry, torsoGeometry } from '../figure.js';
 import { random as seededRandom } from '../traffic.js';
+import { createFinishes } from './finish.js';
+import { createFurnish, FURNISH_MATERIALS } from './furnish.js';
+import { createShapes } from './shapes.js';
+import { createStreets } from './street.js';
 
 type XZ = [number, number];
 type Options = { at?: [number, number, number]; rotY?: number };
@@ -39,9 +43,11 @@ const MATERIALS: Record<string, { id: string; color: number; roughness: number; 
   fabric: { id: 'fabric', color: 0x8c8478, roughness: 0.95 },
   leather: { id: 'leather', color: 0x5a3a28, roughness: 0.6 },
   leaves: { id: 'foliage', color: 0x4f6f32, roughness: 0.9 },
-  bark: { id: 'bark', color: 0x5b4636, roughness: 0.95 },
+  bark: { id: 'bark', color: 0x6a5d50, roughness: 0.95 },
   'road-marking': { id: 'road-marking', color: 0xf2f2ee, roughness: 0.6 },
   lamp: { id: 'furn-shade', color: 0xfff2d6, roughness: 0.5, emissive: 0xffe2b0 },
+  // F-206: the furniture's own.
+  ...FURNISH_MATERIALS,
 };
 
 export interface WallOptions {
@@ -146,7 +152,11 @@ export function createKit(seed: number) {
     return mesh(geometry, m, opts);
   }
 
-  function cylinder(radiusTop: number, radiusBottom: number, height: number, m: THREE.Material | string, opts: Options & { segments?: number } = {}): THREE.Mesh {
+  type CylinderOptions = Options & { segments?: number };
+  function cylinder(radiusTop: number, radiusBottom: number, height: number, m: THREE.Material | string, opts?: CylinderOptions): THREE.Mesh;
+  function cylinder(...given: unknown[]): THREE.Mesh {
+    // Written as (radius, height, material) too, the shorter way that comes to mind first.
+    const [radiusTop, radiusBottom, height, m, opts = {}] = (typeof given[2] === 'number' ? given : [given[0], ...given]) as [number, number, number, THREE.Material | string, CylinderOptions?];
     return mesh(new THREE.CylinderGeometry(radiusTop, radiusBottom, height, opts.segments ?? 24).translate(0, height / 2, 0), m, opts);
   }
 
@@ -380,10 +390,28 @@ export function createKit(seed: number) {
   }
 
   type TreeOptions = { height?: number; kind?: 'round' | 'pine' | 'palm' };
+  /** The limbs a trunk forks into, up in the crown: apart from it, so that only the trunk stops a walker. */
+  const limbsOf = () => {
+    const limb = (from: number[], to: number[], r0: number, r1: number) => {
+      const [a, b] = [new THREE.Vector3(...from), new THREE.Vector3(...to)];
+      const way = b.clone().sub(a);
+      const made = new THREE.CylinderGeometry(r1, r0, way.length(), 7);
+      made.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), way.clone().normalize()));
+      return made.translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+    };
+    return mergeGeometries([
+      limb([0.01, 0.39, 0], [0, 0.84, 0], 0.015, 0.006),
+      limb([0.01, 0.38, 0], [0.16, 0.7, 0.05], 0.012, 0.005),
+      limb([0.01, 0.4, 0], [-0.14, 0.73, 0.09], 0.012, 0.005),
+      limb([0, 0.42, 0], [0.03, 0.68, -0.16], 0.011, 0.005),
+    ])!;
+  };
   const crownOf = (kind: TreeOptions['kind']) => {
     if (kind === 'pine') return mergeGeometries([0, 1, 2].map((k) => new THREE.ConeGeometry(0.42 - k * 0.1, 0.42, 9).translate(0, 0.42 + k * 0.22, 0).toNonIndexed()))!;
     if (kind === 'palm') return mergeGeometries(Array.from({ length: 8 }, (_, k) => new THREE.BoxGeometry(0.5, 0.02, 0.09).translate(0.25, 0, 0).rotateZ(-0.45).rotateY((k / 8) * Math.PI * 2).translate(0, 0.98, 0).toNonIndexed()))!;
-    const crown = new THREE.IcosahedronGeometry(0.32, 2);
+    // Boughs of leaves at different heights with sky between them, not one ball on a stick.
+    const boughs = [[0, 0.16, 0, 0.17], [0.17, 0.03, 0.05, 0.15], [-0.15, 0.06, 0.1, 0.15], [0.03, 0.0, -0.18, 0.15], [-0.1, -0.08, -0.1, 0.12], [0.1, -0.07, 0.16, 0.12], [-0.05, 0.27, 0.04, 0.11]] as const;
+    const crown = mergeGeometries(boughs.map(([x, y, z, r]) => new THREE.IcosahedronGeometry(r, 1).scale(1, 0.8, 1).translate(x, y, z)))!;
     // A crown is never a perfect ball.
     const p = crown.attributes.position!;
     for (let i = 0; i < p.count; i++) {
@@ -402,8 +430,13 @@ export function createKit(seed: number) {
       const h = (opts.height ?? 7) * (0.8 + random() * 0.4);
       return { at: [x, 0, z] as [number, number, number], rotY: random() * Math.PI * 2, scale: [h * (0.9 + random() * 0.2), h, h * (0.9 + random() * 0.2)] as [number, number, number] };
     });
-    const trunk = kind === 'palm' ? new THREE.CylinderGeometry(0.018, 0.03, 1, 8).translate(0, 0.5, 0) : new THREE.CylinderGeometry(0.02, 0.035, kind === 'pine' ? 0.5 : 0.62, 8).translate(0, kind === 'pine' ? 0.25 : 0.31, 0);
+    const trunk = kind === 'palm' ? new THREE.CylinderGeometry(0.018, 0.03, 1, 8).translate(0, 0.5, 0) : kind === 'pine' ? new THREE.CylinderGeometry(0.02, 0.035, 0.5, 8).translate(0, 0.25, 0) : new THREE.CylinderGeometry(0.016, 0.026, 0.42, 9).translate(0, 0.21, 0);
     group.add(instances(trunk, 'bark', transforms));
+    if (kind === 'round') {
+      const limbs = instances(limbsOf(), 'bark', transforms);
+      limbs.userData.solid = false;
+      group.add(limbs);
+    }
     group.add(instances(crownOf(kind), material('leaves', kind === 'pine' ? { color: 0x35502a } : kind === 'palm' ? { color: 0x5d7f35 } : {}), transforms));
     return group;
   }
@@ -472,6 +505,8 @@ export function createKit(seed: number) {
   }
 
   function canvasTexture(width: number, height: number, draw: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
+    // With no page to draw on (a check run on a server), the texture is left plain.
+    if (typeof document === 'undefined') return new THREE.CanvasTexture(undefined as unknown as HTMLCanvasElement);
     const canvas = document.createElement('canvas');
     canvas.width = Math.min(2048, Math.max(1, Math.round(width)));
     canvas.height = Math.min(2048, Math.max(1, Math.round(height)));
@@ -481,5 +516,12 @@ export function createKit(seed: number) {
     return texture;
   }
 
-  return { material, mesh, box, cylinder, sphere, extrude, walls, building, road, ground, instances, tree, trees, car, person, lamp, random, noise, canvasTexture, offset };
+  // F-206: furniture, modelled with care, for rooms that should look designed.
+  const furnish = createFurnish({ material, random, canvasTexture });
+  // F-258: materials in any colour made by code, soft shapes, and finishes on the room itself.
+  const finish = createFinishes();
+  const shapes = createShapes(mesh, random);
+  const kit = { finish, ...shapes, material, mesh, box, cylinder, sphere, extrude, walls, building, road, ground, instances, tree, trees, car, person, lamp, random, noise, canvasTexture, offset, ...furnish };
+  // F-260: a real place's buildings, each made by the place's own code.
+  return { ...kit, streets: createStreets(kit) };
 }

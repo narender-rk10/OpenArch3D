@@ -77,7 +77,8 @@ export const MAX_SPOT_REACH = 2000;
 /** Clear ground left round a building on the plot made for it. */
 export const PLOT_MARGIN = 3;
 
-const ZONE_OF: Record<Building['use'], Zone> = {
+/** The zone a building's use belongs in. */
+export const ZONE_OF: Record<Building['use'], Zone> = {
   residential: 'residential',
   office: 'office',
   retail: 'commercial',

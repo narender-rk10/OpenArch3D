@@ -1,6 +1,7 @@
 import { openingSides, pointInPolygon, type Layout2D } from '@openarch3d/compiler-2d';
 import { segmentLength, type Opening, type Point, type Wall } from '@openarch3d/spec';
 import type { MeshData } from './scene.js';
+import { stairFacing, stairFrame, stairPoint, type StairClimb } from './stair.js';
 
 /**
  * The details that make a compiled model read as a real building: frames round doors and
@@ -117,13 +118,6 @@ export function outsideFace(wall: Wall, footprint: Point[][]): 'a' | 'b' | undef
   return aSide ? 'b' : 'a';
 }
 
-const RISER_MAX = 0.175;
-const GOING_MAX = 0.28;
-const GOING_MIN = 0.2;
-const FLIGHT_GAP = 0.1;
-const FLIGHT_MIN = 0.75;
-const LANDING_MAX = 1.2;
-const ENTRY_MIN = 0.6;
 const WAIST = 0.18;
 const RAIL_HEIGHT = 0.9;
 const RAIL_SIZE = 0.045;
@@ -142,35 +136,11 @@ export interface StairModel {
  * usual limits (risers up to 175 mm, goings of 200 to 280 mm).
  * @deterministic
  */
-export function stairModel(room: { polygon: Point[] }, storeyHeight: number, doorPoints: Point[], elevation: number): StairModel | null {
-  const xs = room.polygon.map((p) => p[0]);
-  const ys = room.polygon.map((p) => p[1]);
-  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const rectangle = room.polygon.length === 4 && room.polygon.every(([x, y]) => (Math.abs(x - x0) < 1e-6 || Math.abs(x - x1) < 1e-6) && (Math.abs(y - y0) < 1e-6 || Math.abs(y - y1) < 1e-6));
-  if (!rectangle) return null;
-  const alongX = x1 - x0 >= y1 - y0;
-  const L = alongX ? x1 - x0 : y1 - y0;
-  const W = alongX ? y1 - y0 : x1 - x0;
-  const flight = (W - FLIGHT_GAP) / 2;
-  if (flight < FLIGHT_MIN) return null;
-
-  const risers = 2 * Math.ceil(storeyHeight / RISER_MAX / 2);
-  const rise = storeyHeight / risers;
-  const perFlight = risers / 2;
-  const landing = Math.min(LANDING_MAX, Math.max(flight, 0.9));
-  const going = Math.min(GOING_MAX, (L - landing - ENTRY_MIN) / (perFlight - 1));
-  if (going < GOING_MIN) return null;
-  const entry = L - landing - going * (perFlight - 1);
-
-  // The flights start at the end nearest the door, on the side nearest it.
-  const door = doorPoints[0] ?? [x0, y0];
-  const startLow = alongX ? Math.abs(door[0] - x0) <= Math.abs(door[0] - x1) : Math.abs(door[1] - y0) <= Math.abs(door[1] - y1);
-  const sideLow = alongX ? Math.abs(door[1] - y0) <= Math.abs(door[1] - y1) : Math.abs(door[0] - x0) <= Math.abs(door[0] - x1);
-  const at = (s: number, t: number): [number, number] => {
-    const along = startLow ? (alongX ? x0 : y0) + s : (alongX ? x1 : y1) - s;
-    const across = sideLow ? (alongX ? y0 : x0) + t : (alongX ? y1 : x1) - t;
-    return alongX ? [along, across] : [across, along];
-  };
+export function stairModel(room: { polygon: Point[] }, storeyHeight: number, doorPoints: Point[], elevation: number, facing = stairFacing(room.polygon, doorPoints[0])): StairModel | null {
+  const frame = stairFrame(room.polygon, storeyHeight, facing.startLow, facing.sideLow);
+  if (!frame) return null;
+  const { length: L, width: W, flight, entry, going, turn, rise, perFlight } = frame;
+  const at = (s: number, t: number) => stairPoint(frame, s, t);
   const block = (s0: number, s1: number, t0: number, t1: number, z0: number, z1: number) => {
     const [ax, ay] = at(s0, t0);
     const [bx, by] = at(s1, t1);
@@ -182,7 +152,6 @@ export function stairModel(room: { polygon: Point[] }, storeyHeight: number, doo
   const treads: MeshData[] = [];
   const rails: MeshData[] = [];
   const half = storeyHeight / 2;
-  const turn = L - landing;
   for (let i = 0; i < perFlight - 1; i++) {
     treads.push(block(entry + i * going, entry + (i + 1) * going, 0, flight, 0, (i + 1) * rise));
     const top = (i + 1) * rise;
@@ -208,6 +177,39 @@ export function stairModel(room: { polygon: Point[] }, storeyHeight: number, doo
     if (top2 < ceiling) rails.push(post(s2, railTwo, z2, top2));
   }
   return { treads: mergeMeshes(treads), rails: mergeMeshes(rails) };
+}
+
+/**
+ * F-255: a floor or ceiling left open over a stair: whole over the entry end, and as far over the first flight as
+ * there is headroom for.
+ * @deterministic
+ */
+export function openedSlab({ frame, over }: Pick<StairClimb, 'frame' | 'over'>, z0: number, z1: number): MeshData {
+  const piece = (s0: number, s1: number, t1: number) => {
+    const [a, b] = [stairPoint(frame, s0, 0), stairPoint(frame, s1, t1)];
+    return planBox(a[0], b[0], a[1], b[1], z0, z1);
+  };
+  return mergeMeshes([piece(0, frame.entry, frame.width), ...(over > frame.entry + 0.01 ? [piece(frame.entry, over, frame.width - frame.flight)] : [])]);
+}
+
+/** The rail round the opening on the top floor, where the stair stops: across the first flight, and beside the last steps. @deterministic */
+export function stairGuard({ frame, over }: Pick<StairClimb, 'frame' | 'over'>, elevation: number): MeshData {
+  const side = frame.width - frame.flight;
+  const parts: MeshData[] = [];
+  const run = (s0: number, t0: number, s1: number, t1: number) => {
+    const length = Math.hypot(s1 - s0, t1 - t0);
+    if (length < 0.05) return;
+    const point = (k: number, z: number): [number, number, number] => [...stairPoint(frame, s0 + (s1 - s0) * k, t0 + (t1 - t0) * k), elevation + z];
+    parts.push(bar(point(0, 1), point(1, 1), RAIL_SIZE));
+    const posts = Math.max(1, Math.round(length / 0.12));
+    for (let i = 0; i <= posts; i++) {
+      const [x, y] = point(i / posts, 0);
+      parts.push(planBox(x - BALUSTER / 2, x + BALUSTER / 2, y - BALUSTER / 2, y + BALUSTER / 2, elevation, elevation + 1));
+    }
+  };
+  run(over - 0.03, 0, over - 0.03, side - 0.03);
+  run(frame.entry, side - 0.03, over - 0.03, side - 0.03);
+  return mergeMeshes(parts);
 }
 
 /**

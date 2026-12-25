@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseBuilding, SpecError, validateBuilding, validateSpec } from '../src/index.js';
+import { parseSpec, SpecError, validateBuilding, validateSpec } from '../src/index.js';
 import { fixtureNames, readFixture, readV1 } from './helpers.js';
 
 const base = () => readV1('03-2br-90m2');
@@ -114,10 +114,9 @@ describe('F-002 validateSpec', () => {
   });
 
   it('parseSpec throws a coded SpecError', () => {
-    const spec = base();
-    spec.program.rooms = [];
-    expect(() => parseBuilding(spec)).toThrow(SpecError);
-    expect(() => parseBuilding(spec)).toThrow(/program.rooms/);
+    const spec = { version: 'not a version' };
+    expect(() => parseSpec(spec)).toThrow(SpecError);
+    expect(() => parseSpec(spec)).toThrow(/version/);
   });
 
   it('handles non-object input', () => {

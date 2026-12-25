@@ -128,7 +128,8 @@ export async function withChrome<T>(chromePath: string, work: (page: ChromePage)
     proc.kill();
     await sleep(300);
     try {
-      rmSync(profile, { recursive: true, force: true });
+      // Chrome lets go of its files a moment after it stops; without retries 22 profiles (1.2 GB) were left.
+      rmSync(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 400 });
     } catch {
       /* Chrome may still hold the profile briefly. It lives in the temp folder. */
     }

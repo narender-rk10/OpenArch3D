@@ -6,10 +6,11 @@
  */
 import * as THREE from 'three';
 import type { ColliderBox } from '@openarch3d/compiler-3d/colliders';
-import { SCENE_BUDGET, type SceneStats } from './contract.js';
+import { SCENE_BUDGET, type RoomBrief, type SceneStats } from './contract.js';
+import { layFinishes } from './finish.js';
 import { createKit } from './kit.js';
 
-export type SceneBuild = (args: { THREE: typeof THREE; kit: ReturnType<typeof createKit>; seed: number }) => unknown;
+export type SceneBuild = (args: { THREE: typeof THREE; kit: ReturnType<typeof createKit>; seed: number; room?: Pick<RoomBrief, 'outline' | 'floorY' | 'ceilingY' | 'openings'> }) => unknown;
 
 export interface SceneRun {
   root: THREE.Object3D;
@@ -94,6 +95,14 @@ export function runSceneCode(build: SceneBuild, seed: number): SceneRun {
   const answer = (made && typeof made === 'object' && 'scene' in made ? made : { scene: made }) as { scene?: unknown; update?: unknown; spawn?: unknown };
   if (!(answer.scene instanceof THREE.Object3D)) throw new Error('build() must return { scene } with a THREE.Group, or the group itself.');
   const root = answer.scene;
+  // A part given a material's name, or nothing, where three.js wants a material: it gets one rather than failing the scene.
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh || Array.isArray(mesh.material) || (mesh.material as THREE.Material | undefined)?.isMaterial) return;
+    const given = mesh.material as unknown;
+    mesh.material = kit.material(typeof given === 'string' ? given : 'white-plaster');
+  });
+  layFinishes(root);
   // Ground out to the horizon, a little below the scene's own, so it never ends at a cliff into the sky.
   // The realism layer gives it scanned grass and fades it into the haze.
   const horizon = new THREE.Mesh(new THREE.CircleGeometry(6000, 72).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x6f8048, roughness: 1 }));
@@ -144,6 +153,32 @@ export function runSceneCode(build: SceneBuild, seed: number): SceneRun {
     // A part turned by θ round y runs along (cos θ, sin θ) in the plan, whose y is north.
     colliders.push({ x: centre.x, y: -centre.z, halfLength: Math.abs(size.x) / 2, halfThickness: Math.abs(size.z) / 2, angle: euler.y, zMin: bottom, zMax: bottom + Math.abs(size.y) });
   };
+  // F-206: a piece of furniture stops a walker as one box the size of the whole piece, turned with it,
+  // however low its parts are: a sofa's seat or a coffee table is in the way though under 0.4 m.
+  const pieceBox = new THREE.Box3();
+  const inverse = new THREE.Matrix4();
+  const part = new THREE.Box3();
+  root.updateMatrixWorld(true);
+  root.traverse((object) => {
+    if (!object.userData.piece || colliders.length >= MOST_COLLIDERS) return;
+    for (let up: THREE.Object3D | null = object; up; up = up.parent) if (up.userData.solid === false) return;
+    pieceBox.makeEmpty();
+    inverse.copy(object.matrixWorld).invert();
+    object.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh || mesh.userData.solid === false) return;
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      pieceBox.union(part.copy(mesh.geometry.boundingBox!).applyMatrix4(matrix.multiplyMatrices(inverse, mesh.matrixWorld)));
+    });
+    if (pieceBox.isEmpty()) return;
+    object.matrixWorld.decompose(position, quaternion, scale);
+    euler.setFromQuaternion(quaternion, 'YXZ');
+    pieceBox.getCenter(centre).applyMatrix4(object.matrixWorld);
+    pieceBox.getSize(size).multiply(scale);
+    const bottom = centre.y - Math.abs(size.y) / 2;
+    if (bottom > 2) return;
+    colliders.push({ x: centre.x, y: -centre.z, halfLength: Math.abs(size.x) / 2, halfThickness: Math.abs(size.z) / 2, angle: euler.y, zMin: bottom, zMax: bottom + Math.abs(size.y) });
+  });
   root.traverse((object) => {
     // The horizon is the viewer's, not the scene's: it is not counted against the budget.
     if (object === horizon) return;
@@ -157,9 +192,9 @@ export function runSceneCode(build: SceneBuild, seed: number): SceneRun {
     meshes++;
     const positions = geometry.attributes.position?.array;
     if (positions) for (let i = 0; i < Math.min(positions.length, 3000); i++) if (!Number.isFinite(positions[i]!)) broken = true;
-    // Ground to walk on, and things that move, stop no one.
+    // Ground to walk on, and things that move, stop no one; a piece of furniture already has its box.
     if (mesh.userData.walkable) return;
-    for (let up: THREE.Object3D | null = mesh; up; up = up.parent) if (up.userData.solid === false) return;
+    for (let up: THREE.Object3D | null = mesh; up; up = up.parent) if (up.userData.solid === false || up.userData.piece) return;
     if ((mesh as unknown as THREE.InstancedMesh).isInstancedMesh) {
       const many = mesh as unknown as THREE.InstancedMesh;
       for (let i = 0; i < many.count; i++) {
@@ -177,6 +212,8 @@ export function runSceneCode(build: SceneBuild, seed: number): SceneRun {
       `${floating.length} part${floating.length === 1 ? ' floats' : 's float'} in the air, touching nothing: ${floating.slice(0, 5).join('; ')}${floating.length > 5 ? '; …' : ''}. Set them on what holds them up (x, lowest y, z given), or mark one that is meant to hang with userData.floats = true.`,
     );
   }
+  const told: unknown = root.userData.problems;
+  if (Array.isArray(told)) problems.push(...told.filter((p): p is string => typeof p === 'string').slice(0, 5));
   if (broken) problems.push('Some geometry has positions that are not numbers (NaN or Infinity).');
   if (triangles > SCENE_BUDGET.triangles) problems.push(`The scene has ${Math.round(triangles).toLocaleString('en-US')} triangles; at most ${SCENE_BUDGET.triangles.toLocaleString('en-US')}. Use fewer segments or kit.instances.`);
   if (meshes > SCENE_BUDGET.meshes) problems.push(`The scene has ${meshes} meshes; at most ${SCENE_BUDGET.meshes}. Repeat things with kit.instances.`);

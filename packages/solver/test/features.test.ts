@@ -1,5 +1,7 @@
-import { compilePlan, pointInPolygon } from '@openarch3d/compiler-2d';
-import { newId, type BuildingSpec, type RoomProgram } from '@openarch3d/spec';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { area, compilePlan, openingSides, pointInPolygon } from '@openarch3d/compiler-2d';
+import { buildingSpec, newId, parseSpec, type BuildingSpec, type ProjectSpec, type RoomProgram } from '@openarch3d/spec';
 import { lintPlan } from '@openarch3d/validate';
 import { describe, expect, it } from 'vitest';
 import { editPlan, solveLayout } from '../src/index.js';
@@ -215,6 +217,90 @@ describe('F-148 hand edits', () => {
   it('refuses a move outside the buildable area', () => {
     const north = base.levels[0]!.walls.find((wall) => wall.wallId === 'wall-north')!;
     expect(() => editPlan(base, { type: 'moveWall', wallId: north.wallId, by: 30 })).toThrow(/buildable area/);
+  });
+
+  it('F-235: sets a window to an exact size, and only windows have a sill', () => {
+    const window = base.levels[0]!.openings.find((o) => o.kind === 'window')!;
+    const { spec } = editPlan(base, { type: 'setOpening', openingId: window.openingId, height: 1.2, sillHeight: 1 });
+    expect(spec.levels[0]!.openings.find((o) => o.openingId === window.openingId)).toMatchObject({ height: 1.2, sillHeight: 1, width: window.width });
+    expect(() => editPlan(base, { type: 'setOpening', openingId: firstDoor.openingId, sillHeight: 1 })).toThrow(/Only windows/);
+  });
+
+  describe('F-236: walls drawn point by point', () => {
+    const home = buildingSpec(parseSpec(JSON.parse(readFileSync(join(import.meta.dirname, '..', '..', '..', 'examples', '04-duplex-180m2', 'spec.json'), 'utf8'))) as ProjectSpec);
+    const level = home.levels[0]!;
+    const rooms = (spec: BuildingSpec) => Object.fromEntries(compilePlan(spec)[0]!.rooms.map((r) => [r.roomId, r.polygon]));
+    const living = compilePlan(home)[0]!.rooms.find((r) => r.type === 'living')!;
+    const [west, east] = [Math.min(...living.polygon.map((p) => p[0])), Math.max(...living.polygon.map((p) => p[0]))];
+    const [south, north] = [Math.min(...living.polygon.map((p) => p[1])), Math.max(...living.polygon.map((p) => p[1]))];
+    /** The middle of the wall on each side of the living room. */
+    const line = (axis: 0 | 1, near: number) => level.walls.filter((w) => w.start[axis] === w.end[axis]).map((w) => w.start[axis]).sort((a, b) => Math.abs(a - near) - Math.abs(b - near))[0]!;
+    const [w, e, n] = [line(0, west), line(0, east), line(1, north)];
+    const draw = (points: [number, number][], spec = home) => editPlan(spec, { type: 'drawWalls', levelId: level.levelId, points });
+    const middle = (south + north) / 2;
+    const doors = (spec: BuildingSpec, id: string) => {
+      const polygon = rooms(spec)[id]!;
+      return spec.levels[0]!.openings.filter((o) => o.kind === 'door' && Object.values(openingSides(o, spec.levels[0]!.walls.find((x) => x.wallId === o.wallId)!)).some((p) => pointInPolygon(p, polygon)));
+    };
+
+    it('parts a room from side to side, with a door, and takes the wall out again', () => {
+      const { spec } = draw([[w, middle - 0.4], [e, middle - 0.4]]);
+      expect(Object.keys(rooms(spec)).sort()).toEqual([...Object.keys(rooms(home)), 'room-added-1'].sort());
+      expect(doors(spec, 'room-added-1').length).toBeGreaterThan(0);
+      for (const [id, polygon] of Object.entries(rooms(home))) if (id !== living.roomId) expect(rooms(spec)[id]).toEqual(polygon);
+      expect(spec.program.rooms.at(-1)).toMatchObject({ label: 'New room', type: 'storage' });
+      expect(editPlan(spec, { type: 'setRoomUse', roomId: 'room-added-1', use: 'utility' }).spec.program.rooms.at(-1)!.type).toBe('utility');
+      expect(rooms(editPlan(spec, { type: 'removeWall', wallId: 'wall-added-1' }).spec)).toEqual(rooms(home));
+      expect(() => editPlan(home, { type: 'removeWall', wallId: level.walls.find((x) => x.type === 'exterior')!.wallId })).toThrow(/Outside walls/);
+    });
+
+    it('puts a door in the new wall even when both sides already had one, so the front door is not cut off', () => {
+      const { spec } = draw([[w, middle - 0.4], [e, middle - 0.4]]);
+      expect(doors(spec, 'room-added-1').some((o) => o.openingId === 'g-door-entry')).toBe(true);
+      expect(spec.levels[0]!.openings.filter((o) => o.wallId === 'wall-added-1')).toHaveLength(1);
+    });
+
+    it('takes a slanted wall, and takes it out again', () => {
+      const { spec } = draw([[w, middle - 0.5], [e, middle + 0.4]]);
+      expect(doors(spec, 'room-added-1').length).toBeGreaterThan(0);
+      const total = area(rooms(spec)['room-added-1']!) + area(rooms(spec)[living.roomId]!);
+      expect(total).toBeGreaterThan(area(living.polygon) - 1);
+      expect(total).toBeLessThan(area(living.polygon));
+      expect(rooms(editPlan(spec, { type: 'removeWall', wallId: 'wall-added-1' }).spec)).toEqual(rooms(home));
+    });
+
+    it('closes off a corner with a wall that turns', () => {
+      const { spec } = draw([[w, middle], [w + 2.4, middle], [w + 2.4, n]]);
+      expect(spec.levels[0]!.walls).toHaveLength(level.walls.length + 2);
+      expect(doors(spec, 'room-added-1').length).toBeGreaterThan(0);
+      // The bigger, L-shaped part keeps its name.
+      expect(area(rooms(spec)[living.roomId]!)).toBeGreaterThan(area(rooms(spec)['room-added-1']!));
+    });
+
+    it('lets a wall stop part-way, with no new room and no door', () => {
+      const { spec } = draw([[w, middle], [w + 1.5, middle]]);
+      expect(Object.keys(rooms(spec))).toEqual(Object.keys(rooms(home)));
+      expect(spec.levels[0]!.openings).toEqual(level.openings);
+      expect(rooms(editPlan(spec, { type: 'removeWall', wallId: 'wall-added-1' }).spec)).toEqual(rooms(home));
+    });
+
+    it('makes every part of a room drawn into three reachable', () => {
+      const { spec } = draw([[w + 2.7, south + 0.95], [e, south + 0.95]], draw([[w + 2.7, line(1, south)], [w + 2.7, n]]).spec);
+      const added = Object.keys(rooms(spec)).filter((id) => id.startsWith('room-added'));
+      expect(added).toHaveLength(2);
+      for (const id of added) expect(doors(spec, id).length, id).toBeGreaterThan(0);
+    });
+
+    it('refuses what cannot be built, and says why', () => {
+      expect(() => draw([[w, middle], [w - 3, middle]])).toThrow(/outside the building/);
+      expect(() => draw([[w, middle], [w, middle + 0.5]])).toThrow(/already a wall/);
+      expect(() => draw([[w + 1, middle], [w + 1.1, middle]])).toThrow(/too short/);
+      expect(() => draw([[w + 2, middle - 0.7], [w + 3.5, middle - 0.7], [w + 3.5, middle + 0.8], [w + 2, middle + 0.8], [w + 2, middle - 0.7]])).toThrow(/standing free/);
+      const window = level.openings.find((o) => o.kind === 'window' && Math.abs(level.walls.find((x) => x.wallId === o.wallId)!.start[1] - south) < 0.3)!;
+      const wall = level.walls.find((x) => x.wallId === window.wallId)!;
+      const at = wall.start[0] + Math.sign(wall.end[0] - wall.start[0]) * (window.offset + window.width / 2);
+      expect(() => draw([[at, wall.start[1]], [at, middle]])).toThrow(/run into/);
+    });
   });
 
   it('snaps to 5 cm', () => {

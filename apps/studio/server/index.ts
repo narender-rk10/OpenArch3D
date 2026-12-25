@@ -4,7 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { DEFAULT_REGION, REGIONS } from '@openarch3d/assets';
+import { DEFAULT_REGION, REGIONS, pricingNoteFor, searchPlaces } from '@openarch3d/assets';
 import { LIBRARY_DIR } from '@openarch3d/assets/library';
 import { readSoundFile, soundFiles } from '@openarch3d/assets/sounds';
 import { PRICING_TABLES } from '@openarch3d/compiler-pdf';
@@ -20,43 +20,56 @@ import {
   PatchOpSchema,
   callTool,
   boardOf,
+  AREA_BUDGET,
+  budgetFor,
   DEFAULT_BUDGET,
   describeProject,
   recordOf,
   createMcpServer,
-  draftCopy,
   JobQueue,
   metrics,
   runAgent,
-  verify,
-  sign,
-  DailyLimit,
-  canMakeImages,
   canChooseModels,
-  realLookPrompt,
+  forgetSpentQuotas,
+  GatewayLlm,
   HISTORY_MESSAGES,
-  MAX_MODEL_PROMPT_CHARS,
-  type ModelGenerator,
   type AgentContext,
   type ArtifactStore,
   type ChatLlm,
   type Llm,
-  type ModelInfo,
+  type ModelOffers,
+  newestPicture,
+  NEWEST_PICTURE,
   type StoredPicture,
   type StoredProject,
   type ToolContext,
+  restoreServices,
+  aiUnavailable,
+  servicesAsked,
   servicesData,
+  servicesWithoutAi,
+  utilitiesData,
+  countryFacts,
+  serviceRulesFor,
+  factsSource,
+  memoryFactsCache,
+  type CountryFactsCache,
+  type SourcedFacts,
+  BLENDER_FILM,
+  BLENDER_TOUR,
+  BLENDER_MARK,
 } from '@openarch3d/mcp-router';
 import type { MediaEngine } from '@openarch3d/media';
-import type { RenderClient } from '@openarch3d/render-client';
+import type { PhotorealRunner, RenderClient } from '@openarch3d/render-client';
 import { checkEdited, editPlan, type PlanEdit } from '@openarch3d/solver';
 import { compilePlan, areaSchedule, compileDistrict, renderDistrictSVG, renderLevelSVG } from '@openarch3d/compiler-2d';
-import { buildingSpec, newId, SpecError, validateSpec, type BuildingSpec, type JsonPatchOp } from '@openarch3d/spec';
+import { buildingSpec, EXTRA_SYSTEMS, newId, RoomTypeSchema, shortTitle, SpecError, UTILITY_NETWORKS, validateSpec, type BuildingSpec, type JsonPatchOp } from '@openarch3d/spec';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
 import { z } from 'zod';
+import { partsWords, readyParts, typeOf } from './catalog.js';
 
 const COOKIE = 'session';
 const SESSION_SECONDS = 30 * 24 * 3600;
@@ -65,10 +78,30 @@ const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_ATTEMPTS = 10;
 const MESSAGE_WINDOW_SECONDS = 3600;
 
+/** F-256: the AI providers and where each one's key comes from. A key itself never leaves the server. */
+export interface AiKeyState {
+  /** The gateway is starting again with changed keys. */
+  applying: boolean;
+  /** Why the keys are not in use. */
+  problem: string | null;
+  providers: { id: string; name: string; needs: 'key' | 'address'; from: 'settings' | 'env' | 'unreadable' | null; /** The end of the key, or the address. */ shown?: string }[];
+}
+export interface AiKeys {
+  any(): boolean;
+  state(): AiKeyState;
+  /** Both return a problem, or null once saved. The gateway then takes up to a minute. */
+  set(provider: string, value: string): string | null;
+  remove(provider: string): string | null;
+  /** Settles when the gateway has the keys as they are now. */
+  apply(): Promise<void>;
+}
+
 export interface StudioDeps {
   db: Database;
   llm: Llm & ChatLlm;
   llmConfigured: boolean;
+  /** F-256: where the providers' keys are kept. Without it, the gateway has its own. */
+  aiKeys?: AiKeys;
   artifacts: ArtifactStore;
   signingKey: string;
   tourBundle: () => Promise<string>;
@@ -76,14 +109,12 @@ export interface StudioDeps {
   media?: MediaEngine | null;
   /** A photo-real renderer. Without it, render jobs explain that none is set up. */
   render?: RenderClient | null;
+  /** F-224: Blender on this machine, for photo-real pictures and films. */
+  photoreal?: PhotorealRunner | null;
+  /** F-222: where what the AI said of each country is kept. Default: in memory. */
+  countryFacts?: CountryFactsCache;
   /** Needed to read /metrics, except on a local address. */
   metricsToken?: string;
-  /** Makes 3D models from a sentence. Absent until a service key is set. */
-  modelGenerator?: ModelGenerator | null;
-  /** Most AI models one organization may make in a day. Default 20. */
-  modelDailyLimit?: number;
-  /** F-180: realistic pictures of a view a day, per organization. */
-  realLookDailyLimit?: number;
   /** F-194: model calls each account's builds may make in a day, across every project. Default 600. */
   buildDailyCalls?: number;
   secureCookies?: boolean;
@@ -91,8 +122,6 @@ export interface StudioDeps {
   publicUrl?: string;
   /** The furniture library's models, served at /items. Defaults to the one in packages/assets. */
   libraryDir?: string;
-  /** F-183: the endless open world, served at /world, where a project can be opened in a city. */
-  worldDir?: string;
   /** Built UI files. Without this the server is API only. */
   webDir?: string;
   /** Limits what one organization can spend on the model per hour. */
@@ -109,7 +138,8 @@ const LOOPBACK_NAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
 const LOGIN_ATTEMPTS_PER_ADDRESS = 50;
 const SIGNUP_WINDOW_MS = 3600 * 1000;
 /** Bodies larger than this are refused, except on the upload routes that set their own limit. */
-const MAX_JSON_BYTES = 5 * 1024 * 1024;
+// F-261: eight photos, each shrunk to 1600 px in the browser, fit in one request.
+const MAX_JSON_BYTES = 12 * 1024 * 1024;
 const MAX_CREDENTIALS_BYTES = 16 * 1024;
 /** Most entries a rate-limit table holds before it drops expired ones. */
 const LIMIT_TABLE_SWEEP = 10_000;
@@ -251,7 +281,11 @@ const CredentialsSchema = z.object({
   password: z.string().min(MIN_PASSWORD, `Use at least ${MIN_PASSWORD} characters.`).max(200),
 });
 const LoginSchema = z.object({ email: z.string().trim().toLowerCase().max(254), password: z.string().max(200) });
-const NewProjectSchema = z.object({ title: z.string().trim().min(1).max(200), region: z.string().default(DEFAULT_REGION) });
+/** F-209: the parts a project is made of, chosen at the start. The ids are checked on the page against its catalogue. */
+const PartsSchema = z
+  .array(z.object({ type: z.string().trim().regex(/^[a-z0-9-]{1,40}$/), name: z.string().trim().max(120).optional(), count: z.number().int().min(1).max(999).default(1) }))
+  .max(40);
+const NewProjectSchema = z.object({ title: z.string().trim().min(1).max(200), region: z.string().default(DEFAULT_REGION), types: PartsSchema.default([]) });
 const finiteNumber = z.number().finite();
 /** The furniture in a file from Download spec: by room, the level and each item's place. */
 const FurnitureFileSchema = z.record(
@@ -265,7 +299,7 @@ const MAX_IMPORT_ISSUES = 5;
 /** A message, with up to three pictures: a sketch, a plan or a photo, shrunk in the browser first. */
 const MessageSchema = z.object({
   text: z.string().trim().min(1).max(20000),
-  images: z.array(z.string().regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/).max(3_000_000)).max(3).optional(),
+  images: z.array(z.string().regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/).max(3_000_000)).max(8).optional(),
 });
 const SHARE_SECONDS = 30 * 24 * 3600;
 const SHARE_CACHE_MS = 10 * 60 * 1000;
@@ -301,6 +335,10 @@ const MarketingSchema = z.object({
   targetBuyer: text(200),
   goal: text(200),
 });
+/** Saved details with the emptied fields dropped. */
+const filled = (copy: Record<string, unknown>) => Object.fromEntries(Object.entries(copy).filter(([, value]) => value !== '' && value !== undefined));
+/** What a model may see of the details: everything but the logo's bytes. */
+const withoutLogo = (copy: Record<string, unknown>) => Object.fromEntries(Object.entries(copy).filter(([key]) => key !== 'logoDataUrl'));
 /** `photo` is a path-traced photo the walkthrough took of the model; anything else is the user's own picture. */
 const PictureSchema = z.object({ label: z.string().trim().min(1).max(80), dataUrl: z.string().max(MAX_PICTURE_BYTES * 1.4), source: z.enum(['upload', 'photo']).default('upload') });
 const EditSchema = z.discriminatedUnion('type', [
@@ -310,6 +348,10 @@ const EditSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('addOpening'), wallId: z.string().max(200), kind: z.enum(['door', 'window']), offset: z.number().min(0).max(200) }),
   z.object({ type: z.literal('removeOpening'), openingId: z.string().max(200) }),
   z.object({ type: z.literal('flipDoor'), openingId: z.string().max(200) }),
+  z.object({ type: z.literal('setRoomUse'), roomId: z.string().max(200), use: RoomTypeSchema }),
+  z.object({ type: z.literal('setOpening'), openingId: z.string().max(200), width: z.number().positive().max(20).optional(), height: z.number().positive().max(20).optional(), sillHeight: z.number().min(0).max(20).optional() }),
+  z.object({ type: z.literal('drawWalls'), levelId: z.string().max(200), points: z.array(z.tuple([z.number().min(-10_000).max(10_000), z.number().min(-10_000).max(10_000)])).min(2).max(40) }),
+  z.object({ type: z.literal('removeWall'), wallId: z.string().max(200) }),
   z.object({ type: z.literal('renameRoom'), roomId: z.string().max(200), label: z.string().trim().min(1).max(80) }),
 ]);
 
@@ -341,11 +383,15 @@ function editorView(spec: BuildingSpec) {
   return compilePlan(spec).map((layout) => ({
     levelId: layout.level.levelId,
     name: layout.level.name,
-    walls: layout.level.walls.map((wall) => ({ wallId: wall.wallId, start: wall.start, end: wall.end, thickness: wall.thickness, type: wall.type })),
-    openings: layout.openings.map((opening) => ({ openingId: opening.openingId, kind: opening.kind, wallId: opening.wallId, offset: opening.offset, width: opening.width, swing: opening.swing ?? null })),
+    elevation: layout.level.elevation,
+    height: layout.level.height,
+    footprint: layout.footprint,
+    // F-235: each wall's outline with its corners mitred, and heights, so the editor can stand it up in 3D.
+    walls: layout.level.walls.map((wall) => ({ wallId: wall.wallId, start: wall.start, end: wall.end, thickness: wall.thickness, height: wall.height, type: wall.type, outline: layout.wallPolys.find((poly) => poly.wallId === wall.wallId)?.polygon ?? [] })),
+    openings: layout.openings.map((opening) => ({ openingId: opening.openingId, kind: opening.kind, wallId: opening.wallId, offset: opening.offset, width: opening.width, height: opening.height, sill: opening.sillHeight ?? 0, swing: opening.swing ?? null })),
     rooms: areaSchedule(layout).rows.map((row) => {
       const room = layout.rooms.find((candidate) => candidate.roomId === row.roomId)!;
-      return { roomId: row.roomId, label: row.label, area: row.area, polygon: room.polygon };
+      return { roomId: row.roomId, label: row.label, type: room.type, area: row.area, polygon: room.polygon };
     }),
   }));
 }
@@ -370,26 +416,6 @@ const MIME: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.hdr': 'image/vnd.radiance',
 };
-
-/**
- * F-183: the endless world loads three.js from one pinned CDN address and has one inline script, its
- * import map, allowed by its hash. It reads models only from this site.
- */
-const worldCsp = (importMaps: string[]) =>
-  [
-    "default-src 'self'",
-    `script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval' ${importMaps.map((hash) => `'sha256-${hash}'`).join(' ')}`.trim(),
-    "worker-src 'self' blob:",
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
-    "font-src 'self' data:",
-    "connect-src 'self' https://cdn.jsdelivr.net blob: data:",
-    "media-src 'self' blob:",
-    "object-src 'none'",
-    "frame-ancestors 'self'",
-    "base-uri 'none'",
-    "form-action 'none'",
-  ].join('; ');
 
 const APP_CSP = [
   "default-src 'self'",
@@ -432,7 +458,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     return stored && stored.spec.buildings.length > 0 ? recordOf(stored) : undefined;
   };
   /** A district with no building, such as a place from a map: the building tabs say so instead of failing. */
-  const DISTRICT_ONLY = 'This project is an outer area, such as a site, a city or a whole region, with no building designed in it yet. See it on the Parts tab, or ask the assistant to design a building in it.';
+  const DISTRICT_ONLY = 'This project is an outer area, such as a site, a city or a whole region, with no building designed in it yet. See it on the Map tab, or ask the assistant to design a building in it.';
   const districtOnly = async (orgId: string, specId: string) => {
     const stored = await specs.getProject(orgId, specId);
     return Boolean(stored && stored.spec.buildings.length === 0 && stored.spec.district);
@@ -483,20 +509,35 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   };
 
   /**
-   * F-192: the models an account chose, from the provider's own list. The list is read at most every ten
-   * minutes; a choice is checked against it when made.
+   * F-192, F-247: the models an account chose, from the gateway's live list. The list is read at most every
+   * ten minutes; a choice is checked against it when made.
    */
-  let modelList: { at: number; models: Promise<ModelInfo[]> } | null = null;
+  let modelList: { at: number; offers: Promise<ModelOffers> } | null = null;
   const MODEL_LIST_MS = 10 * 60 * 1000;
-  const listModels = (): Promise<ModelInfo[]> => {
-    if (!canChooseModels(deps.llm)) return Promise.resolve([]);
+  const PART_LIST_MS = 5 * 1000;
+  const listModels = (): Promise<ModelOffers> => {
+    if (!canChooseModels(deps.llm)) return Promise.resolve({ models: [], more: [], providers: [] });
     if (!modelList || Date.now() - modelList.at > MODEL_LIST_MS) {
-      const models = deps.llm.models();
-      modelList = { at: Date.now(), models };
-      models.catch(() => (modelList = null));
+      const entry = { at: Date.now(), offers: deps.llm.offers() };
+      modelList = entry;
+      const forget = () => {
+        if (modelList === entry) modelList = null;
+      };
+      entry.offers
+        .then((found) => {
+          // A list with nothing in it means the gateway is still starting, or has no key: ask again next time.
+          if (found.models.length === 0) return forget();
+          // A provider with a key and no models may only have been slow to answer: this list is not kept for long.
+          const listed = new Set(found.models.map((m) => m.provider));
+          const lacks = deps.aiKeys?.state().providers.some((p) => p.from && p.from !== 'unreadable' && !listed.has(p.id));
+          if (lacks) entry.at = Date.now() - MODEL_LIST_MS + PART_LIST_MS;
+        })
+        .catch(forget);
     }
-    return modelList.models;
+    return modelList.offers;
   };
+  /** Whether any model could answer: a gateway is set up, and some provider has a key. */
+  const llmReady = () => deps.llmConfigured && (deps.aiKeys?.any() ?? true);
   const chosen = new Map<string, { chatModel?: string; imageModel?: string }>();
   const choiceOf = async (orgId: string) => {
     let choice = chosen.get(orgId);
@@ -515,26 +556,35 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   };
   /** What answers an account now, and every model it could choose instead. */
   const modelsOf = async (orgId: string) => {
-    if (!canChooseModels(deps.llm)) return { canChoose: false, chat: null, image: null, defaults: null, models: [] as ModelInfo[] };
-    const [models, choice] = await Promise.all([listModels(), choiceOf(orgId)]);
+    if (!canChooseModels(deps.llm)) return { canChoose: false, chat: null, image: null, defaults: null, models: [], more: [], providers: [] };
+    const [{ models, more, providers }, choice] = await Promise.all([listModels(), choiceOf(orgId)]);
+    // An older choice may lack its provider; the route it makes knows the whole name.
+    const route = deps.llm.withModels({ ...(choice.chatModel ? { chat: choice.chatModel } : {}), ...(choice.imageModel ? { image: choice.imageModel } : {}) });
+    const picture = (name: string) => (name === NEWEST_PICTURE ? (newestPicture(models) ?? name) : name);
     return {
       canChoose: true,
-      chat: choice.chatModel ?? deps.llm.chatModel,
-      image: choice.imageModel ?? deps.llm.imageModelName,
-      defaults: { chat: deps.llm.chatModel, image: deps.llm.imageModelName },
+      chat: route.chatModel,
+      image: picture(route.imageModelName),
+      defaults: { chat: deps.llm.chatModel, image: picture(deps.llm.imageModelName) },
       models,
+      more,
+      providers,
     };
   };
   /** Choose models for an account. null goes back to the server's default. Returns a problem, or null. */
   const chooseModels = async (orgId: string, wanted: { chat?: string | null; image?: string | null }): Promise<string | null> => {
     if (!canChooseModels(deps.llm)) return 'This server has no model provider that offers a choice of models.';
-    const models = await listModels();
+    const { models, more, providers } = await listModels();
     for (const [field, kind] of [['chat', 'chat'], ['image', 'image']] as const) {
       const id = wanted[field];
       if (!id) continue;
       const model = models.find((m) => m.id === id);
-      if (!model) return `There is no model called "${id}". Ask for the list of models.`;
+      if (!model) {
+        const maker = providers.find((p) => p.id === more.find((m) => m.id === id)?.provider);
+        return maker ? `${maker.name} needs a key first. Add it in Settings, on the page with your projects.` : `There is no model called "${id}". Ask for the list of models.`;
+      }
       if (model.kind !== kind) return `${model.name} is not a ${kind === 'chat' ? 'chat' : 'picture'} model.`;
+      if (model.tools === false) return `${model.name} cannot use the studio's tools, so it could not build anything. Choose another.`;
     }
     const patch = {
       ...(wanted.chat !== undefined ? { chatModel: wanted.chat === deps.llm.chatModel ? null : wanted.chat } : {}),
@@ -545,6 +595,9 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   };
 
   const toolContext = (orgId: string, llm: Llm & ChatLlm = deps.llm): ToolContext => ({
+    countryFacts: lookupFacts,
+    serviceRules: lookupServiceRules,
+    photoreal: deps.photoreal ?? null,
     orgId,
     traceId: newId(),
     llm,
@@ -560,9 +613,6 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     now: () => new Date(),
     log,
   });
-  const modelLimit = new DailyLimit(deps.modelDailyLimit ?? 20);
-  // F-180: realistic pictures of a view cost an image model call each.
-  const realLookLimit = new DailyLimit(deps.realLookDailyLimit ?? 40);
   const tool = async (orgId: string, name: string, args: Record<string, unknown>) => callTool(name, args, toolContext(orgId, await llmFor(orgId)));
 
   const startSession = async (c: Context, account: Account) => {
@@ -611,15 +661,19 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
 
   app.get('/api/healthz', (c) => c.json({ ok: true }));
 
+  /** This server is meant for this machine only, and the request comes from it: it may listen on every address. */
+  const fromThisMachine = (c: Context) => {
+    const caller = clientAddress(c);
+    return Boolean(publicAddress && LOOPBACK_NAMES.has(publicAddress.hostname)) && (caller === undefined || isLoopbackAddress(caller));
+  };
+
   // Prometheus scrapes this. With no token it answers only on a local address, and otherwise looks absent.
   app.get('/metrics', (c) => {
     const given = hashToken(c.req.header('authorization') ?? '');
-    // With no token, only this machine may read it: the server must be meant for this machine only,
-    // and the request must really come from it, since the server may listen on every address.
-    const caller = clientAddress(c);
+    // With no token, only this machine may read it.
     const allowed = deps.metricsToken
       ? timingSafeEqual(Buffer.from(given), Buffer.from(hashToken(`Bearer ${deps.metricsToken}`)))
-      : Boolean(publicAddress && LOOPBACK_NAMES.has(publicAddress.hostname)) && (caller === undefined || isLoopbackAddress(caller));
+      : fromThisMachine(c);
     if (!allowed) return c.text('Not found', 404);
     return c.body(metrics.text(), 200, { 'content-type': 'text/plain; version=0.0.4; charset=utf-8' });
   });
@@ -630,10 +684,32 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const page = await readFile(join(deps.webDir, 'index.html')).catch(() => null);
     return page ? createHash('sha256').update(page).digest('hex').slice(0, 16) : undefined;
   };
+  // F-222: a country's rules, floor height and prices, as the AI gives them; null when it cannot say.
+  const factsCache = deps.countryFacts ?? memoryFactsCache();
+  const factsFor = async (regionId: string): Promise<{ facts: SourcedFacts | null; problem?: string }> => {
+    const region = REGIONS[regionId];
+    if (!region || region.id === DEFAULT_REGION) return { facts: null, problem: 'No country is set for this project.' };
+    if (!llmReady()) return { facts: null, problem: 'No AI is set up, so the cited rule sets are used.' };
+    try {
+      return { facts: await countryFacts(deps.llm, region.id, region.label, factsCache) };
+    } catch (error) {
+      return { facts: null, problem: `The AI could not answer for ${region.label} (${(error as Error).message}), so the nearest cited rule set is used.` };
+    }
+  };
+
+  const lookupFacts = async (regionId: string) => (await factsFor(regionId)).facts;
+  // F-228: the country's tables for sizing wiring and plumbing, kept beside its facts. Null with no country
+  // or no AI; an AI that fails throws, so the report can say why the cited set was used.
+  const lookupServiceRules = async (regionId: string) => {
+    const region = REGIONS[regionId];
+    if (!region || region.id === DEFAULT_REGION || !llmReady()) return null;
+    return serviceRulesFor(deps.llm, region.id, region.label, factsCache);
+  };
+
   app.get('/api/status', async (c) => {
     const version = await pageVersion();
     return c.json({
-      llmConfigured: deps.llmConfigured,
+      llmConfigured: llmReady(),
       regions: Object.values(REGIONS).map(({ id, label, currency }) => ({ id, label, currency })),
       ...(version ? { version } : {}),
     });
@@ -694,13 +770,57 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   auth.get('/me', (c) => c.json({ email: c.get('account').email }));
 
   // F-192: every model the provider offers, and the ones this account uses.
+  // F-210: find a country or city (or a currency) to set a project in.
+  auth.get('/places', (c) => c.json({ places: searchPlaces((c.req.query('q') ?? '').slice(0, 80), Math.min(30, Number(c.req.query('limit')) || 12)) }));
+
   auth.get('/models', async (c) => {
     try {
-      return c.json(await modelsOf(c.get('account').orgId));
+      const { more, ...now } = await modelsOf(c.get('account').orgId);
+      // The models that need a key are many, and wanted only when somebody looks for them.
+      return c.json(c.req.query('more') === '1' ? { ...now, more } : now);
     } catch (error) {
       return c.json({ error: error instanceof SpecError ? error.message : 'The list of models could not be read.' }, 502);
     }
   });
+  // F-256: the providers' keys. One set serves every account of this server, so only somebody at this machine may see or
+  // change them. A key goes in and is never sent back.
+  const keysHere = (c: Context) => Boolean(deps.aiKeys) && fromThisMachine(c);
+  const keysNow = async (c: Context) => {
+    if (!keysHere(c)) return { canSet: false, applying: false, problem: null, providers: [] };
+    const state = deps.aiKeys!.state();
+    const offers = state.applying ? null : await listModels().catch(() => null);
+    const counts = new Map((offers?.providers ?? []).map((p) => [p.id, p]));
+    return {
+      canSet: true,
+      applying: state.applying,
+      problem: state.problem,
+      // Only providers with a model that could run the studio, once that is known.
+      providers: state.providers
+        .filter((p) => p.from || p.needs === 'address' || !counts.size || counts.has(p.id))
+        .map((p) => ({ ...p, models: offers && p.from ? (offers.models.filter((m) => m.provider === p.id).length) : null })),
+    };
+  };
+  auth.get('/ai-keys', async (c) => c.json(await keysNow(c)));
+  const changeKey = async (c: Context, change: (id: string) => string | null) => {
+    if (!keysHere(c)) return c.json({ error: 'AI keys can only be changed on the computer the studio runs on.' }, 403);
+    const problem = change(c.req.param('id') ?? '');
+    if (problem) return c.json({ error: problem }, 400);
+    modelList = null;
+    // What was known of the old key, its models and its spent quota, does not hold for the new one.
+    void deps.aiKeys!.apply().then(() => {
+      modelList = null;
+      forgetSpentQuotas();
+      if (deps.llm instanceof GatewayLlm) deps.llm.forgetModels();
+    });
+    return c.json(await keysNow(c));
+  };
+  auth.put('/ai-keys/:id', async (c) => {
+    const parsed = z.object({ value: z.string().max(2000) }).safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Enter the key.' }, 400);
+    return changeKey(c, (id) => deps.aiKeys!.set(id, parsed.data.value));
+  });
+  auth.delete('/ai-keys/:id', (c) => changeKey(c, (id) => deps.aiKeys!.remove(id)));
+
   const ModelChoiceSchema = z.object({ chat: z.string().max(120).nullable().optional(), image: z.string().max(120).nullable().optional() });
   auth.put('/models', async (c) => {
     const parsed = ModelChoiceSchema.safeParse(await c.req.json().catch(() => null));
@@ -709,7 +829,8 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     try {
       const problem = await chooseModels(orgId, parsed.data);
       if (problem) return c.json({ error: problem }, 400);
-      return c.json(await modelsOf(orgId));
+      const now = await modelsOf(orgId);
+      return c.json({ ...now, more: undefined });
     } catch (error) {
       return c.json({ error: error instanceof SpecError ? error.message : 'The model could not be changed.' }, 502);
     }
@@ -721,7 +842,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const parsed = NewProjectSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'A project needs a title.' }, 400);
     const region = REGIONS[parsed.data.region] ? parsed.data.region : DEFAULT_REGION;
-    return c.json({ project: await projects.create(c.get('account').orgId, parsed.data.title, region) }, 201);
+    return c.json({ project: await projects.create(c.get('account').orgId, parsed.data.title, region, parsed.data.types) }, 201);
   });
 
   // A spec file made elsewhere, such as one of the examples. Old versions are migrated, and every
@@ -746,8 +867,8 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
         return c.json({ error: { message: 'That file is not a valid OpenArch3D spec.', hint: issues.join(' ') } }, 422);
       }
       const spec = { ...result.spec, specId: newId() };
-      const brief = spec.metadata.brief.trim();
-      const title = body.data.title || (brief.length > 70 ? `${brief.slice(0, 67)}…` : brief) || spec.buildings[0]?.name || spec.district?.name || 'Imported project';
+      // F-216: a short name from the brief ("2-bed apartment"), not its first 70 characters.
+      const title = body.data.title || shortTitle(spec.metadata.brief, spec.buildings[0]?.name || spec.district?.name || 'Imported project');
       const region = REGIONS[body.data.region] ? body.data.region : DEFAULT_REGION;
       await specs.putProject(orgId, { spec, furniture });
       const project = await projects.create(orgId, title, region);
@@ -755,6 +876,16 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
       return c.json({ project: { ...project, specId: spec.specId } }, 201);
     },
   );
+
+  // F-209: change what a project is made of, from its overview.
+  auth.put('/projects/:id/types', async (c) => {
+    const parsed = z.object({ types: PartsSchema }).safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Those project types could not be read.' }, 400);
+    const { orgId } = c.get('account');
+    if (!(await projects.get(orgId, c.req.param('id')!))) return c.json({ error: 'Project not found.' }, 404);
+    await projects.setTypes(orgId, c.req.param('id')!, parsed.data.types);
+    return c.json({ project: await projects.get(orgId, c.req.param('id')!) });
+  });
 
   /** Load the caller's project, or answer 404, including when it belongs to someone else. */
   const withProject = async (c: Context<{ Variables: Variables }>) => {
@@ -801,6 +932,12 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const stored = project.specId ? await specs.getProject(orgId, project.specId) : undefined;
     const planNote = stored ? describeProject(stored) : undefined;
 
+    // F-232: the assistant is the one place to say what to build, so it knows what the project was made as.
+    const holds = partsWords(project.types);
+    const wanted = [...holds ? [holds] : [], ...readyParts(project.types).map((p) => typeOf(p.type)?.label ?? '')].filter(Boolean);
+    const extras = [...new Set(readyParts(project.types).flatMap((p) => typeOf(p.type)?.extra ?? []))];
+    let setAside = 0;
+
     const llm = await llmFor(orgId);
     return streamSSE(c, async (stream) => {
       const send = async (event: string, data: unknown) => {
@@ -818,6 +955,12 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
         onOutput,
         llmFor: () => llm,
         log,
+        countryFacts: lookupFacts,
+        serviceRules: lookupServiceRules,
+        regionId: project.region,
+        photoreal: deps.photoreal ?? null,
+        // F-233: the chat makes everything the pages show, so it is given what they had.
+        pictures: storedPictures,
       });
       const mcp = new Client({ name: 'studio-agent', version: '1' });
       const [a, b] = InMemoryTransport.createLinkedPair();
@@ -829,8 +972,13 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
           // F-192: the chat can list the models and choose others for the next messages.
           models: {
             list: async () => {
-              const { chat, image, models } = await modelsOf(orgId);
-              return { chat, image, models: models.filter((m) => m.kind !== 'other').map(({ id, name, kind }) => ({ id, name, kind })) };
+              const { chat, image, models, providers } = await modelsOf(orgId);
+              return {
+                chat,
+                image,
+                models: models.filter((m) => m.kind !== 'other' && m.tools !== false).map(({ id, name, kind }) => ({ id, name, kind })),
+                needAKey: providers.filter((p) => !p.ready).map((p) => p.name),
+              };
             },
             choose: async (wanted) => {
               const problem = await chooseModels(orgId, wanted);
@@ -839,10 +987,33 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
               return { chat, image };
             },
           },
+          // F-233: the selling details and the report settings are told to the assistant, which keeps them.
+          selling: {
+            read: async () => withoutLogo(await projects.marketing(orgId, project.id)),
+            save: async (change) => {
+              const parsed = MarketingSchema.safeParse({ ...(await projects.marketing(orgId, project.id)), ...change });
+              if (!parsed.success) return { error: `${parsed.error.issues[0]!.path.join('.')}: ${parsed.error.issues[0]!.message}` };
+              const kept = filled(parsed.data);
+              await projects.setMarketing(orgId, project.id, kept);
+              return { saved: withoutLogo(kept) };
+            },
+          },
+          reports: {
+            read: async (kind) => (await projects.get(orgId, project.id))?.engineering[kind] ?? {},
+            save: (kind, options) => projects.setEngineering(orgId, project.id, kind, options),
+          },
           context: {
             regionNote: describeRegion(project.region),
             specId: project.specId,
+            hasMap: Boolean(stored?.spec.district),
             ...(planNote ? { planNote } : {}),
+            ...(wanted.length ? { partsNote: `The user made this project for: ${[...new Set(wanted)].join('; ')}.` } : {}),
+            ...(extras.length ? { buildOutputs: ['plan', '3d', 'tour', 'video', 'marketing', ...extras] } : {}),
+            // The same daily limit as a build from the home page.
+            buildBudget: () => {
+              const left = callsLeft(orgId);
+              return (setAside = left < 5 ? 0 : Math.min(AREA_BUDGET, left));
+            },
             pricingTableId: region.pricingTableId,
             parseBriefDefaults: { units: region.units, ...(region.code ? { constraints: { code: region.code } } : {}) },
             marketingDefaults: await projects.marketing(orgId, project.id),
@@ -858,8 +1029,14 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
               // F-190: what the walkthrough is to show, for the page to pass to it.
               const show = (event.result as { show?: unknown }).show;
               // F-194: a build the chat started is followed, so the project gets its plan when it is done.
-              const jobId = (event.result as { jobId?: unknown }).jobId;
-              if (event.ok && (event.name === 'run_plan' || event.name === 'redo_part') && typeof jobId === 'string') followBuild(orgId, project.id, jobId);
+              // F-233: pictures, films and adverts are jobs too, which their pages follow.
+              const made = event.result as { jobId?: unknown; job?: { jobId?: unknown } };
+              const jobId = made.jobId ?? made.job?.jobId;
+              if (event.ok && (event.name === 'run_plan' || event.name === 'redo_part') && typeof jobId === 'string') {
+                const reserved = event.name === 'run_plan' ? setAside : 0;
+                spendCalls(orgId, reserved);
+                followBuild(orgId, project.id, jobId, reserved);
+              }
               await send('tool_end', { name: event.name, ok: event.ok, ...(error?.message ? { error: error.message } : {}), ...(typeof show === 'string' ? { show } : {}), ...(typeof jobId === 'string' && event.name !== 'get_render' ? { jobId } : {}) });
             }
           },
@@ -868,7 +1045,21 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
         await send('reply', saved);
       } catch (error) {
         const known = error instanceof SpecError;
-        log({ level: 'error', orgId, projectId: project.id, error: known ? error.code : String(error) });
+        log({ level: 'error', orgId, projectId: project.id, error: known ? `${error.code}: ${error.message}` : String(error) });
+        // F-241: with the AI busy or down, wiring and plumbing can still be laid out by the built-in rules.
+        const specId = aiUnavailable(error) ? (await projects.get(orgId, project.id))?.specId : null;
+        if (specId && servicesAsked(parsed.data.text)) {
+          await send('tool_start', { name: 'design_services' });
+          const made = await servicesWithoutAi({ specId, message: parsed.data.text }, { ...toolContext(orgId, llm), regionId: project.region }).catch((problem: unknown) => {
+            log({ level: 'error', orgId, projectId: project.id, error: String(problem) });
+            return null;
+          });
+          await send('tool_end', { name: 'design_services', ok: Boolean(made), ...(made ? {} : { error: 'Not done: the AI is not answering.' }) });
+          if (made) {
+            await send('reply', await projects.addMessage(orgId, project.id, 'assistant', { text: made.text, tools: [{ name: 'design_services', ok: true }] }));
+            return;
+          }
+        }
         await send('fail', {
           message: known ? error.message : 'Something went wrong while working on your request.',
           ...(known && error.hint ? { hint: error.hint } : {}),
@@ -907,8 +1098,82 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const region = REGIONS[project.region] ?? REGIONS[DEFAULT_REGION]!;
     const result = await tool(orgId, 'check_feasibility', { specId: project.specId, pricingTableId: region.pricingTableId });
     if (!result.ok) return respond(c, result);
-    return c.json({ ...result.value, pricingNote: PRICING_TABLES[region.pricingTableId]?.note });
+    const table = PRICING_TABLES[region.pricingTableId];
+    const abroad = table ? pricingNoteFor(region, table.currency) : undefined;
+    return c.json({ ...result.value, pricingNote: [table?.note, abroad].filter(Boolean).join(' ') || undefined });
   });
+
+  // F-211: cost, codes, structure, fire, lighting, solar and low-voltage reports. The settings of each are kept per project.
+  const engineering = async (c: Context<{ Variables: Variables }>, save: boolean) => {
+    const { orgId } = c.get('account');
+    const project = await withProject(c);
+    if (!project) return c.json({ error: 'Project not found.' }, 404);
+    if (!project.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
+    if ((await districtOnly(orgId, project.specId)) || (await sceneOnly(orgId, project.specId))) return c.json({ error: { message: 'Engineering reports are for a building with a plan. This project has none yet.' } }, 400);
+    const kind = c.req.param('kind')!;
+    let options: Record<string, unknown> = project.engineering[kind] ?? {};
+    if (save) {
+      const body = z.object({ options: z.record(z.string(), z.unknown()) }).safeParse(await c.req.json().catch(() => null));
+      if (!body.success) return c.json({ error: { message: 'Those settings could not be read.' } }, 400);
+      options = body.data.options;
+    }
+    const region = REGIONS[project.region] ?? REGIONS[DEFAULT_REGION]!;
+    // F-222: the country's own rules and prices, from the AI, are laid under what the person set by the tool.
+    const asked = typeof options['country'] === 'string' && REGIONS[options['country'] as string] ? (options['country'] as string) : region.id;
+    const { facts, problem } = ['codes', 'fire', 'cost'].includes(kind) ? await factsFor(asked) : { facts: null, problem: undefined };
+    const result = await tool(orgId, 'engineering_report', { specId: project.specId, kind, options, regionId: region.id });
+    if (!result.ok) return respond(c, result);
+    if (save) await projects.setEngineering(orgId, project.id, kind, options);
+    const table = PRICING_TABLES[region.pricingTableId];
+    const pricingNote = facts ? `Rough ${facts.prices.currency} rates. ${factsSource(facts)}` : table ? [table.note, pricingNoteFor(region, table.currency), problem].filter(Boolean).join(' ') : undefined;
+    return c.json({ report: result.value, options, ...(facts ? { source: factsSource(facts) } : problem ? { problem } : {}), ...(kind === 'cost' && pricingNote ? { pricingNote } : {}) });
+  };
+  const TourFile = z.object({
+    quality: z.enum(['preview', 'final']),
+    spots: z.array(z.object({ id: z.string(), label: z.string(), level: z.string(), view: z.number().optional(), relative: z.string(), links: z.array(z.object({ to: z.string(), label: z.string(), u: z.number(), v: z.number() })) })),
+  });
+  /** A stored tour, with a signed link for each picture, or undefined when its file is gone or unreadable. */
+  const readTour = (orgId: string, relative: string, at: string) => {
+    try {
+      const parsed = TourFile.safeParse(JSON.parse(deps.artifacts.read(orgId, relative)?.toString('utf8') ?? 'null'));
+      if (!parsed.success) return undefined;
+      const spots = parsed.data.spots.map(({ relative: picture, ...spot }) => ({ ...spot, url: deps.artifacts.signedUrl(picture).url }));
+      return { at, quality: parsed.data.quality, spots };
+    } catch {
+      return undefined;
+    }
+  };
+  // F-224: photo-real pictures and a film, made in Blender; the page reads the job at /jobs/:id.
+  auth.post('/projects/:id/photos', async (c) => {
+    const project = await withProject(c);
+    if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
+    const body = z.object({ quality: z.enum(['preview', 'final']).default('preview'), make: z.enum(['pictures', 'tour', 'walkthrough', 'both']).default('pictures') }).safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) return c.json({ error: { message: 'Those settings could not be read.' } }, 400);
+    return respond(c, await tool(c.get('account').orgId, 'make_photos', { specId: project.specId, ...body.data }));
+  });
+  // The latest photo-real pictures and film of a project, and whether Blender is here to make more.
+  auth.get('/projects/:id/photos', async (c) => {
+    const { orgId } = c.get('account');
+    const project = await withProject(c);
+    if (!project) return c.json({ error: { message: 'Project not found.' } }, 404);
+    const outputs = project.specId ? await projects.outputs(orgId, project.specId) : [];
+    const photos = latestPictures(outputs).flatMap((output) => {
+      const [source, label] = splitPicture(output.format);
+      if (source !== 'photo' || !label.endsWith(BLENDER_MARK)) return [];
+      return [{ id: output.id, label: label.slice(0, -BLENDER_MARK.length), createdAt: output.createdAt, url: deps.artifacts.signedUrl(output.relative).url }];
+    }).reverse(); // Outputs come newest first; the pictures were made outside first, then room by room.
+    const film = outputs.find((output) => output.kind === 'video' && output.format === BLENDER_FILM);
+    // F-225: the latest 360° tour, each spot's picture given a link of its own.
+    const tourOutput = outputs.find((output) => output.kind === 'tour' && output.format === BLENDER_TOUR);
+    const tour = tourOutput ? readTour(orgId, tourOutput.relative, tourOutput.createdAt) : undefined;
+    return c.json({ blender: Boolean(deps.photoreal), photos, ...(film ? { filmUrl: deps.artifacts.signedUrl(film.relative).url, filmAt: film.createdAt } : {}), ...(tour ? { tour } : {}) });
+  });
+  auth.get('/country/:id', async (c) => {
+    const { facts, problem } = await factsFor(c.req.param('id'));
+    return c.json(facts ? { facts, source: factsSource(facts) } : { facts: null, problem });
+  });
+  auth.get('/projects/:id/engineering/:kind', (c) => engineering(c, false));
+  auth.put('/projects/:id/engineering/:kind', (c) => engineering(c, true));
 
   auth.post('/projects/:id/scene', async (c) => {
     const project = await withProject(c);
@@ -995,10 +1260,12 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   const BuildSchema = z.object({
     brief: z.string().trim().min(1).max(20_000),
     scope: z.enum(['room', 'flat', 'house', 'building', 'township', 'city']).optional(),
-    outputs: z.array(z.enum(['plan', '3d', 'tour', 'video', 'marketing', 'electrical', 'plumbing'])).max(7).optional(),
-    images: z.array(z.string().regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/).max(3_000_000)).max(4).optional(),
+    outputs: z.array(z.enum(['plan', '3d', 'tour', 'video', 'marketing', 'electrical', 'plumbing', 'utilities'])).max(8).optional(),
+    images: z.array(z.string().regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/).max(3_000_000)).max(8).optional(),
     board: z.string().max(400).optional(),
     budget: z.number().int().min(1).max(400).optional(),
+    /** F-206: furnish every room richly. */
+    look: z.enum(['standard', 'rich']).optional(),
     /** Start again from this brief, rather than design the project's existing plan further. */
     fresh: z.boolean().optional(),
   });
@@ -1011,7 +1278,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const { fresh, ...input } = body.data;
     const left = callsLeft(orgId);
     if (left < 5) return c.json({ error: { message: `Today's model calls for building are used up (${dailyCalls} a day).`, hint: 'Try again tomorrow, or redo single parts, which need only a few calls.' } }, 429);
-    const budget = Math.min(input.budget ?? DEFAULT_BUDGET, left);
+    const budget = Math.min(input.budget ?? budgetFor(input.scope), left);
     spendCalls(orgId, budget);
     const result = await tool(orgId, 'run_plan', { ...input, budget, ...(project.specId && !fresh ? { specId: project.specId } : {}) });
     if (result.ok) followBuild(orgId, project.id, String(result.value.jobId), budget);
@@ -1047,18 +1314,6 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     });
   });
 
-  auth.post('/projects/:id/build/redo', async (c) => {
-    const { orgId } = c.get('account');
-    const project = await withProject(c);
-    if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 404);
-    const body = z.object({ partId: z.string().min(1).max(80), instruction: z.string().trim().max(1000).optional() }).safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: { message: 'Say which part to make again.' } }, 400);
-    if (callsLeft(orgId) < 1) return c.json({ error: { message: `Today's model calls for building are used up (${dailyCalls} a day).`, hint: 'Try again tomorrow.' } }, 429);
-    const result = await tool(orgId, 'redo_part', { specId: project.specId, partId: body.data.partId, ...(body.data.instruction ? { instruction: body.data.instruction } : {}) });
-    if (result.ok) followBuild(orgId, project.id, String(result.value.jobId));
-    return respond(c, result);
-  });
-
   // F-197: other layouts of the same rooms, A to E, and keeping one.
   auth.get('/projects/:id/options', async (c) => {
     const project = await withProject(c);
@@ -1075,8 +1330,24 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     return respond(c, await tool(c.get('account').orgId, 'plan_options', { specId: project.specId, pick: body.data.seed, count: body.data.count ?? 3 }));
   });
 
+  // F-216: what a project holds (a building, an area of roads and plots, a written scene), asked once without
+  // probing /services and /utilities, which answer 400 for the kind a project does not have.
+  auth.get('/projects/:id/kinds', async (c) => {
+    const project = await withProject(c);
+    if (!project) return c.json({ error: { message: 'Project not found.' } }, 404);
+    const stored = project.specId ? await specs.getProject(c.get('account').orgId, project.specId) : undefined;
+    // F-219: designed means the AI designed it part by part (or is doing so now), so the Design step has something to show.
+    const designing = builds.has(project.id);
+    if (!stored) return c.json({ building: false, area: false, scene: false, planned: false, designed: designing });
+    // (no stored spec: the client treats it as an empty scene project, as it did before)
+    const planned = stored.spec.buildings.length > 0;
+    const area = Boolean(stored.spec.district);
+    // As before: everything but an area with no buildings has the building tools (an empty or scene project too).
+    return c.json({ building: planned || !area, area, scene: !planned && Boolean(stored.spec.scene), planned, designed: designing || Boolean(stored.spec.design) });
+  });
+
   // F-199: the wiring and plumbing: what the Services step shows, designing them, and editing them by hand.
-  const servicesOf = async (c: Context, specId: string) => servicesData({ specId }, toolContext(c.get('account').orgId));
+  const servicesOf =async (c: Context, specId: string) => servicesData({ specId }, toolContext(c.get('account').orgId));
   auth.get('/projects/:id/services', async (c) => {
     const project = await withProject(c);
     if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 404);
@@ -1088,20 +1359,61 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     if (!project?.specId) return c.json({ error: { message: 'Make a plan first: the wiring and plumbing follow its rooms.' } }, 400);
     if (await districtOnly(c.get('account').orgId, project.specId)) return noBuilding(c);
     const body = z
-      .object({ systems: z.array(z.enum(['electrical', 'plumbing'])).min(1).max(2), brief: z.string().max(4000).optional(), rulesOnly: z.boolean().optional() })
+      .object({ systems: z.array(z.enum(['electrical', 'plumbing'])).min(1).max(2), extras: z.array(z.enum(EXTRA_SYSTEMS)).optional(), code: z.enum(['IN', 'US', 'EU']).optional(), brief: z.string().max(4000).optional(), rulesOnly: z.boolean().optional() })
       .safeParse(await c.req.json().catch(() => null));
     if (!body.success) return c.json({ error: { message: 'Say which to design: electrical, plumbing or both.' } }, 400);
-    const result = await tool(c.get('account').orgId, 'design_services', { specId: project.specId, ...body.data });
+    // With the project's country: its wiring family (F-222) and its own sizing tables (F-228).
+    const orgId = c.get('account').orgId;
+    const result = await callTool('design_services', { specId: project.specId, ...body.data }, { ...toolContext(orgId, await llmFor(orgId)), regionId: project.region });
     if (!result.ok) return respond(c, result);
     return c.json({ report: result.value, ...(await servicesOf(c, project.specId)) });
   });
   auth.post('/projects/:id/services/edit', async (c) => {
     const project = await withProject(c);
     if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
-    const body = (await c.req.json().catch(() => null)) as { edits?: unknown } | null;
+    const body = (await c.req.json().catch(() => null)) as { edits?: unknown; restore?: unknown } | null;
+    // F-237: undo and redo put back the services as they were.
+    if (body?.restore) {
+      try {
+        await restoreServices({ specId: project.specId, services: body.restore }, toolContext(c.get('account').orgId));
+      } catch (error) {
+        return c.json({ error: { message: (error as Error).message } }, 400);
+      }
+      return c.json(await servicesOf(c, project.specId));
+    }
     const result = await tool(c.get('account').orgId, 'edit_services', { specId: project.specId, edits: body?.edits });
     if (!result.ok) return respond(c, result);
     return c.json({ report: result.value, ...(await servicesOf(c, project.specId)) });
+  });
+
+  // F-200: an area's utilities: what the Utilities step shows, designing them, and moving the plants.
+  const utilitiesOf = async (c: Context, specId: string) => utilitiesData({ specId }, toolContext(c.get('account').orgId));
+  const noArea = (c: Context) => c.json({ error: { message: 'This project has no area of roads and plots. Utilities are for a township, campus or city; a building has wiring and plumbing on its Services step.' } }, 400);
+  auth.get('/projects/:id/utilities', async (c) => {
+    const project = await withProject(c);
+    if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 404);
+    const stored = await specs.getProject(c.get('account').orgId, project.specId);
+    if (!stored?.spec.district) return noArea(c);
+    return c.json(await utilitiesOf(c, project.specId));
+  });
+  auth.post('/projects/:id/utilities', async (c) => {
+    const project = await withProject(c);
+    if (!project?.specId) return c.json({ error: { message: 'Plan the area first: the mains follow its roads.' } }, 400);
+    const body = z
+      .object({ networks: z.array(z.enum(UTILITY_NETWORKS)).min(1).optional(), brief: z.string().max(4000).optional(), rulesOnly: z.boolean().optional(), ground: z.enum(['auto', 'level']).optional() })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: { message: 'Say which networks to design.' } }, 400);
+    const result = await tool(c.get('account').orgId, 'design_utilities', { specId: project.specId, ...body.data });
+    if (!result.ok) return respond(c, result);
+    return c.json({ report: result.value, ...(await utilitiesOf(c, project.specId)) });
+  });
+  auth.post('/projects/:id/utilities/edit', async (c) => {
+    const project = await withProject(c);
+    if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
+    const body = (await c.req.json().catch(() => null)) as { edits?: unknown } | null;
+    const result = await tool(c.get('account').orgId, 'edit_utilities', { specId: project.specId, edits: body?.edits });
+    if (!result.ok) return respond(c, result);
+    return c.json({ report: result.value, ...(await utilitiesOf(c, project.specId)) });
   });
 
   // A BIM model of the plan, for Revit, ArchiCAD and other IFC tools.
@@ -1114,6 +1426,15 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     return respond(c, await tool(c.get('account').orgId, 'export_ifc', { specId: project.specId, ...(buildingId ? { buildingId } : {}) }));
   });
 
+  // F-231: the drawing set as one DWG and one DXF, for AutoCAD and similar programs.
+  auth.post('/projects/:id/cad', async (c) => {
+    const project = await withProject(c);
+    if (!project) return c.json({ error: { message: 'No such project.' } }, 404);
+    if (!project.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
+    if (await districtOnly(c.get('account').orgId, project.specId)) return noBuilding(c);
+    return respond(c, await tool(c.get('account').orgId, 'export_cad', { specId: project.specId }));
+  });
+
   // Marketing details and everything made from them.
   auth.get('/projects/:id/marketing', async (c) => {
     const { orgId } = c.get('account');
@@ -1124,29 +1445,13 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
       available: Boolean(deps.media),
       region: project.region,
       copy: await projects.marketing(orgId, project.id),
-      outputs: outputs.filter((output) => output.kind !== 'picture').map((output) => ({ id: output.id, kind: output.kind, format: output.format, createdAt: output.createdAt, url: deps.artifacts.signedUrl(output.relative).url })),
+      outputs: outputs.filter((output) => output.kind === 'video' || output.kind === 'marketing').map((output) => ({ id: output.id, kind: output.kind, format: output.format, createdAt: output.createdAt, url: deps.artifacts.signedUrl(output.relative).url })),
       pictures: latestPictures(outputs)
         .map((output) => {
           const [source, label] = splitPicture(output.format);
           return { id: output.id, source, label, createdAt: output.createdAt, url: deps.artifacts.signedUrl(output.relative).url };
         }),
     });
-  });
-
-  // Words from the business brief.
-  auth.post('/projects/:id/marketing/draft', async (c) => {
-    const { orgId } = c.get('account');
-    const project = await withProject(c);
-    if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
-    const current = await buildingOf(orgId, project.specId);
-    if (!current || current.spec.levels.some((level) => level.walls.length === 0)) return c.json({ error: { message: 'Draw the floor plan first.' } }, 400);
-    try {
-      const draft = await draftCopy(await llmFor(orgId), await projects.marketing(orgId, project.id), current.spec, compilePlan(current.spec), project.title);
-      return c.json({ draft });
-    } catch (error) {
-      const known = error instanceof SpecError;
-      return c.json({ error: { message: known ? error.message : 'The words could not be written.', ...(known && error.hint ? { hint: error.hint } : {}) } }, 502);
-    }
   });
 
   // Pictures: made by AI from the 3D model, or uploaded and used exactly as they are.
@@ -1172,33 +1477,6 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     return c.json({ ok: true });
   });
 
-  // F-180: a realistic picture of the view the user is looking at, in the walkthrough or the 3D tab.
-  // The image model changes materials and light only; the picture is kept with the project's pictures.
-  const RealLookSchema = z.object({ image: z.string().max(MAX_PICTURE_BYTES * 1.4), label: z.string().trim().min(1).max(80).default('this view'), outside: z.boolean().default(false) });
-  auth.post('/projects/:id/real-look', bodyLimit({ maxSize: MAX_PICTURE_BYTES * 1.5 }), async (c) => {
-    const { orgId } = c.get('account');
-    const project = await withProject(c);
-    if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
-    const parsed = RealLookSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success || !validLogo(parsed.data.image)) return c.json({ error: { message: 'The view could not be read. Try again.' } }, 400);
-    if (!canMakeImages(deps.llm)) return c.json({ error: { message: 'No image model is connected, so realistic pictures cannot be made.', hint: 'Set an image model for the AI provider, then restart the studio.' } }, 503);
-    if (!realLookLimit.take(orgId)) return c.json({ error: { message: "You have reached today's limit for realistic pictures. Please try again tomorrow." } }, 429);
-    const { image, label, outside } = parsed.data;
-    const style = ((await projects.marketing(orgId, project.id)) as { style?: 'modern' | 'warm' | 'luxury' | 'minimal' }).style;
-    let made: { bytes: Uint8Array; mime: 'image/png' | 'image/jpeg' };
-    const painter = await llmFor(orgId);
-    try {
-      if (!canMakeImages(painter)) throw new Error('No image model.');
-      made = await painter.image({ prompt: realLookPrompt(label, outside, style), sourceDataUrl: image });
-    } catch (error) {
-      realLookLimit.giveBack(orgId);
-      return c.json({ error: { message: error instanceof SpecError ? error.message : 'The image model could not make the picture.', hint: 'Try again shortly.' } }, 502);
-    }
-    const stored = deps.artifacts.put(orgId, project.specId, made.mime === 'image/png' ? 'picture.png' : 'picture.jpg', made.bytes, 7 * 24 * 3600);
-    await onOutput({ orgId, specId: project.specId, kind: 'picture', format: `ai|${label}`, relative: stored.relative });
-    return c.json({ dataUrl: `data:${made.mime};base64,${Buffer.from(made.bytes).toString('base64')}`, url: stored.url });
-  });
-
   auth.delete('/projects/:id/pictures/:pictureId', async (c) => {
     const { orgId } = c.get('account');
     const project = await withProject(c);
@@ -1213,7 +1491,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const parsed = MarketingSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: { message: `${parsed.error.issues[0]!.path.join('.')}: ${parsed.error.issues[0]!.message}` } }, 400);
     if (parsed.data.logoDataUrl && !validLogo(parsed.data.logoDataUrl)) return c.json({ error: { message: 'A logo must be a PNG or JPEG image.' } }, 400);
-    const kept = Object.fromEntries(Object.entries(parsed.data).filter(([, value]) => value !== '' && value !== undefined));
+    const kept = filled(parsed.data);
     await projects.setMarketing(c.get('account').orgId, project.id, kept);
     return c.json({ ok: true });
   });
@@ -1235,7 +1513,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   });
 
   // The hand editor. Every change goes through the same compiler and lint as everything else.
-  // F-155, F-173: the Parts tab: every part outer to inner, how each fits, and the outer area's plan and model.
+  // F-155, F-173: the Map tab: every part outer to inner, how each fits, and the outer area's plan and model.
   // The whole saved project as JSON, to keep or to open elsewhere: the spec and the furniture placed in it.
   auth.get('/projects/:id/spec', async (c) => {
     const { orgId } = c.get('account');
@@ -1386,7 +1664,11 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const { entries, issues } = integrate(stored.spec);
     const parts = { entries: entries.map(({ id, label, name, summary, depth }) => ({ id, label, name, summary, depth })), issues: issues.map(({ partId, message, hint }) => ({ partId, message, hint })) };
     // One 3D for the whole project, from the integrator, is on the 3D tab: this tab has the plan and numbers.
-    return c.json({ district: districtView(stored.spec), parts });
+    // F-259: which building the Plan and Services pages show.
+    // F-260: whether the area has buildings no one designed, and whether the AI has drawn how they look.
+    const real = (stored.spec.district?.context?.buildings.length ?? 0) > 0 || (stored.spec.district?.parcels.some((p) => p.massing && !p.buildingId) ?? false);
+    const streets = !real ? null : stored.spec.design?.parts.some((p) => p.kind === 'street' && p.code) ? 'drawn' : 'plain';
+    return c.json({ district: districtView(stored.spec), parts, main: stored.spec.buildings[0]?.buildingId ?? null, streets });
   });
 
   // F-170: an object asked for from the walkthrough's toolbox, at the spot the user stands.
@@ -1419,7 +1701,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     if (!project?.specId) return c.json({ levels: null });
     const current = await buildingOf(orgId, project.specId);
     if (!current) return c.json({ levels: null, districtOnly: Boolean((await specs.getProject(orgId, project.specId))?.spec.district) });
-    // F-175: whether there is also an outer area, which the Edit tab can switch to.
+    // F-175: whether there is also an outer area, which the Plan page can switch to.
     const hasArea = Boolean((await specs.getProject(orgId, project.specId))?.spec.district);
     if (current.spec.levels.some((level) => level.walls.length === 0)) return c.json({ levels: null, ...(hasArea ? { hasArea } : {}) });
     const references = (current.spec.metadata.references ?? []).map((r) => ({ url: deps.artifacts.signedUrl(r.src).url, levelId: r.levelId, box: r.box, outline: r.outline }));
@@ -1454,47 +1736,13 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   });
 
   // Models of anything the library lacks, such as a person, a pet or a train. Each organization sees its own.
-  auth.get('/objects', (c) => c.json({ objects: deps.artifacts.list(c.get('account').orgId, 'objects').map(objectEntry), canGenerate: Boolean(deps.modelGenerator) }));
+  auth.get('/objects', (c) => c.json({ objects: deps.artifacts.list(c.get('account').orgId, 'objects').map(objectEntry) }));
 
   auth.post('/objects', bodyLimit({ maxSize: MAX_OBJECT_BYTES, onError: (c) => c.json({ error: { message: 'That model is over 40 MB. Please choose a smaller one.' } }, 413) }), async (c) => {
     const bytes = new Uint8Array(await c.req.arrayBuffer());
     if (!isGlb(bytes)) return c.json({ error: { message: 'That is not a GLB model. Please choose a .glb file.' } }, 400);
     const stem = objectStem((c.req.query('name') ?? 'model').replace(/\.glb$/i, ''));
     return c.json({ object: objectEntry(deps.artifacts.putOwned(c.get('account').orgId, 'objects', `${stem}.glb`, bytes)) });
-  });
-
-  // AI models. The token ties a task to the organization that started it, so no one can collect another's model.
-  auth.post('/objects/generate', async (c) => {
-    if (!deps.modelGenerator) return c.json({ error: { message: 'AI models are not set up yet. Add the service key to the server.' } }, 503);
-    const orgId = c.get('account').orgId;
-    const body = z.object({ prompt: z.string().trim().min(3).max(MAX_MODEL_PROMPT_CHARS) }).safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: { message: `Please describe the object in 3 to ${MAX_MODEL_PROMPT_CHARS} characters.` } }, 400);
-    if (!modelLimit.take(orgId)) return c.json({ error: { message: 'You have reached today\'s limit for AI models. Please try again tomorrow.' } }, 429);
-    try {
-      const taskId = await deps.modelGenerator.start(body.data.prompt);
-      return c.json({ token: `${taskId}.${sign(`model|${orgId}|${taskId}|${objectStem(body.data.prompt)}`, deps.signingKey)}`, name: objectStem(body.data.prompt) });
-    } catch (error) {
-      modelLimit.giveBack(orgId);
-      return c.json({ error: { message: error instanceof Error ? error.message : 'The AI model could not be started.' } }, 502);
-    }
-  });
-
-  auth.get('/objects/generate/status', async (c) => {
-    if (!deps.modelGenerator) return c.json({ error: { message: 'AI models are not set up yet.' } }, 503);
-    const orgId = c.get('account').orgId;
-    const name = c.req.query('name') ?? '';
-    const [taskId, signature] = (c.req.query('token') ?? '').split(/\.(?=[^.]+$)/);
-    if (!taskId || !signature || !verify(`model|${orgId}|${taskId}|${name}`, signature, deps.signingKey)) return c.json({ error: { message: 'That model belongs to another account.' } }, 404);
-    try {
-      const task = await deps.modelGenerator.check(taskId);
-      if (task.status === 'running') return c.json({ status: 'running', progress: task.progress });
-      if (task.status === 'failed') return c.json({ status: 'failed', message: task.message });
-      const bytes = await deps.modelGenerator.download(task.glbUrl);
-      if (!isGlb(bytes)) return c.json({ status: 'failed', message: 'The service sent back something that is not a model.' });
-      return c.json({ status: 'done', object: objectEntry(deps.artifacts.putOwned(orgId, 'objects', `${name}.glb`, bytes)) });
-    } catch (error) {
-      return c.json({ error: { message: error instanceof Error ? error.message : 'The AI model could not be checked.' } }, 502);
-    }
   });
 
   auth.get('/objects/:file', (c) => {
@@ -1702,19 +1950,6 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     });
   };
 
-  // F-183: the endless world is plain files, three.js from a CDN, under /world/.
-  let worldPolicy: string | null = null;
-  const serveWorld = async (c: Context, relative: string) => {
-    if (!deps.worldDir) return c.text('The world is not installed on this server.', 404);
-    if (!worldPolicy) {
-      const page = await readFile(join(deps.worldDir, 'index.html'), 'utf8').catch(() => '');
-      const inline = [...page.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => createHash('sha256').update(m[1]!).digest('base64'));
-      worldPolicy = worldCsp(inline);
-    }
-    return serveBuilt(c, deps.worldDir, relative || '/index.html', worldPolicy, '/world/no-immutable/', 'The world is missing its files.');
-  };
-  app.get('/world', (c) => c.redirect('/world/'));
-  app.get('/world/*', (c) => serveWorld(c, c.req.path.slice('/world'.length)));
   // The furniture library's models, which projects name as /items/<name>/model.glb.
   const libraryDir = deps.libraryDir ?? LIBRARY_DIR;
   app.get('/items/:name/:file', async (c) => {

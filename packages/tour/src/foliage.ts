@@ -217,6 +217,9 @@ export function instanceScale(mesh: THREE.InstancedMesh): number {
   return count > 0 ? sum / count : 1;
 }
 
+/** The least a crown measures through its thinnest side, in metres. */
+const SMALLEST_CROWN = 0.25;
+
 /**
  * Give a crown its leaves: the cards are added inside it, drawn with it and moved with it, and the
  * ball is darkened into the shade between them. Returns the leaves, or null for a crown already done.
@@ -227,6 +230,10 @@ export function leafy(crown: THREE.Mesh, seed = 5): THREE.Mesh | null {
   const many = crown as THREE.InstancedMesh;
   const world = new THREE.Vector3().setFromMatrixScale(crown.matrixWorld);
   const scale = (many.isInstancedMesh ? instanceScale(many) : 1) * ((world.x + world.y + world.z) / 3);
+  // A blade or a single leaf is not a crown: a pot plant's nine thin blades once came out as nine trees.
+  if (!crown.geometry.boundingBox) crown.geometry.computeBoundingBox();
+  const size = crown.geometry.boundingBox!.getSize(new THREE.Vector3());
+  if (Math.min(size.x, size.y, size.z) * scale < SMALLEST_CROWN) return null;
   const geometry = leafCards(crown.geometry, Math.max(scale, 1e-3), seed);
   const source = crown.material as THREE.MeshStandardMaterial;
   const material = leafMaterial(source.color ?? new THREE.Color(0x4f6f32));
@@ -242,6 +249,11 @@ export function leafy(crown: THREE.Mesh, seed = 5): THREE.Mesh | null {
     shrunk.computeBoundingBox();
     const middle = shrunk.boundingBox!.getCenter(new THREE.Vector3());
     shrunk.translate(-middle.x, -middle.y, -middle.z).scale(0.86, 0.86, 0.86).translate(middle.x, middle.y, middle.z);
+    // F-260: and every bough of a crown shrinks into itself, or its bare balls would show between the leaves.
+    const p = shrunk.getAttribute('position') as THREE.BufferAttribute;
+    const n = shrunk.getAttribute('normal') as THREE.BufferAttribute | undefined;
+    const least = Math.min(size.x, size.y, size.z);
+    if (n) for (let i = 0; i < p.count; i++) p.setXYZ(i, p.getX(i) - n.getX(i) * least * 0.09, p.getY(i) - n.getY(i) * least * 0.09, p.getZ(i) - n.getZ(i) * least * 0.09);
     crown.geometry = shrunk;
   } else leaves = new THREE.Mesh(geometry, material);
   leaves.name = `${crown.name || 'crown'}:leaves`;

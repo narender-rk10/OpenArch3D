@@ -185,9 +185,6 @@ export const levelTitle = (level: Level): string => (level.repeat ? `${level.nam
 /** How many storeys a level stands for. */
 export const storeyCount = (level: Level): number => (level.repeat ? level.repeat.to - level.repeat.from + 1 : 1);
 
-/** The id of one storey: the level id, with the storey number added for a copy. */
-export const storeyId = (level: Level, index: number): string => (level.repeat ? `${level.levelId}@${index}` : level.levelId);
-
 /**
  * Every storey bottom to top, with repeated levels written out. Copies share the level object.
  * @deterministic

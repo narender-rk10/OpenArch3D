@@ -1,7 +1,15 @@
+/** F-209: one part of a project, by catalogue type (see catalog.ts). */
+export interface ProjectPart {
+  type: string;
+  name?: string;
+  count: number;
+}
+
 export interface Project {
   id: string;
   title: string;
   region: string;
+  types?: ProjectPart[];
   specId: string | null;
   updatedAt: string;
 }
@@ -91,7 +99,7 @@ export const TOOL_LABELS: Record<string, string> = {
   furnish_room: 'Placing furniture',
   export_pdf: 'Preparing the PDF',
   create_tour: 'Creating the walkthrough',
-  walkthrough_view: 'Showing it in the walkthrough',
+  walkthrough_view: 'Showing it',
   ai_model: 'Choosing the AI model',
   queue_render: 'Requesting a render',
   get_render: 'Checking on a job',
@@ -100,14 +108,21 @@ export const TOOL_LABELS: Record<string, string> = {
   create_pictures: 'Making realistic pictures',
   get_spec: 'Reading the current plan',
   update_spec: 'Updating the plan',
-  edit_district: 'Planning the district',
+  edit_district: 'Drawing the map',
+  add_building: 'Adding the building',
   make_object: 'Designing the object',
   write_scene: 'Writing the scene in 3D',
   run_plan: 'Starting the build, part by part',
   redo_part: 'Making that part again',
   plan_options: 'Laying out other options',
   export_ifc: 'Preparing the BIM model',
+  export_cad: 'Preparing the CAD drawings',
   design_services: 'Designing the wiring and plumbing',
   edit_services: 'Changing the wiring and plumbing',
   get_services: 'Reading the wiring and plumbing',
+  engineering_report: 'Working out the engineering',
+  design_utilities: 'Planning the utilities',
+  edit_utilities: 'Changing the utilities',
+  make_photos: 'Starting the photo-real pictures',
+  selling_details: 'Keeping the selling details',
 };

@@ -1,10 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { checkDistrict, innerParts, outerChain, partTree, polygonWithin, validateSpec, type ProjectSpec } from '@openarch3d/spec';
+import { checkDistrict, partTree, polygonWithin, validateSpec, type Part, type PartTree, type ProjectSpec } from '@openarch3d/spec';
 import { describeParts, findSpot, integrate, settle } from '../src/index.js';
 
 const example = (name: string): ProjectSpec => JSON.parse(readFileSync(join(__dirname, `../../../examples/${name}/spec.json`), 'utf8'));
+
+/** Every part inside this one, at any depth. */
+const innerParts = (tree: PartTree, id: string): Part[] => tree.parts[id]!.parts.flatMap((inner) => [tree.parts[inner]!, ...innerParts(tree, inner)]);
+/** A part and every part it is inside, outermost first. */
+const outerChain = (tree: PartTree, id: string): Part[] => {
+  const part = tree.parts[id]!;
+  return part.outer ? [...outerChain(tree, part.outer), part] : [part];
+};
 
 /** The township with the two-bedroom home added to it, on no plot, as after designing a home in a mapped place. */
 function homeInTownship(): ProjectSpec {

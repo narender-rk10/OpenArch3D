@@ -4,27 +4,47 @@
  * tell becomes at most three questions. With no model, the same answer comes from the words alone.
  */
 import { z } from 'zod';
+import { ROUTE_SYSTEM } from './prompts.js';
 
 export const SCOPES = ['room', 'flat', 'house', 'building', 'township', 'city'] as const;
 export const ScopeSchema = z.enum(SCOPES);
 export type Scope = z.infer<typeof ScopeSchema>;
 
-export const OUTPUTS = ['plan', '3d', 'tour', 'video', 'marketing', 'electrical', 'plumbing'] as const;
-/** What a build makes when nobody says: wiring and plumbing are sub-projects, made only when asked for. */
+export const OUTPUTS = ['plan', '3d', 'tour', 'video', 'marketing', 'electrical', 'plumbing', 'utilities'] as const;
+/** What a build makes when nobody says: wiring, plumbing and an area's utilities are sub-projects, made only when asked for. */
 export const DEFAULT_OUTPUTS: readonly Output[] = ['plan', '3d', 'tour', 'video', 'marketing'];
 export const OutputSchema = z.enum(OUTPUTS);
 export type Output = z.infer<typeof OutputSchema>;
 
 const SERVICE_WORDS: [Output, RegExp][] = [
-  ['electrical', /(wiring|wires|electrical|electricals|electric points|switch ?boards?|sockets|MEP|DB board|distribution board)/i],
-  ['plumbing', /(plumbing|pipes|pipelines?|drainage|sanitary|water supply|MEP)/i],
+  ['electrical', /\b(wiring|wires|electrical|electricals|electric points|switch ?boards?|sockets|MEP|DB board|distribution board)\b/i],
+  ['plumbing', /\b(plumbing|pipes|pipelines?|drainage|sanitary|water supply|MEP)\b/i],
+  // F-200: an area's networks under its roads.
+  ['utilities', /\b(utilit|infrastructure|sewers?|sewage|sewerage|storm ?water|drainage|water supply|street ?lights?|power supply|electricity|substations?|gas pipeline|piped gas|MEP)/i],
 ];
-/** Wiring and plumbing the words ask for. @deterministic */
+/** Wiring, plumbing and utilities the words ask for. @deterministic */
 export const servicesAsked = (brief: string): Output[] => SERVICE_WORDS.filter(([, words]) => words.test(brief)).map(([output]) => output);
+
+/**
+ * F-206: words that ask for rooms furnished richly rather than from the catalogue. F-258: a home, a room or a
+ * building always is: its rooms are designed for its own brief unless the person asks for catalogue furniture.
+ * F-261: so are the buildings of a township that are walked into.
+ * @deterministic
+ */
+export const lookAsked = (brief: string, scope?: Scope): 'standard' | 'rich' => ((scope && scope !== 'city') || /\b(luxur\w*|rich|premium|high[- ]end|lavish|opulent|designer interiors?|fully furnished|bespoke)\b/i.test(brief) ? 'rich' : 'standard');
 
 /** Scopes built from a room program by the plan solver; the rest are areas built by the district planner. */
 export const BUILDING_SCOPES: readonly Scope[] = ['room', 'flat', 'house', 'building'];
 export const isAreaScope = (scope: Scope) => !BUILDING_SCOPES.includes(scope);
+
+/** The most separate things one area is asked to have. */
+export const MOST_FEATURES = 6;
+
+export const PICTURE_KINDS = ['building', 'street', 'park', 'ride', 'room', 'plan', 'other'] as const;
+export type PictureKind = (typeof PICTURE_KINDS)[number];
+
+/** The pictures that show one of these; all of them when nobody has said what they show. @deterministic */
+export const picturesOf = (images: readonly string[], shows: readonly PictureKind[] | undefined, kinds: readonly PictureKind[]): string[] => (shows?.length ? images.filter((_, i) => kinds.includes(shows[i] ?? 'other')) : [...images]);
 
 export const RouteSchema = z.object({
   scope: ScopeSchema,
@@ -36,13 +56,20 @@ export const RouteSchema = z.object({
   style: z.string().max(400).default(''),
   /** For an area: how many of its buildings are designed in full, inside and out. The rest are outside only. */
   fullDesign: z.number().int().min(0).max(50).default(0),
+  /** F-261: which of them, as the plots are called: "villa", "clubhouse". The largest when it names none. */
+  inside: z.array(z.string().max(60)).max(6).default([]),
+  /** F-206: catalogue furniture, or every room furnished richly in code. */
+  look: z.enum(['standard', 'rich']).default('standard'),
   /** At most three questions, only for what cannot be assumed. */
   questions: z.array(z.string().max(200)).max(3).default([]),
   assumptions: z.array(z.string().max(200)).max(10).default([]),
-  /** A real place the brief names, to import from the map: its centre, and how far across to take, in metres. */
-  place: z
-    .object({ name: z.string().min(1).max(80), lat: z.number().min(-85).max(85), lng: z.number().min(-180).max(180), size: z.number().min(300).max(6000) })
-    .optional(),
+  /** F-261: what each attached picture shows, in order, so a building's front guides the buildings and a room the rooms. */
+  shows: z.array(z.enum(PICTURE_KINDS)).max(8).default([]),
+  /** F-261: things an area must have that are neither roads nor buildings: rides, fountains, statues, stalls. */
+  features: z
+    .array(z.object({ name: z.string().min(1).max(60), what: z.string().max(400).default(''), size: z.number().min(2).max(40).default(12) }))
+    .max(MOST_FEATURES)
+    .default([]),
 });
 export type Route = z.infer<typeof RouteSchema>;
 
@@ -54,6 +81,8 @@ export interface RouteInput {
   outputs?: Output[] | undefined;
   /** Reference pictures, as data URLs. */
   images?: readonly string[] | undefined;
+  /** F-206: the look the user picked; otherwise read from the words. */
+  look?: 'standard' | 'rich' | undefined;
   /** A starter board's words, when one was chosen. */
   board?: string | undefined;
 }
@@ -92,24 +121,17 @@ export function routeFromWords(input: RouteInput): Route {
     outputs: input.outputs?.length ? input.outputs : [...DEFAULT_OUTPUTS, ...servicesAsked(input.brief)],
     style: (input.board ?? '').slice(0, 400),
     fullDesign: isAreaScope(scope) ? (scope === 'city' ? 3 : 1) : 0,
+    look: input.look ?? (input.images?.length ? 'rich' : lookAsked(input.brief, scope)),
+    features: [],
+    shows: [],
+    inside: [],
     questions: [],
     assumptions: input.scope ? [] : [`read the brief as a ${scope}`],
   };
 }
 
-const ROUTE_SYSTEM = `You are the router of an architecture studio. A user describes anything from one room to a whole city, in words and sometimes pictures. Decide:
-- scope: room, flat, house, building (several floors or flats), township (plots, streets, a campus or gated community) or city.
-- title: a short project name.
-- structureBrief: the brief restated for the plan solver. For room/flat/house/building: the rooms, their sizes if given, floors, site size if given. For township/city: area size, districts, share of open space, roads, building types and heights. Never invent numbers the user gave differently.
-- style: one or two sentences on the look: materials, colours, era, mood, from the words and the pictures.
-- fullDesign: for township or city, how many buildings to design in full inside and out (0-50, default 1 for a township, 3 for a city); 0 otherwise.
-- outputs: plan, 3d, tour, video and marketing unless the user narrows them; add electrical and plumbing only when the brief asks for wiring, plumbing or MEP.
-- questions: at most 3, only for things that change the design and cannot be assumed. Prefer assumptions.
-- assumptions: what you assumed.
-- place: only when the brief names a real place to build on or around (a station, a neighbourhood, a town), for a township or city: its name, the latitude and longitude of its centre in decimal degrees, and how many metres across to take (1000 to 2000 for a station area or neighbourhood, up to 6000 for a town). Leave it out for an invented place.`;
-
 /** Route a brief with a model; the user's own choices of scope and outputs always win. */
-export async function routeBrief(input: RouteInput, ask?: AskJson): Promise<Route> {
+export async function routeBrief(input: RouteInput, ask?: AskJson, system: string = ROUTE_SYSTEM): Promise<Route> {
   const floor = routeFromWords(input);
   if (!ask) return floor;
   const user = [
@@ -122,7 +144,7 @@ export async function routeBrief(input: RouteInput, ask?: AskJson): Promise<Rout
     .join('\n');
   let answer: Route;
   try {
-    answer = await ask(RouteSchema, { system: ROUTE_SYSTEM, user, ...(input.images?.length ? { images: input.images.slice(0, 4) } : {}), maxTokens: 3000 });
+    answer = await ask(RouteSchema, { system, user, ...(input.images?.length ? { images: input.images.slice(0, 8) } : {}), maxTokens: 3000 });
   } catch {
     return { ...floor, assumptions: [...floor.assumptions, 'the model could not read the brief, so it was read from its words'] };
   }
@@ -132,6 +154,9 @@ export async function routeBrief(input: RouteInput, ask?: AskJson): Promise<Rout
     scope,
     outputs: input.outputs?.length ? input.outputs : [...new Set([...answer.outputs, ...servicesAsked(input.brief)])],
     fullDesign: isAreaScope(scope) ? answer.fullDesign || floor.fullDesign : 0,
+    features: isAreaScope(scope) ? answer.features : [],
+    // Pictures of a real room are asked to be matched, so each room is furnished in detail from them.
+    look: input.look ?? (answer.look === 'rich' || lookAsked(input.brief, scope) === 'rich' || input.images?.length ? 'rich' : 'standard'),
     style: [answer.style, input.board].filter(Boolean).join(' ').slice(0, 400),
   };
 }

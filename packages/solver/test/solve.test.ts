@@ -246,3 +246,13 @@ describe('F-017 solveLayout', () => {
     expect(performance.now() - started).toBeLessThan(5000);
   });
 });
+
+describe('F-261: a room called entry', () => {
+  it('has a door of its own beside the front door', () => {
+    const solved = solveLayout(brief([room('entry', 'entry', { targetArea: 8 }), room('living', 'living', { targetArea: 26 }), room('kitchen', 'kitchen', { targetArea: 11 }), room('bed', 'bedroom', { targetArea: 14 }), room('bath', 'bathroom', { targetArea: 5 })]), { seed: 1 });
+    expect(solved.score).toBeLessThan(Infinity);
+    const ids = solved.spec.levels.flatMap((l) => l.openings.map((o) => o.openingId));
+    expect(ids).toContain('door-entry');
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});

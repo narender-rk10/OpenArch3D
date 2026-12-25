@@ -1,27 +1,35 @@
 import { gltfNameOf } from './names.js';
 import * as THREE from 'three';
-import { addRealism, MOODS, type Mood, type ScanTextures, type Realism } from './realism.js';
+import { addRealism, clock, DAY, DAY_TIMES, hourOf, isDark, MOODS, partOfDay, type Mood, type ScanTextures, type Realism } from './realism.js';
 import { takePhoto, type PhotoOptions } from './photo.js';
+import { createServicesLook, type ServicesLook } from './services-look.js';
 import { createSoundscape, floorSound, type Hum, type Soundscape } from './sound.js';
 import { createCityLife, type CityLife } from './city.js';
-import { listen, parseVoice, type VoiceCommand, type VoiceRoom } from './voice.js';
+import { parseVoice, type VoiceCommand, type VoiceRoom } from './voice.js';
 import { homeFacts, mailOf, PASSAGE_TYPES, sellingPoint, showingPlan, sizeLine, telOf, areaOf } from './listing.js';
 import { createMusic } from './music.js';
 import { createStyler, STYLES, type InteriorStyle } from './styles.js';
 export type { InteriorStyle } from './styles.js';
 import { pointInPolygon } from '@openarch3d/compiler-2d';
-import { buildServices, type ServicesObject } from '@openarch3d/services/three';
+import { buildServices, plainWiring, servicesChoices, servicesInRoom, servicesLegend, type ServicesObject, type ServicesShow } from '@openarch3d/services/three';
+import { buildUtilities, utilitiesChoices, utilitiesLegend, type UtilitiesObject } from '@openarch3d/services/city-three';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { runSceneCode, type SceneBuild, type SceneRun } from './scene-code/run.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import type { JsonPatchOp, Point } from '@openarch3d/spec';
+import type { JsonPatchOp, Point, UtilityNetwork } from '@openarch3d/spec';
 import {
   CROUCH_EYE_HEIGHT,
   defaultStops,
   DoorSet,
+  clearSpot,
+  doorAgainst,
   doorInFocus,
+  furnitureInTheWay,
   EYE_HEIGHT,
   guidedPath,
   groundLevel,
@@ -31,6 +39,7 @@ import {
   reachableRooms,
   roomAt,
   stairLanding,
+  walkStairs,
   sampleSpline,
   NORMAL_SPEED,
   SPEEDS,
@@ -51,7 +60,7 @@ export * from './core.js';
  * `photo` comes with `{ blob, label }` when a photo taken from the toolbox is ready, and
  * `make-object` with `{ description, image?, at }` when the user asks for an object where they stand.
  */
-export type TourEvent = 'ready' | 'progress' | 'error' | 'photo' | 'make-object' | 'real-look' | 'pick' | 'voice-wanted';
+export type TourEvent = 'ready' | 'progress' | 'error' | 'photo' | 'make-object' | 'pick' | 'voice-wanted';
 
 /**
  * F-184: what a click in the walkthrough found, for the page round it: where, in district metres, how
@@ -88,12 +97,9 @@ export interface TourOptions {
   /** Photo-scanned surfaces, and a captured sky to light the scene. */
   scans?: ScanTextures;
   skyUrl?: string;
+  /** F-257: the photographed garden a home on its own looks out on. */
+  viewUrl?: string;
   headBob?: boolean;
-  /**
-   * F-180: a page round the walkthrough can turn a view into a realistic picture. The toolbox then has
-   * Real look, which sends `real-look` with `{ image, label, outside }`; the answer comes to `showRealLook`.
-   */
-  realLook?: boolean;
   onSpecPatch?: (op: JsonPatchOp) => void;
   /** For making videos and pictures: no HUD and no labels, and frames advance only when asked. */
   capture?: boolean;
@@ -113,6 +119,10 @@ export interface TourOptions {
   fullLook?: boolean;
   /** F-190: open on the welcome screen when `TourData.listing` is set, as a link sent to a buyer does. */
   welcome?: boolean;
+  /** F-262: open on the home's services, as the Services page's model shows them. */
+  services?: 'electrical' | 'plumbing' | 'both' | 'first';
+  /** The page round the walkthrough is dark: the services' plain background follows it. */
+  dark?: boolean;
   /** F-191: a buyer's view: everything to look round with, nothing that changes the design. */
   viewOnly?: boolean;
 }
@@ -131,6 +141,8 @@ export interface TourCapture {
   room(roomId: string): void;
   /** The level from above with its ceiling off, like a doll's house. */
   aerial(levelId: string): void;
+  /** F-260: from one point to another, each metres east, north and up in the plan: a street, or a neighbourhood from its rooftops. */
+  from(eye: [number, number, number], target: [number, number, number]): void;
   /**
    * One frame of a moving shot for an advert: a slow push across a room, or a slow turn around a level
    * seen from above. `t` runs from 0 to 1 across the shot, and `dt` moves fans and dust.
@@ -169,6 +181,10 @@ export interface TourState {
   drawn: { calls: number; triangles: number };
   /** The weather and time of day it is drawn in. */
   mood: string;
+  /** F-253: the hour chosen on the slider, if one was. */
+  hour: number | null;
+  /** F-255: the height the walker stands at, m: between two floors while on a stair. */
+  feet: number;
   /** F-190: on foot, flying or from above; everything plain white, like an architect's model; a showing under way. */
   view: TourView;
   clay: boolean;
@@ -216,16 +232,14 @@ export interface Tour {
   photo(opts?: PhotoOptions): Promise<Blob>;
   /** Take a photo as the toolbox's Photo button does: with progress, a preview, and the `photo` event. */
   shootPhoto(): Promise<void>;
-  /** F-180: send this view for a realistic picture, as the toolbox's Real look does. */
-  realLook(): void;
-  /** F-180: show the realistic picture made, or why it was not. */
-  showRealLook(result: { dataUrl?: string; error?: string }): void;
   /** F-190: walk, fly, or look down on a level with its roof off. Returns the reply shown. */
   setView(view: TourView): string;
   /** F-190: everything plain white like an architect's model, or back to its materials. */
   setClay(on: boolean): string;
   /** F-190: the same home in another interior style; `designed` gives it back as planned. */
   setStyle(style: InteriorStyle): string;
+  /** F-262: the home's services inside its see-through walls, or the finished home again. Returns the reply shown. */
+  showServices(show: 'none' | 'electrical' | 'plumbing' | 'both'): string;
   /** F-190: a showing for a buyer: up to the door, through every room with its size, and up above the home. */
   startShowing(): string;
   stopShowing(): void;
@@ -268,7 +282,7 @@ const HUD_CSS = `
 .tour-cross{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fffc;box-shadow:0 0 2px #000}
 .tour-prompt{position:absolute;left:50%;top:58%;transform:translateX(-50%);padding:6px 12px;background:#000a;border-radius:6px;display:none}
 .tour-room{position:absolute;left:16px;top:16px;padding:6px 12px;background:#000a;border-radius:6px}
-.tour-help{position:absolute;right:16px;top:16px;padding:6px 12px;background:#000a;border-radius:6px;max-width:320px}
+.tour-help{position:absolute;left:16px;bottom:16px;padding:6px 12px;background:#000a;border-radius:6px;max-width:360px;transition:opacity .6s}.tour-help.tour-help-gone{opacity:0;pointer-events:none}
 .tour-sheet{position:absolute;left:0;right:0;bottom:0;padding:12px 16px;background:#101418ee;display:none;pointer-events:auto;max-height:45%;overflow:auto}
 .tour-sheet h2{font-size:14px;margin:6px 0}
 .tour-swatches{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px}
@@ -276,8 +290,28 @@ const HUD_CSS = `
 .tour-swatch[aria-pressed=true]{border-color:#fff;outline:2px solid #4af}
 .tour-stick{position:absolute;left:24px;bottom:24px;width:110px;height:110px;border-radius:50%;background:#fff2;display:none;pointer-events:auto;touch-action:none}
 .tour-stick-knob{position:absolute;left:35px;top:35px;width:40px;height:40px;border-radius:50%;background:#fff8}
-.tour-tools{position:absolute;right:16px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:6px;pointer-events:auto}
-.tour-tool{min-width:112px;min-height:38px;padding:4px 12px;background:#000a;color:#fff;border:1px solid #fff6;border-radius:8px;font:14px system-ui,sans-serif;text-align:left;cursor:pointer}
+.tour-menu{position:absolute;right:16px;top:12px;min-height:40px;padding:4px 16px;background:#000a;color:#fff;border:1px solid #fff6;border-radius:10px;font:14px system-ui,sans-serif;cursor:pointer;pointer-events:auto}
+.tour-menu:hover,.tour-menu[aria-expanded=true]{background:#000d;border-color:#fff}
+.tour-drive{position:absolute;right:16px;bottom:16px;pointer-events:auto}
+.tour-legend{position:absolute;left:16px;top:56px;width:max-content;max-width:min(260px,60vw);max-height:calc(100% - 210px);overflow-y:auto;padding:8px 10px;background:#101418e0;border-radius:10px;display:none;pointer-events:auto;color:#fff;font:12px/1.3 system-ui,sans-serif}
+.tour-legend ul{list-style:none;margin:4px 0;padding:0;display:grid;gap:2px}
+.tour-legend li{display:flex;align-items:center;gap:8px}
+.tour-key-swatch{flex:none;display:inline-block;width:18px;height:5px;border-radius:3px;box-shadow:0 0 0 1px #fff5}
+.tour-legend small{display:block;opacity:.75;font-size:11px}
+.tour-legend button{margin-top:6px;min-height:28px;padding:2px 10px;border:1px solid #fff6;border-radius:8px;background:transparent;color:#fff;cursor:pointer;font:12px system-ui,sans-serif}
+@media (max-width:700px){.tour-hud .tour-views{top:56px;left:12px;right:12px;transform:none;max-width:none;flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;scrollbar-width:none}.tour-hud .tour-views button{flex:none}.tour-hud .tour-tools{top:110px;max-height:calc(100% - 270px)}.tour-hud .tour-legend{top:auto;bottom:150px;left:12px;max-width:calc(100vw - 116px);max-height:34vh}}
+.tour-time{position:absolute;left:16px;bottom:16px;width:min(300px,calc(100vw - 24px));box-sizing:border-box;padding:8px 12px 6px;background:#101418e0;border-radius:10px;pointer-events:auto}
+.tour-time[hidden]{display:none}
+.tour-time label{display:flex;justify-content:space-between;gap:12px}
+.tour-time input{display:block;width:100%;height:32px;margin:0;accent-color:#e8b04a;cursor:pointer}
+.tour-time div{display:flex;justify-content:space-between}
+.tour-time button{min-height:36px;padding:4px 6px;border:0;border-radius:7px;background:transparent;color:#fff;font:13px system-ui,sans-serif;cursor:pointer}
+.tour-time button:hover{background:#fff2}
+.tour-time button[aria-pressed=true]{background:#fff;color:#101418}
+.tour-time:not([hidden])~.tour-help{bottom:132px}
+.tour-touch .tour-time{top:110px;bottom:auto;left:12px}
+.tour-tools{position:absolute;right:16px;top:64px;max-height:calc(100% - 80px);display:flex;flex-direction:column;justify-content:flex-start;gap:6px;overflow-y:auto;scrollbar-width:thin;pointer-events:auto}
+.tour-tool{flex:none;min-width:112px;min-height:34px;padding:4px 12px;background:#000a;color:#fff;border:1px solid #fff6;border-radius:8px;font:14px system-ui,sans-serif;text-align:left;cursor:pointer}
 .tour-tool:hover{background:#000d;border-color:#fff}
 .tour-tool kbd{float:right;margin-left:10px;opacity:.7;font:12px system-ui,sans-serif}
 .tour-tool-note{margin-left:6px;opacity:.85;font:12px system-ui,sans-serif}
@@ -285,20 +319,22 @@ const HUD_CSS = `
 .tour-lift{position:absolute;left:50%;bottom:90px;transform:translateX(-50%);display:none;flex-wrap:wrap;justify-content:center;gap:6px;max-width:min(560px,92vw);padding:10px;background:#101418e6;border-radius:10px;pointer-events:auto;font:14px system-ui,sans-serif;color:#fff}
 .tour-lift button{min-width:44px;min-height:38px;border-radius:8px;border:1px solid #fff6;background:#000a;color:#fff;font:14px system-ui,sans-serif;cursor:pointer}
 .tour-lift button[aria-current]{background:#e8b04a;color:#101418}
-.tour-object{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(440px,90vw);padding:14px;background:#101418f2;border-radius:10px;display:none;flex-direction:column;gap:8px;pointer-events:auto;color:#fff;font:14px system-ui,sans-serif}
-.tour-object textarea{min-height:60px;border-radius:6px;padding:6px;font:14px system-ui,sans-serif}
-.tour-object button{min-height:36px;border-radius:8px;border:1px solid #fff6;background:#000a;color:#fff;cursor:pointer}
 .tour-photo{position:absolute;inset:0;margin:auto;width:min(720px,92vw);height:fit-content;padding:14px;background:#101418f2;border-radius:10px;display:none;pointer-events:auto}
 .tour-photo img{display:block;width:100%;border-radius:6px;margin-bottom:10px}
 .tour-photo p{margin:0 0 10px}
 .tour-photo a,.tour-photo button{display:inline-block;margin-right:8px;padding:8px 14px;border-radius:8px;border:1px solid #fff6;background:#fff1;color:#fff;font:14px system-ui,sans-serif;text-decoration:none;cursor:pointer}
 .tour-voice{position:absolute;left:50%;top:64px;transform:translateX(-50%);max-width:min(560px,80vw);padding:8px 14px;background:#101418e6;border-radius:8px;display:none;text-align:center}
 .tour-button{position:absolute;right:24px;min-width:64px;min-height:44px;background:#000a;color:#fff;border:1px solid #fff6;border-radius:8px;display:none;pointer-events:auto;font:14px system-ui,sans-serif}
-@media (max-width:700px){.tour-help{left:16px;right:16px;top:60px;max-width:none}}
+@media (max-width:700px){.tour-help{left:16px;right:16px;top:110px;bottom:auto;max-width:none}}
 .tour-views{position:absolute;left:50%;top:12px;transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:4px;padding:4px;background:#000a;border-radius:10px;pointer-events:auto;max-width:calc(100vw - 32px)}
 .tour-views button{min-height:36px;padding:4px 12px;border:0;border-radius:7px;background:transparent;color:#fff;font:14px system-ui,sans-serif;cursor:pointer}
 .tour-views button:hover{background:#fff2}
 .tour-views button[aria-pressed=true]{background:#fff;color:#101418}
+.tour-hud .tour-switch{top:66px;display:none;flex-wrap:nowrap;justify-content:flex-start;max-width:calc(100vw - 580px);overflow-x:auto;scrollbar-width:none}
+.tour-switch button{flex:none;min-height:40px}
+@media (max-width:1000px){.tour-hud .tour-switch{left:300px;right:12px;width:max-content;max-width:calc(100vw - 312px);transform:none}}
+@media (max-width:700px){.tour-hud .tour-switch{top:108px;left:12px;max-width:calc(100vw - 24px)}}
+.tour-plain .tour-finish,.tour-plain .tour-time{display:none!important}
 .tour-views .tour-start{background:#e8b04a;color:#101418;font-weight:600}
 .tour-floors{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);display:none;gap:6px;padding:6px;background:#000a;border-radius:10px;pointer-events:auto;max-width:calc(100vw - 32px);overflow-x:auto}
 .tour-floors button{flex:none;white-space:nowrap;min-width:40px;min-height:36px;padding:4px 12px;border:1px solid #fff6;border-radius:7px;background:transparent;color:#fff;font:14px system-ui,sans-serif;cursor:pointer}
@@ -311,7 +347,7 @@ const HUD_CSS = `
 .tour-showbar{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);display:none;gap:8px;pointer-events:auto}
 .tour-showbar button{min-height:38px;padding:4px 14px;border:1px solid #fff6;border-radius:8px;background:#000a;color:#fff;font:14px system-ui,sans-serif;cursor:pointer}
 .tour-fade{position:absolute;inset:0;background:#000;opacity:0;transition:opacity .9s ease-out}
-.tour-showing .tour-tools,.tour-showing .tour-views,.tour-showing .tour-button,.tour-showing .tour-stick,.tour-showing .tour-help,.tour-showing .tour-cross,.tour-showing .tour-prompt,.tour-showing .tour-room,.tour-showing .tour-floors,.tour-showing .tour-contact{display:none!important}
+.tour-showing .tour-tools,.tour-showing .tour-views,.tour-showing .tour-time,.tour-showing .tour-button,.tour-showing .tour-stick,.tour-showing .tour-help,.tour-showing .tour-cross,.tour-showing .tour-prompt,.tour-showing .tour-room,.tour-showing .tour-floors,.tour-showing .tour-contact{display:none!important}
 .tour-showing .tour-showbar{display:flex}
 .tour-welcoming>*:not(.tour-welcome):not(style):not(.tour-fade){display:none!important}
 .tour-welcome{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;background:linear-gradient(180deg,#0000 30%,#0009);pointer-events:auto}
@@ -397,7 +433,12 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   let dimsVisible = false;
   /** F-199: the wiring and plumbing seen through the walls, and which of them is shown. */
   let servicesView: ServicesObject | null = null;
-  let servicesShown: 'none' | 'electrical' | 'plumbing' | 'both' = 'none';
+  let servicesShown: ServicesShow = 'none';
+  /** F-263: furniture a walker passes through, since it would shut a room off. */
+  let passed: ReturnType<typeof furnitureInTheWay> = new Set();
+  /** F-200: the area's mains under the roads, and which of them are shown. */
+  let utilitiesView: UtilitiesObject | null = null;
+  let utilitiesShown: 'none' | 'wet' | 'dry' | 'all' | 'one' = 'none';
   let frames = 0;
   let disposed = false;
   let raf = 0;
@@ -536,19 +577,34 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     clearTimeout(voiceTimer);
     voiceTimer = setTimeout(() => (voiceBox.style.display = 'none'), seconds * 1000);
   };
+  /** F-257, F-266: the scans' licence asks for their maker to be named: here, and not over the picture. */
+  const showCredits = () => showVoice(data?.credit ?? 'Nothing here needs a credit.', 8);
   const help = make('tour-help');
   help.textContent = isTouch
     ? 'Left stick walks. Drag the right side to look.'
-    : 'Click or drag to look with the mouse. Hold WASD to walk, arrows look, Shift sprint, - and + speed, Space crouch, E door, G stairs, T dimensions, M materials, O outside, P photo, V voice. Click a building to tour it; F drives a car on the street. 1 walk, 2 fly, 3 top view, C clay, Y style, Enter starts a tour.';
+    : 'Click or drag to look with the mouse. Hold WASD to walk, arrows look, Shift sprint, - and + speed, Space crouch, E door, T dimensions, O outside. Click a building to tour it; F drives a car on the street. 1 walk, 2 fly, 3 top view, C clay, Y style, Enter starts a tour.';
+  // The keys are explained once, then the help fades so the view is clear.
+  setTimeout(() => help.classList.add('tour-help-gone'), 12000);
   const sheet = make('tour-sheet');
   const stickEl = make('tour-stick');
   const knob = make('tour-stick-knob', stickEl);
-  const makeButton = (text: string, bottom: number, action: () => void) => {
+  // F-222: the touch buttons stand in one column from the bottom, in the order made; those hidden leave no gap.
+  const stack: HTMLButtonElement[] = [];
+  const restack = () => {
+    let bottom = 50;
+    for (const button of stack) {
+      if (button.style.display === 'none') continue;
+      button.style.bottom = `${bottom}px`;
+      bottom += 60;
+    }
+  };
+  const makeButton = (text: string, action: () => void) => {
     const button = make('tour-button', hud, 'button') as HTMLButtonElement;
     button.textContent = text;
-    button.style.bottom = `${bottom}px`;
     button.addEventListener('click', action);
     if (isTouch) button.style.display = 'block';
+    stack.push(button);
+    restack();
     return button;
   };
   if (!opts.capture) document.body.append(hud);
@@ -569,6 +625,14 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
    * seconds and cannot walk meanwhile.
    */
   let move: { from: Point; to: Point; fromZ: number; toZ: number; target: TourLevel; roomId: string; t: number; duration: number; kind: 'stair' | 'lift' } | null = null;
+  /** F-255: the height stood at on a stair, and where, so being put somewhere else starts from that floor again. */
+  let feet: { z: number; at: Point; level: TourLevel } | null = null;
+  const feetNow = () => (feet && feet.level === level && Math.hypot(feet.at[0] - position[0], feet.at[1] - position[1]) < 1e-6 ? feet.z : level.elevation);
+  /** The eye rises smoothly from step to step. */
+  let eyeFloor = 0;
+  const onStairs = () => Math.abs(feetNow() - level.elevation) > 0.25;
+  /** The stair here is one that is walked, so nobody is told to press a key for it. */
+  const walkedStair = () => (data?.climbs ?? []).filter((c) => c.lowerLevelId === level.levelId || c.upperLevelId === level.levelId).filter((c) => [c.lowerRoomId, c.upperRoomId].includes(roomAt(level, position)?.roomId ?? ''));
   const liftPanel = make('tour-lift');
   liftPanel.setAttribute('role', 'dialog');
   liftPanel.setAttribute('aria-label', 'Lift');
@@ -589,7 +653,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     move = {
       from: [position[0], position[1]],
       to: [to[0], to[1]],
-      fromZ: level.elevation,
+      fromZ: feetNow(),
       toZ: target.elevation,
       target,
       roomId: core.roomId,
@@ -701,75 +765,170 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   const toggleDims = () => {
     dimsVisible = !dimsVisible;
   };
-  const SERVICE_ORDER = ['none', 'electrical', 'plumbing', 'both'] as const;
-  const toggleServices = (want?: (typeof SERVICE_ORDER)[number]): string => {
-    if (!servicesView) return 'This home has no wiring or plumbing yet: design it on the Services step, or ask for it in the chat.';
-    servicesShown = want ?? SERVICE_ORDER[(SERVICE_ORDER.indexOf(servicesShown) + 1) % SERVICE_ORDER.length]!;
+  const CITY_ORDER = ['none', 'wet', 'dry', 'all'] as const;
+  const CITY_NETWORKS = { none: 'none', wet: ['water', 'sewer', 'storm'], dry: ['power', 'streetlight', 'gas', 'telecom', 'waste'], all: ['water', 'sewer', 'storm', 'power', 'streetlight', 'gas', 'telecom', 'waste'] } as const;
+  /**
+   * F-218: one service at a time, chosen from a list of what this place has: the home's wiring, plumbing,
+   * AC, solar and the rest, and an area's water, sewers, power and the rest under its streets. What is
+   * shown has a key that says what each colour is.
+   */
+  type ServicePick = { kind: 'home'; id: ServicesShow; label: string } | { kind: 'area'; ids: readonly UtilityNetwork[]; label: string };
+  let servicePick: ServicePick | null = null;
+  /** F-252: everything together, with the wiring in one colour, as the Services page opens. */
+  const together = (d: TourData) => (d.services ? { ...d.services, ...plainWiring(d.services.runs, d.services.marks), circuitNames: [] } : null);
+  const everything: ServicePick = { kind: 'home', id: 'both', label: 'All services' };
+  const serviceOptions = (): ServicePick[] => [
+    ...(servicesView && data?.services ? servicesChoices(data.services).map((c): ServicePick => ({ kind: 'home', id: c.id, label: c.label })) : []),
+    ...(servicesView && data?.services && servicesChoices(data.services).length > 1 ? [everything] : []),
+    ...(utilitiesView && data?.site?.utilities ? utilitiesChoices(data.site.utilities).map((c): ServicePick => ({ kind: 'area', ids: [c.id], label: c.label })) : []),
+  ];
+  let drawnAs = '';
+  /** F-262: on foot, the room whose services are drawn; from above or in the air, none, and all are. */
+  let servicesRoom: TourRoom | null = null;
+  /** F-262: the see-through building the services stand in, while they are shown. */
+  let servicesLook: ServicesLook | null = null;
+  const seeingServices = () => (servicesShown === 'none' ? null : servicesLook);
+  /** What is drawn: every circuit in its own colour, or all together with the wiring in one; of one room, or of all. */
+  const servicesSeen = (d: TourData, all: boolean) => {
+    const view = all ? together(d)! : d.services!;
+    const home = servicesRoom && d.levels.find((l) => l.rooms.includes(servicesRoom!));
+    return home ? servicesInRoom(view, { levelId: home.levelId, polygon: servicesRoom!.polygon }) : view;
+  };
+  function drawServices(all: boolean, d = data, fresh = false): void {
+    const as = `${all}|${servicesRoom?.roomId ?? ''}`;
+    if (!d?.services || (!fresh && servicesView && as === drawnAs)) return;
+    servicesView?.dispose();
+    servicesView?.group.removeFromParent();
+    drawnAs = as;
+    servicesView = buildServices(THREE, servicesSeen(d, all), { to: toWorld, solid: { place: (mark) => mark.place ?? { floor: 0, facing: 0 } }, lines: { LineMaterial, LineSegments2, LineSegmentsGeometry } });
     servicesView.show(servicesShown);
-    return { none: 'Services hidden.', electrical: 'Wiring: power flows out from the board along every cable.', plumbing: 'Plumbing: cold and hot water to the taps, waste down to the stack.', both: 'Wiring and plumbing together.' }[servicesShown];
+    servicesLook?.show(servicesView.group);
+  }
+  const samePick = (a: ServicePick | null, b: ServicePick | null) => (a === null || b === null ? a === b : a.label === b.label && a.kind === b.kind);
+  const legend = make('tour-legend');
+  legend.setAttribute('role', 'region');
+  legend.setAttribute('aria-label', 'Key');
+  const showLegend = () => {
+    const rows = !servicePick ? [] : servicePick.kind === 'home' ? (data?.services ? servicesLegend(servicesSeen(data, servicePick.id === 'both'), servicePick.id) : []) : data?.site?.utilities ? utilitiesLegend(data.site.utilities, servicePick.ids) : [];
+    if (!servicePick) {
+      legend.style.display = 'none';
+      return;
+    }
+    const title = document.createElement('strong');
+    title.textContent = servicePick.label;
+    const list = document.createElement('ul');
+    for (const row of rows.slice(0, 14)) {
+      const item = document.createElement('li');
+      const swatch = document.createElement('span');
+      swatch.className = 'tour-key-swatch';
+      swatch.style.background = row.color;
+      item.append(swatch, row.label === 'Cable' ? 'Electrical wiring' : row.label);
+      list.append(item);
+    }
+    if (rows.length > 14) {
+      const more = document.createElement('li');
+      more.textContent = `and ${rows.length - 14} more`;
+      list.append(more);
+    }
+    const note = document.createElement('small');
+    note.textContent = servicePick.kind === 'home' ? servicesNote(rows.length === 0) : 'Seen through the walls. The moving light shows which way it flows.';
+    legend.replaceChildren(title, list, note);
+    legend.style.display = 'block';
+  };
+  // F-262: which service is shown, a click apart, without leaving the spot one stands on.
+  const switchBar = make('tour-views tour-switch');
+  switchBar.setAttribute('role', 'toolbar');
+  switchBar.setAttribute('aria-label', 'Which service');
+  const switchButtons = new Map<string, HTMLButtonElement>();
+  const keyOf = (o: ServicePick) => `${o.kind} ${o.label}`;
+  const showSwitch = () => {
+    const options = serviceOptions();
+    const on = Boolean(opts.services) && options.length > 1;
+    switchBar.style.display = on ? 'flex' : 'none';
+    if (!on) return;
+    if ([...switchButtons.keys()].join('|') !== options.map(keyOf).join('|')) {
+      switchButtons.clear();
+      for (const option of options) {
+        const button = document.createElement('button');
+        button.textContent = samePick(option, everything) ? 'All' : option.label;
+        if (option.kind === 'area') button.title = 'Under the streets';
+        button.addEventListener('click', () => {
+          pickService(option);
+          button.blur();
+        });
+        switchButtons.set(keyOf(option), button);
+      }
+      switchBar.replaceChildren(...switchButtons.values());
+    }
+    for (const [key, button] of switchButtons) button.setAttribute('aria-pressed', String(servicePick !== null && key === keyOf(servicePick)));
+  };
+  /** Rooms on this floor that have the service shown, for someone standing in one that has none of it. */
+  const roomsWithIt = () => {
+    const view = data?.services;
+    if (!view) return [];
+    return level.rooms.filter((r) => servicesLegend(servicesInRoom(view, { levelId: level.levelId, polygon: r.polygon }), servicesShown).length > 0).map((r) => r.label);
+  };
+  const servicesNote = (empty: boolean) => {
+    if (!servicesRoom) return 'The whole home, see-through. Walk to see one room at a time.';
+    if (!empty) return `Only what is in ${servicesRoom.label}. Fly or Top view shows the whole home.`;
+    const where = roomsWithIt().slice(0, 3);
+    return `None in ${servicesRoom.label}.${where.length ? ` Walk to: ${where.join(', ')}.` : ' Fly or Top view shows the whole home.'}`;
+  };
+  /** Show one service, or none. Its key comes up with it. */
+  const pickService = (pick: ServicePick | null): string => {
+    const back = servicesShown !== 'none' && pick?.kind !== 'home';
+    servicePick = pick;
+    servicesShown = pick?.kind === 'home' ? pick.id : 'none';
+    // F-262: the hour, the styles and the furniture's makers belong to the finished home.
+    hud.classList.toggle('tour-plain', Boolean(opts.services));
+    if (servicesShown !== 'none') {
+      if (!servicesLook && root && data) servicesLook = createServicesLook(renderer, root, data.levels, opts.dark);
+      drawServices(servicesShown === 'both');
+      if (servicesView) servicesLook?.show(servicesView.group);
+    }
+    if (back && data && !outside && view === 'walk') {
+      // The furniture is there again: step out of it.
+      const room = roomAt(level, position);
+      if (room) [position[0], position[1]] = clearSpot([position[0], position[1]], walkArea(data, level, doors, passed).boxes, room.polygon);
+    }
+    servicesView?.show(servicesShown);
+    utilitiesShown = pick?.kind === 'area' ? 'one' : 'none';
+    utilitiesView?.show(pick?.kind === 'area' ? pick.ids : 'none');
+    showLegend();
+    showSwitch();
+    return pick ? `${pick.label}: see the key for its colours.` : 'Services hidden.';
+  };
+  /** F-267: pipes, wiring and the streets' networks belong to the services walk; the walkthrough is the finished home. */
+  const ELSEWHERE = 'Pipes and wiring have a walk of their own: Services walk, under 3D Views.';
+  const FINISHED = 'This walk is for the services. The finished home is under 3D Views, Walkthrough.';
+  /** F-200: the area's utilities by group, as the chat and the voice ask for them. */
+  const toggleUtilities = (want?: (typeof CITY_ORDER)[number]): string => {
+    if (!opts.services) return ELSEWHERE;
+    if (want === 'none') return FINISHED;
+    if (!utilitiesView) return 'This area has no utilities yet: design them on the Utilities step, or ask for them in the chat.';
+    const next = want ?? CITY_ORDER[(CITY_ORDER.indexOf(utilitiesShown === 'one' ? 'none' : utilitiesShown) + 1) % CITY_ORDER.length]!;
+    if (next === 'none') return FINISHED;
+    pickService({ kind: 'area', ids: CITY_NETWORKS[next], label: { wet: 'Water, sewers and drains', dry: 'Power, lights, gas, telecom and waste', all: 'Every network under the streets' }[next] });
+    utilitiesShown = next;
+    return { wet: 'Water out from the reservoir, sewage and rain back to the plant and the outfall, under the roads.', dry: 'Power from the substation through the transformers, streetlights, gas and fibre.', all: 'Every network under and along the roads.' }[next];
+  };
+  /** A service by name, as the chat and the voice ask; with none, the next one in the list (X). */
+  const toggleServices = (want?: 'none' | 'electrical' | 'plumbing' | 'both'): string => {
+    if (!opts.services) return ELSEWHERE;
+    if (want === 'none') return FINISHED;
+    const options = serviceOptions();
+    if (!options.length) return 'This place has no services yet: design them on the Services step, or ask for them in the chat.';
+    if (want) {
+      if (!servicesView) return 'This home has no wiring or plumbing yet: design it on the Services step, or ask for it in the chat.';
+      return pickService({ kind: 'home', id: want, label: want === 'both' ? 'All services' : want === 'electrical' ? 'Electrical' : 'Plumbing' });
+    }
+    const at = options.findIndex((o) => samePick(o, servicePick));
+    return pickService(options[(at + 1) % options.length]!);
   };
   const toggleSheet = () => {
     const open = sheet.style.display === 'block';
     sheet.style.display = open ? 'none' : 'block';
     if (!open) renderSheet();
-  };
-  // Add an object where the walker stands: a description, and a photo if there is one. The page round
-  // the walkthrough makes it, because the walkthrough cannot reach the server.
-  const objectPanel = make('tour-object');
-  objectPanel.setAttribute('role', 'dialog');
-  objectPanel.setAttribute('aria-label', 'Add an object here');
-  const openObjectPanel = () => {
-    const site = data?.site;
-    const title = document.createElement('strong');
-    const close = document.createElement('button');
-    close.textContent = 'Close';
-    close.addEventListener('click', () => (objectPanel.style.display = 'none'));
-    if (!site || window.parent === window) {
-      title.textContent = site ? 'Objects are added from the studio.' : 'Objects can be placed in a district round the building.';
-      objectPanel.replaceChildren(title, close);
-      objectPanel.style.display = 'flex';
-      return;
-    }
-    title.textContent = 'Add an object here';
-    const text = document.createElement('textarea');
-    text.placeholder = 'What is it? For example: a bus shelter, a bench, a food stall…';
-    text.maxLength = 1000;
-    const file = document.createElement('input');
-    file.type = 'file';
-    file.accept = 'image/png,image/jpeg,image/webp';
-    const go = document.createElement('button');
-    go.textContent = 'Make it here';
-    const status = document.createElement('p');
-    status.style.margin = '0';
-    go.addEventListener('click', async () => {
-      const description = text.value.trim() || (file.files?.[0] ? 'The object in this photo.' : '');
-      if (!description) {
-        status.textContent = 'Describe it, or add a photo.';
-        return;
-      }
-      let image: string | undefined;
-      const picked = file.files?.[0];
-      if (picked) {
-        const bitmap = await createImageBitmap(picked);
-        const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(bitmap.width * scale);
-        canvas.height = Math.round(bitmap.height * scale);
-        const context2d = canvas.getContext('2d')!;
-        context2d.fillStyle = '#ffffff';
-        context2d.fillRect(0, 0, canvas.width, canvas.height);
-        context2d.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-        image = canvas.toDataURL('image/jpeg', 0.85);
-      }
-      // A step ahead of the walker, so it does not stand on them; in district metres.
-      const ahead: Point = [position[0] - Math.sin(yaw) * 3, position[1] + Math.cos(yaw) * 3];
-      emit('make-object', { description, ...(image ? { image } : {}), at: [ahead[0] + site.origin[0], ahead[1] + site.origin[1]] });
-      status.textContent = 'Designing it… this can take a minute or two.';
-      go.disabled = true;
-    });
-    objectPanel.replaceChildren(title, text, file, go, status, close);
-    objectPanel.style.display = 'flex';
-    text.focus();
   };
   // F-179: walking speed, kept for the next visit on this device.
   let speedIndex: number = NORMAL_SPEED;
@@ -796,64 +955,99 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   // The toolbox: what you can do here besides walking. On a touch screen its tools are big buttons.
   const photoPanel = make('tour-photo');
   const photoTools: HTMLButtonElement[] = [];
+  // F-218: the tools stay out of the view until asked for: one Tools button opens them, and choosing one closes them.
+  let setMenu: (open: boolean) => void = () => {};
   if (isTouch) {
     stickEl.style.display = 'block';
-    makeButton('Door', 170, activeDoor);
-    makeButton('Materials', 110, toggleSheet);
-    makeButton('Dimensions', 50, toggleDims);
-    makeButton('Stairs', 230, () => changeLevel(1));
-    makeButton('Outside', 290, toggleOutside);
-    photoTools.push(makeButton('Photo', 350, () => void shootPhoto()));
-    if (!opts.viewOnly) makeButton('Add object', 410, openObjectPanel);
-    if (opts.sounds && !opts.capture) soundButtons.push(makeButton('Sound', 590, toggleSound));
-    if (opts.voice && !opts.capture) makeButton('Voice', 650, () => startVoice());
-    makeButton('Services', 770, () => showVoice(toggleServices(), 3));
-    if (!opts.capture) {
-      const drive = makeButton('Drive', 710, () => toggleDrive());
-      drive.style.display = 'none';
-      driveButtons.push(drive);
-    }
-    if (opts.realLook) photoTools.push(makeButton('Real look', 530, () => realLook()));
-    const speedButton = makeButton('Speed', 470, nextSpeed);
+    const menuButton = makeButton('Tools', () => setMenu(!menuOpen));
+    makeButton('Door', activeDoor);
+    menuButton.setAttribute('aria-expanded', 'false');
+    let menuOpen = false;
+    const items: HTMLButtonElement[] = [];
+    const item = (text: string, action: () => void, stayOpen = false) => {
+      const button = makeButton(text, () => {
+        action();
+        if (!stayOpen) setMenu(false);
+      });
+      items.push(button);
+      return button;
+    };
+    if (opts.mode === 'free') item('Outside', toggleOutside);
+    item('Stairs', () => changeLevel(1));
+    item('Dimensions', toggleDims);
+    const speedButton = item('Speed', nextSpeed, true);
     const speedNote = document.createElement('small');
     speedNote.className = 'tour-tool-note';
     speedButton.append(' ', speedNote);
     speedLabels.push(speedNote);
+    setMenu = (open) => {
+      menuOpen = open;
+      menuButton.setAttribute('aria-expanded', String(open));
+      menuButton.textContent = open ? 'Close' : 'Tools';
+      for (const button of items) button.style.display = open ? 'block' : 'none';
+      restack();
+    };
+    setMenu(false);
+    if (!opts.capture) {
+      const drive = makeButton('Drive', () => toggleDrive());
+      drive.style.display = 'none';
+      restack();
+      driveButtons.push(drive);
+    }
   } else {
+    const menuButton = make('tour-menu', hud, 'button') as HTMLButtonElement;
+    menuButton.textContent = 'Tools';
+    menuButton.title = 'Outside, stairs, dimensions and speed';
+    menuButton.setAttribute('aria-expanded', 'false');
     const tools = make('tour-tools');
     tools.setAttribute('role', 'toolbar');
     tools.setAttribute('aria-label', 'Tools');
-    const tool = (text: string, key: string, title: string, action: () => void) => {
+    menuButton.addEventListener('click', (event) => {
+      setMenu(tools.style.display !== 'flex');
+      (event.currentTarget as HTMLButtonElement).blur();
+    });
+    setMenu = (open) => {
+      tools.style.display = open ? 'flex' : 'none';
+      menuButton.setAttribute('aria-expanded', String(open));
+      menuButton.textContent = open ? 'Close tools' : 'Tools';
+    };
+    setMenu(false);
+    const tool = (text: string, key: string, title: string, action: () => void, stayOpen = false) => {
       const button = make('tour-tool', tools, 'button') as HTMLButtonElement;
       button.textContent = text;
       button.title = title;
       const hint = document.createElement('kbd');
       hint.textContent = key;
       button.append(hint);
-      // The tool runs, and the keyboard stays with the walk.
+      // The tool runs, the menu folds away, and the keyboard stays with the walk.
       button.addEventListener('click', (event) => {
         action();
+        if (!stayOpen) setMenu(false);
         (event.currentTarget as HTMLButtonElement).blur();
       });
       return button;
     };
-    photoTools.push(tool('Photo', 'P', 'A photo-real picture of this view. It takes a few seconds.', () => void shootPhoto()));
-    if (opts.realLook) photoTools.push(tool('Real look', 'R', 'A realistic picture of this view, made by AI: real materials and daylight. Takes up to a minute.', () => realLook()));
     if (opts.mode === 'free') tool('Outside', 'O', 'See the whole building from outside', toggleOutside);
-    tool('Stairs / lift', 'G', 'Climb the stairs, or call the lift, where you stand', () => changeLevel(1));
-    if (!opts.viewOnly) tool('Add object', 'K', 'Make an object from a description or a photo, and put it here', openObjectPanel);
+    tool('Stairs / lift', 'G', 'Go straight up a storey from the stairs, or call the lift. The stairs can also be walked.', () => changeLevel(1));
     tool('Dimensions', 'T', 'Show room sizes', toggleDims);
-    tool('Materials', 'M', 'Change floors and walls', toggleSheet);
-    tool('Services', 'X', 'See the wiring and plumbing through the walls, with power and water flowing: press again for wiring, plumbing, both, or none', () => showVoice(toggleServices(), 3));
-    const speed = tool('Speed', '+', 'Walk slower or faster: - and + on the keyboard. Shift still sprints.', nextSpeed);
+    const speed = tool('Speed', '+', 'Walk slower or faster: - and + on the keyboard. Shift still sprints.', nextSpeed, true);
     const speedNote = document.createElement('small');
     speedNote.className = 'tour-tool-note';
     speed.insertBefore(speedNote, speed.lastChild);
     speedLabels.push(speedNote);
-    if (opts.sounds && !opts.capture) soundButtons.push(tool('Sound', 'N', 'Sounds of the home and outside: birds or rain, the kitchen, doors and your steps', toggleSound));
-    if (opts.voice && !opts.capture) tool('Voice', 'V', 'Say where to go or what to do: "go to the kitchen", "walk", "stop", "open the door", "go outside", "drive"', () => startVoice());
+    tool('Credits', '', 'Who made the furniture models', showCredits);
     if (!opts.capture) {
-      const drive = tool('Drive', 'F', 'Get into the car nearest you on the street, and drive it. F again gets out.', () => toggleDrive());
+      // Driving is offered beside the street, outside the menu, when a car is near.
+      const drive = make('tour-tool tour-drive', hud, 'button') as HTMLButtonElement;
+      drive.textContent = 'Drive';
+      drive.title = 'Get into the car nearest you on the street, and drive it. F again gets out.';
+      const hint = document.createElement('kbd');
+      hint.textContent = 'F';
+      drive.append(hint);
+      drive.addEventListener('click', (event) => {
+        toggleDrive();
+        (event.currentTarget as HTMLButtonElement).blur();
+      });
       drive.style.display = 'none';
       driveButtons.push(drive);
     }
@@ -889,9 +1083,72 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     fly: viewButton('Fly', 'Fly freely, through walls and over the roof: WASD, E up, Q down (2)', () => showReply(setView('fly'))),
     top: viewButton('Top view', 'The whole level from above with the roof off, so every room shows (3)', () => showReply(setView('top'))),
   };
+  // F-262: only the finished home has a style, a clay look and an hour.
+  const finished = (button: HTMLButtonElement) => (button.classList.add('tour-finish'), button);
   const styleButton = viewButton('Style', 'The same home in another style: as designed, modern, Scandinavian, warm luxury (Y)', () => showReply(nextStyle()));
   const clayButton = viewButton('Clay', "Everything plain white, like an architect's model (C)", () => showReply(setClay(!clay)));
   viewButton('▶ Start tour', 'A showing: up to the door, through every room, and up above the home (Enter)', () => showReply(startShowing()), 'tour-start');
+
+  // F-253: the time of day, on a slider that lights the home as it moves.
+  let hour: number | null = null;
+  const timePanel = make('tour-time');
+  timePanel.setAttribute('role', 'group');
+  timePanel.setAttribute('aria-label', 'Time of day');
+  const timeLabel = document.createElement('label');
+  const timeNow = document.createElement('strong');
+  timeLabel.append('Time of day', timeNow);
+  const timeSlider = document.createElement('input');
+  Object.assign(timeSlider, { type: 'range', min: String(DAY.from), max: String(DAY.to), step: String(DAY.step) });
+  timeLabel.htmlFor = timeSlider.id = 'tour-time-slider';
+  const timeRow = document.createElement('div');
+  const timeButtons = DAY_TIMES.map((time) => {
+    const button = document.createElement('button');
+    button.textContent = time.label;
+    button.addEventListener('click', () => {
+      setHour(time.hour);
+      button.blur();
+    });
+    timeRow.append(button);
+    return button;
+  });
+  timePanel.append(timeLabel, timeSlider, timeRow);
+  // Its help text stands above it, so it comes first in the page.
+  hud.insertBefore(timePanel, hud.firstChild);
+  const showHour = (at: number) => {
+    timeSlider.value = String(at);
+    timeNow.textContent = `${clock(at)} · ${partOfDay(at)}`;
+    timeSlider.setAttribute('aria-valuetext', timeNow.textContent);
+    timeButtons.forEach((button, i) => button.setAttribute('aria-pressed', String(DAY_TIMES[i]!.label === partOfDay(at))));
+  };
+  let darkNow: boolean | null = null;
+  const setHour = (at: number) => {
+    hour = at;
+    showHour(at);
+    if (!realism) return;
+    realism.setHour(at);
+    if (isDark(at) === darkNow) return;
+    darkNow = isDark(at);
+    life?.setNight(darkNow);
+    const weather = realism.mood();
+    // Crickets after dark, unless it rains or snows.
+    sound?.setMood(weather === 'rainy' || weather === 'winter' ? weather : darkNow ? 'night' : weather === 'night' || weather === 'evening' ? 'sunny' : weather);
+  };
+  timeSlider.addEventListener('input', () => setHour(Number(timeSlider.value)));
+  // The arrow keys move the slider, not the walker; once the mouse lets go, the keyboard is the walk's again.
+  timeSlider.addEventListener('keydown', (event) => {
+    if (/^(Arrow|Page|Home|End)/.test(event.code)) event.stopPropagation();
+  });
+  timeSlider.addEventListener('pointerup', () => timeSlider.blur());
+  const showTime = (open: boolean) => {
+    timePanel.hidden = !open;
+    timeButton.setAttribute('aria-pressed', String(open));
+  };
+  const timeButton = viewButton('Time', 'Morning, noon, evening or night, on a slider', () => showTime(timePanel.hidden !== false));
+  for (const button of [styleButton, clayButton, timeButton]) finished(button);
+  const touch = quality === 'mobile';
+  hud.classList.toggle('tour-touch', touch);
+  showHour(hourOf(''));
+  showTime(!touch && opts.mode === 'free' && !opts.capture);
   if (opts.mode !== 'free' || opts.capture) viewsBar.style.display = 'none';
   const showViews = () => {
     for (const [name, button] of Object.entries(viewButtons)) button.setAttribute('aria-pressed', String(view === name));
@@ -1428,57 +1685,13 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     }
   }
 
-  // F-180: the view as it is on screen, sent to the page round the walkthrough for a realistic picture.
-  let realLookBusy = false;
-  const closeButton = () => {
-    const close = document.createElement('button');
-    close.textContent = 'Close';
-    close.addEventListener('click', () => (photoPanel.style.display = 'none'));
-    return close;
-  };
-  function realLook(): void {
-    if (realLookBusy || !data || !opts.realLook) return;
-    realLookBusy = true;
-    for (const button of photoTools) button.disabled = true;
-    const label = outside ? 'the building from outside' : data.site && !roomAt(level, position) ? 'the street and buildings around' : `the ${(roomAt(level, position)?.label ?? level.name).toLowerCase()}`;
-    // A view no wider than an image model takes, from the canvas as last drawn.
-    const scale = Math.min(1, 1600 / canvas.width);
-    const shot = document.createElement('canvas');
-    shot.width = Math.round(canvas.width * scale);
-    shot.height = Math.round(canvas.height * scale);
-    shot.getContext('2d')!.drawImage(canvas, 0, 0, shot.width, shot.height);
-    const image = shot.toDataURL('image/jpeg', 0.9);
-    const status = document.createElement('p');
-    status.textContent = 'Making a realistic picture of this view… it can take up to a minute.';
-    photoPanel.replaceChildren(status);
-    photoPanel.style.display = 'block';
-    emit('real-look', { image, label, outside: Boolean(outside) || Boolean(data.site && !roomAt(level, position)) });
-  }
-  function showRealLook(result: { dataUrl?: string; error?: string }): void {
-    realLookBusy = false;
-    for (const button of photoTools) button.disabled = false;
-    const status = document.createElement('p');
-    if (!result.dataUrl) {
-      status.textContent = `The realistic picture could not be made: ${result.error ?? 'no answer came back'}`;
-      photoPanel.replaceChildren(status, closeButton());
-      photoPanel.style.display = 'block';
-      return;
-    }
-    const image = document.createElement('img');
-    image.src = result.dataUrl;
-    image.alt = 'Realistic picture of this view';
-    status.textContent = 'Made by AI from this view: materials and light may differ a little from the design. Kept with your pictures.';
-    const download = document.createElement('a');
-    download.href = result.dataUrl;
-    download.download = 'realistic-view.jpg';
-    download.textContent = 'Download';
-    photoPanel.replaceChildren(image, status, download, closeButton());
-    photoPanel.style.display = 'block';
-  }
-
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.repeat) return;
     keys.add(event.code);
+    // F-218: Esc folds the tools and the services list away.
+    if (event.code === 'Escape') {
+      setMenu(false);
+    }
     // F-190: a showing stops at Esc, or as soon as the visitor walks themselves.
     if (showing) {
       if (['Escape', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) stopShowing();
@@ -1498,31 +1711,19 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     if (event.code === 'KeyY') showReply(nextStyle());
     if (view !== 'walk') {
       // Flying and looking from above keep only what makes sense there.
-      if (event.code === 'KeyP') void shootPhoto();
-      if (event.code === 'KeyR') realLook();
-      if (event.code === 'KeyN' && sound) toggleSound();
       if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
       return;
     }
     if (event.code === 'KeyE') activeDoor();
     if (event.code === 'KeyG') changeLevel(event.shiftKey ? -1 : 1);
-    if (event.code === 'KeyM') toggleSheet();
     if (event.code === 'KeyT') toggleDims();
-    if (event.code === 'KeyX') showVoice(toggleServices(), 3);
+    if (event.code === 'KeyX' && opts.services) showVoice(toggleServices(), 3);
     if (event.code === 'KeyO' && opts.mode === 'free') toggleOutside();
-    if (event.code === 'KeyP') void shootPhoto();
-    if (event.code === 'KeyR') realLook();
-    if (event.code === 'KeyN' && sound) toggleSound();
     if (event.code === 'KeyF' && life) toggleDrive();
-    if (event.code === 'KeyV' && opts.voice) startVoice();
     // Walking by hand ends a walk asked for by voice.
     if (['KeyW', 'KeyS', 'KeyA', 'KeyD'].includes(event.code)) autoWalk = false;
     if (event.code === 'Minus' || event.code === 'NumpadSubtract') setSpeed(speedIndex - 1);
     if (event.code === 'Equal' || event.code === 'NumpadAdd') setSpeed(speedIndex + 1);
-    if (event.code === 'KeyK' && opts.mode === 'free' && !opts.viewOnly && objectPanel.style.display !== 'flex') {
-      event.preventDefault();
-      openObjectPanel();
-    }
     if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
   };
   const onKeyUp = (event: KeyboardEvent) => keys.delete(event.code);
@@ -1711,19 +1912,56 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     }
   }
 
+  /** F-257: a slab of a door gets raised panels and a lever on both faces, and a hair's gap so it does not flicker in its frame. */
+  function dressDoor(slab: THREE.Mesh): void {
+    const material = slab.material as THREE.MeshStandardMaterial | undefined;
+    if (!slab.isMesh || material?.name !== 'door-timber') return;
+    slab.geometry = slab.geometry.clone();
+    slab.geometry.computeBoundingBox();
+    const { max, min } = slab.geometry.boundingBox!;
+    const [w, h, t] = [max.x - min.x, max.y - min.y, max.z - min.z];
+    slab.geometry.scale(1 - 0.012 / w, 1 - 0.008 / h, 1).translate(0.006, 0.002, 0);
+    const steel = new THREE.MeshStandardMaterial({ color: 0x8d8a84, roughness: 0.32, metalness: 0.9 });
+    const add = (geometry: THREE.BufferGeometry, look: THREE.Material, x: number, y: number, z: number) => {
+      const part = new THREE.Mesh(geometry, look);
+      part.position.set(x, y, z);
+      part.castShadow = part.receiveShadow = true;
+      slab.add(part);
+    };
+    const [stile, rail, thick] = [0.11, 0.035, 0.012];
+    for (const side of [-1, 1]) {
+      const z = side * (t / 2 + thick / 2);
+      for (const [y0, y1] of [[0.2, h * 0.42], [h * 0.42 + 0.14, h - 0.13]] as const) {
+        const [pw, ph] = [w - 2 * stile, y1 - y0];
+        const middle = (y0 + y1) / 2;
+        // The moulding round each panel, and a lower field inside it.
+        for (const y of [y0 + rail / 2, y1 - rail / 2]) add(new THREE.BoxGeometry(pw, rail, thick), material, w / 2, y, z);
+        for (const x of [stile + rail / 2, w - stile - rail / 2]) add(new THREE.BoxGeometry(rail, ph - 2 * rail, thick), material, x, middle, z);
+        add(new THREE.BoxGeometry(pw - 0.13, ph - 0.13, thick * 0.6), material, w / 2, middle, side * (t / 2 + thick * 0.3));
+      }
+      const x = w - 0.065;
+      add(new THREE.CylinderGeometry(0.026, 0.026, 0.008, 20).rotateX(Math.PI / 2), steel, x, 1.0, side * (t / 2 + 0.004));
+      add(new THREE.CylinderGeometry(0.009, 0.009, 0.045, 12).rotateX(Math.PI / 2), steel, x, 1.0, side * (t / 2 + 0.025));
+      add(new THREE.CylinderGeometry(0.009, 0.009, 0.12, 12).rotateZ(Math.PI / 2), steel, x - 0.055, 1.0, side * (t / 2 + 0.046));
+    }
+  }
+
   function indexScene(gltfRoot: THREE.Object3D, d: TourData): void {
     root = gltfRoot;
     servicesView?.dispose();
+    utilitiesView?.dispose();
+    utilitiesView = null;
     servicesView = null;
+    servicesLook?.dispose();
+    servicesLook = null;
     if (d.services && (d.services.runs.length || d.services.marks.length)) {
-      servicesView = buildServices(THREE, d.services, { to: toWorld, xray: true });
-      servicesView.show(servicesShown);
-      scene.add(servicesView.group);
+      drawServices(servicesShown === 'both', d, true);
     }
     for (const door of d.colliders.doors) {
       const object = gltfRoot.getObjectByName(gltfNameOf(`door:${door.openingId}`));
       if (object) {
         const quaternion = new THREE.Euler().setFromQuaternion(object.quaternion, 'YXZ');
+        dressDoor(object as THREE.Mesh);
         doorNodes.set(door.openingId, { object, base: quaternion.y, openAngle: door.openAngle });
       }
     }
@@ -1756,8 +1994,10 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   /** A ceiling fan in the main rooms, off to one side of the room's central light. */
   /** A ceiling light in the middle of each room, just under the ceiling. */
   function lampSpots(d: TourData): { at: THREE.Vector3; fitting: boolean }[] {
+    // F-255: a stair that climbs on has no ceiling to hang a lamp from.
+    const open = new Set((d.climbs ?? []).map((climb) => climb.lowerRoomId));
     return d.levels.flatMap((lvl) =>
-      lvl.rooms.map((room) => ({ at: toWorld(room.center[0], room.center[1], lvl.elevation + lvl.height - LAMP_DROP), fitting: !PENDANT_ROOMS.has(room.type) })),
+      lvl.rooms.map((room) => ({ at: toWorld(room.center[0], room.center[1], lvl.elevation + lvl.height - LAMP_DROP), fitting: !PENDANT_ROOMS.has(room.type) && !open.has(room.roomId) })),
     );
   }
 
@@ -1769,7 +2009,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
           const xs = room.polygon.map((point) => point[0]);
           const ys = room.polygon.map((point) => point[1]);
           const [spanX, spanY] = [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
-          const [x, y] = spanX >= spanY ? [room.center[0] + spanX * 0.26, room.center[1]] : [room.center[0], room.center[1] + spanY * 0.26];
+          const [x, y] = spanX >= spanY ? [room.center[0] + Math.max(spanX * 0.26, Math.min(1.15, spanX / 2 - 0.75)), room.center[1]] : [room.center[0], room.center[1] + Math.max(spanY * 0.26, Math.min(1.15, spanY / 2 - 0.75))];
           return { at: toWorld(x, y, lvl.elevation + lvl.height - 0.34), roomId: room.roomId };
         }),
     );
@@ -1794,27 +2034,82 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       const speed = pace * SPEEDS[speedIndex]!.factor;
       const [fx, fy] = [forward / Math.max(1, length), strafe / Math.max(1, length)];
       const delta: Point = [(-Math.sin(yaw) * fx + Math.cos(yaw) * fy) * speed, (Math.cos(yaw) * fx + Math.sin(yaw) * fy) * speed];
-      const area = walkArea(d, level, doors);
+      // F-263: a shut door opens as one walks into it. Among the services the furniture is not there to stop anyone.
+      const against = doorAgainst([position[0], position[1]], delta, doors, level);
+      if (against) {
+        doors.toggle(against);
+        tracker.notifyChange();
+      }
+      const area = walkArea(d, level, doors, servicesShown !== 'none' ? 'furniture' : passed);
       // F-185: cars on the street are solid, standing or moving.
       const cars = life && level === groundLevel(d) ? life.carBoxes(position, 15) : [];
       const next = movePlayer(position, delta, cars.length > 0 ? [...area.boxes, ...cars] : area.boxes, area.bounds);
-      position[0] = next[0];
-      position[1] = next[1];
+      const step = walkStairs(d.climbs ?? [], level, feetNow(), [position[0], position[1]], next);
+      position[0] = step.at[0];
+      position[1] = step.at[1];
+      if (step.levelId !== level.levelId) {
+        level = d.levels.find((l) => l.levelId === step.levelId) ?? level;
+        tracker.current = reachableRooms(level, roomAt(level, position)?.roomId, doors);
+      }
+      feet = { z: step.feet, at: step.at, level };
       // The head bobs with the steps, not the speed: past a run it would shake.
       if (opts.headBob) bobPhase += Math.min(speed, pace * 2) * 6;
     }
   }
 
   /** The corner with the longest clear view across a room, kept away from the furniture. */
-  function viewpoint(room: TourRoom, lvl: TourLevel, d: TourData): Point {
+  const clearSpots = new Map<string, Point>();
+  /** Metres: a room picture never looks at a point nearer than this. */
+  const LEAST_LOOK = 2.4;
+  /** How much of the view from here to the middle of the room is filled by something close, such as a plant's leaves: 0 to 1. */
+  function inTheWay(from: Point, to: Point, elevation: number): number {
+    const eye = toWorld(from[0], from[1], elevation + 1.35);
+    const ahead = toWorld(to[0], to[1], elevation + 1.35).sub(eye).setLength(1);
+    ahead.y = -0.6 / Math.max(LEAST_LOOK, Math.hypot(to[0] - from[0], to[1] - from[1]));
+    ahead.normalize();
+    const side = new THREE.Vector3().crossVectors(ahead, new THREE.Vector3(0, 1, 0)).normalize();
+    const up = new THREE.Vector3().crossVectors(side, ahead);
+    const ray = new THREE.Raycaster(eye, ahead, 0, Math.min(1.1, Math.max(0.35, Math.hypot(to[0] - from[0], to[1] - from[1]) * 0.8)));
+    ray.camera = camera;
+    let blocked = 0;
+    let cast = 0;
+    for (const across of [-0.6, -0.3, 0, 0.3, 0.6]) {
+      for (const high of [-0.3, 0, 0.3]) {
+        ray.ray.direction.copy(ahead).addScaledVector(side, across).addScaledVector(up, high).normalize();
+        cast++;
+        if (ray.intersectObjects(scene.children, true).some((hit) => (hit.object as THREE.Mesh).isMesh && hit.object.visible)) blocked++;
+      }
+    }
+    return blocked / cast;
+  }
+
+  function viewpoint(room: TourRoom, lvl: TourLevel, d: TourData, look = false): Point {
     const blocks = d.colliders.furniture?.filter((item) => item.levelId === lvl.levelId) ?? [];
-    const spots = room.polygon.map((corner) => {
+    // For a picture, places along the walls too: a home full of plants can have one in every corner.
+    const along = look ? room.polygon.flatMap((a, i) => [0.25, 0.5, 0.75].map((t): Point => {
+      const b = room.polygon[(i + 1) % room.polygon.length]!;
+      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    })) : [];
+    const spots = [...room.polygon, ...along].map((corner) => {
       const reach = Math.hypot(room.center[0] - corner[0], room.center[1] - corner[1]) || 1;
       const inset = Math.min(0.55, reach / 2);
       const spot: Point = [corner[0] + ((room.center[0] - corner[0]) / reach) * inset, corner[1] + ((room.center[1] - corner[1]) / reach) * inset];
       const clearance = Math.min(9, ...blocks.map((item) => Math.hypot(item.x - spot[0], item.y - spot[1]) - Math.max(item.halfLength, item.halfThickness)));
       // Being close to something fills the picture with it, so clearance counts for more than reach.
-      return { spot, score: Math.min(clearance, 1.5) * 2 + reach * 0.3 };
+      if (!look) return { spot, score: Math.min(clearance, 1.5) * 2 + reach * 0.3 };
+      // A picture wants the furniture in it, from as far back as the room allows, with nothing across the lens.
+      const heading = Math.atan2(room.center[1] - spot[1], room.center[0] - spot[0]);
+      let inside = 0;
+      let seen = 0;
+      for (const item of blocks) {
+        if (!pointInPolygon([item.x, item.y], room.polygon)) continue;
+        // By size: a counter matters more than a pot plant.
+        const size = Math.sqrt(item.halfLength * item.halfThickness);
+        const off = Math.atan2(item.y - spot[1], item.x - spot[0]) - heading;
+        inside += size;
+        if (Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < 0.6) seen += size;
+      }
+      return { spot, score: (inside ? (seen / inside) * 4 : 0) + reach - inTheWay(spot, room.center, lvl.elevation) * 6 };
     });
     return spots.reduce((best, next) => (next.score > best.score + 1e-9 ? next : best)).spot;
   }
@@ -1827,11 +2122,13 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     const lvl = data?.levels.find((candidate) => candidate.rooms.some((room) => room.roomId === roomId));
     const room = lvl?.rooms.find((candidate) => candidate.roomId === roomId);
     if (!data || !lvl || !room) throw new Error(`No room "${roomId}".`);
-    const spot = viewpoint(room, lvl, data);
     level = lvl;
     // Closed doors, because an open leaf near the camera can fill the whole picture.
     for (const door of doors.doors) doors.set(door.openingId, false);
     applyDoors();
+    // Chosen once: a moving shot asks for every frame.
+    let spot = clearSpots.get(roomId);
+    if (!spot) clearSpots.set(roomId, (spot = viewpoint(room, lvl, data, true)));
     const across = Math.hypot(room.center[0] - spot[0], room.center[1] - spot[1]) || 1;
     // Never further than a third of the way, so the far wall stays in view.
     const step = Math.min(ROOM_PUSH, across / 3) * push;
@@ -1839,7 +2136,9 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     const heading = Math.atan2(room.center[1] - at[1], room.center[0] - at[0]) + pan * ROOM_PAN;
     const reach = Math.hypot(room.center[0] - at[0], room.center[1] - at[1]);
     camera.position.copy(toWorld(at[0], at[1], lvl.elevation + 1.35));
-    camera.lookAt(toWorld(at[0] + Math.cos(heading) * reach, at[1] + Math.sin(heading) * reach, lvl.elevation + 0.75));
+    // In a small room the middle is at the walker's feet: look past it, not down at the floor.
+    const ahead = Math.max(reach, LEAST_LOOK);
+    camera.lookAt(toWorld(at[0] + Math.cos(heading) * ahead, at[1] + Math.sin(heading) * ahead, lvl.elevation + 0.75));
     realism!.touchShadows();
     streamDetail(dt);
     realism!.update(dt, camera);
@@ -1935,7 +2234,9 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   let drawn = { calls: 0, triangles: 0 };
   function present(): void {
     renderer.info.reset();
-    realism!.render(camera);
+    const plain = seeingServices();
+    if (plain) plain.render(camera);
+    else realism!.render(camera);
     drawn = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
   }
 
@@ -1991,9 +2292,21 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
 
   function advance(dt: number, d: TourData): void {
     for (const mixer of mixers) mixer.update(dt);
+    if (utilitiesView && utilitiesShown !== 'none') utilitiesView.update(dt);
     if (servicesView && servicesShown !== 'none') {
       // From above, the level shown; walking, the level the walker is on.
-      servicesView.level(top ? top.level.levelId : view === 'fly' ? null : level.levelId);
+      // F-262: on foot, only the services of the room one is in; a doorway keeps the last room's.
+      const walking = !top && view !== 'fly' && !outside;
+      const here = walking ? (roomAt(level, position) ?? (servicesRoom && level.rooms.includes(servicesRoom) ? servicesRoom : level.rooms[0] ?? null)) : null;
+      if (here !== servicesRoom) {
+        servicesRoom = here;
+        drawServices(servicesShown === 'both');
+        showLegend();
+      }
+      servicesLook?.solid(walking);
+      const one = top ? top.level : view === 'fly' || outside ? null : level;
+      servicesView.level(one?.levelId ?? null);
+      servicesLook?.level(one ? d.levels.findIndex((l) => l.levelId === one.levelId) : null);
       servicesView.update(dt);
     }
     if (sceneRun?.update) {
@@ -2054,7 +2367,9 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     applyDoors();
     const crouching = keys.has('Space');
     const bob = opts.headBob || move?.kind === 'stair' ? Math.sin(bobPhase) * 0.015 : 0;
-    camera.position.copy(toWorld(position[0], position[1], (moving ?? level.elevation) + (crouching ? CROUCH_EYE_HEIGHT : EYE_HEIGHT) + bob));
+    const floor = moving ?? feetNow();
+    eyeFloor = moving !== null || Math.abs(floor - eyeFloor) > 1 ? floor : eyeFloor + (floor - eyeFloor) * Math.min(1, dt * 12);
+    camera.position.copy(toWorld(position[0], position[1], eyeFloor + (crouching ? CROUCH_EYE_HEIGHT : EYE_HEIGHT) + bob));
     camera.rotation.set(pitch, yaw, 0);
 
     const wallBoxes = d.colliders.walls.flatMap((wall) => wall.boxes).filter((box) => box.zMin === level.elevation);
@@ -2064,13 +2379,16 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     const doorWord = focus && doors.isOpen(focus) ? 'close' : 'open';
     const doorPrompt = isTouch ? `Tap Door to ${doorWord}` : `E: ${doorWord} door`;
     const stairPrompt = isTouch ? 'Tap Stairs to climb' : data && data.levels.length > 2 ? 'G: climb the stairs, Shift+G: go down' : 'G: take the stairs';
+    const walked = core === 'stair' && !move ? walkedStair() : [];
+    const [up, down] = [walked.some((c) => c.lowerLevelId === level.levelId), walked.some((c) => c.upperLevelId === level.levelId)];
+    const walkPrompt = onStairs() ? '' : up && down ? 'Walk up or down the steps' : up ? 'Walk up the steps' : 'Walk down the steps';
     const liftPrompt = isTouch ? 'Tap Stairs to call the lift' : 'G: call the lift';
     const moveText = move ? (move.kind === 'lift' ? `Lift to ${move.target.name}…` : `Climbing to ${move.target.name}…`) : '';
-    prompt.textContent = moveText || (focus ? doorPrompt : core === 'lift' ? liftPrompt : core === 'stair' ? stairPrompt : '');
+    prompt.textContent = moveText || (focus ? doorPrompt : core === 'lift' ? liftPrompt : core === 'stair' ? (walked.length ? walkPrompt : stairPrompt) : '');
     prompt.style.display = prompt.textContent ? 'block' : 'none';
     const here = move ? undefined : roomAt(level, position);
     const street = !here && d.site && level === groundLevel(d) ? (placeAt(d.site, position) ?? d.site.name) : undefined;
-    const riding = move ? (move.kind === 'lift' ? 'In the lift' : 'On the stairs') : undefined;
+    const riding = move ? (move.kind === 'lift' ? 'In the lift' : 'On the stairs') : onStairs() ? 'On the stairs' : undefined;
     roomTag.textContent = riding ?? (here ? `${level.name}: ${here.unit ? `${here.unit} · ` : ''}${here.label}` : (street ?? level.name));
 
     for (const lvl of d.levels) {
@@ -2378,18 +2696,6 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     return result;
   }
 
-  /** F-186: start listening, here or through the page round the walkthrough. */
-  function startVoice(): void {
-    if (!opts.voice || !data) return;
-    showVoice('Listening… say where to go or what to do.', 8);
-    if (opts.voice === 'host') {
-      emit('voice-wanted');
-      return;
-    }
-    listen()
-      .heard.then((text) => say(text))
-      .catch((error: Error) => showVoice(error.message, 4));
-  }
 
   const voiceRooms = (): VoiceRoom[] => (data?.levels ?? []).flatMap((lvl) => lvl.rooms.map((room) => ({ roomId: room.roomId, label: room.label, type: room.type, levelName: lvl.name })));
 
@@ -2498,6 +2804,8 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
         return command.on ? 'Sound on.' : 'Sound off.';
       case 'services':
         return toggleServices(command.show);
+      case 'utilities':
+        return toggleUtilities(command.show);
       case 'dimensions':
         toggleDims();
         return dimsVisible ? 'Showing room sizes.' : 'Room sizes hidden.';
@@ -2549,7 +2857,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     sound.update(
       dt,
       { position: [camera.position.x, camera.position.y, camera.position.z], forward: [forward.x, forward.y, forward.z], roomId: here?.roomId, inside, street: street && walking },
-      { walked, floor: floorSound(here?.floor, { stairs: here?.type === 'stair', street }), climbing: walking && move?.kind === 'stair' },
+      { walked, floor: floorSound(here?.floor, { stairs: here?.type === 'stair', street }), climbing: walking && (move?.kind === 'stair' || onStairs()) },
     );
   }
 
@@ -2569,9 +2877,6 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       // A browser that keeps nothing still plays sound for this visit.
     }
     showSound();
-  }
-  function toggleSound(): void {
-    setSound(!(sound?.on() ?? false));
   }
 
   const mixers: THREE.AnimationMixer[] = [];
@@ -2597,6 +2902,12 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       model.rotation.set(...object.model.rotation);
       model.scale.set(...object.model.scale);
       holder.add(model);
+      model.traverse((part) => {
+        const mesh = part as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+      });
       scene.add(holder);
       objectsShown++;
       // A model made with a motion, such as someone walking, keeps moving.
@@ -2606,6 +2917,30 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
         mixers.push(mixer);
       }
     }
+  };
+
+  /** F-257: put the scanned pieces a written room asked for in place of their stand-ins, as each one loads. */
+  const showScans = async (loader: GLTFLoader, tree: THREE.Object3D) => {
+    const places: THREE.Object3D[] = [];
+    tree.traverse((object) => object.userData.real && places.push(object));
+    const files = new Map<string, Promise<GLTF | null>>();
+    await Promise.all(places.map(async (place) => {
+      const src = `/real/${String(place.userData.real)}.glb`;
+      const url = opts.objectUrls?.[src];
+      if (!url) return;
+      if (!files.has(src)) files.set(src, loader.loadAsync(url).catch(() => null));
+      const gltf = await files.get(src)!;
+      if (!gltf || disposed) return;
+      const model = cloneSkinned(gltf.scene);
+      // The kit's pieces face +z; the scans stand with their backs to it.
+      model.rotation.y = Math.PI;
+      model.traverse((part) => {
+        if ((part as THREE.Mesh).isMesh) part.castShadow = part.receiveShadow = true;
+      });
+      for (const child of place.children) if (child.userData.standIn) child.visible = false;
+      place.add(model);
+    }));
+    realism?.touchShadows();
   };
 
   const loadAll = async () => {
@@ -2665,6 +3000,14 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       scene.add(site.scene);
       siteRoot = site.scene;
     }
+    // F-200: the area's mains under its roads, whether the area came as its own model or is the tour itself.
+    if (d.site?.utilities && d.site.utilities.runs.length) {
+      utilitiesView?.dispose();
+      utilitiesView = buildUtilities(THREE, d.site.utilities, { to: toWorld, xray: true, exaggerate: 1 });
+      // A service chosen before the area was rebuilt stays shown.
+      utilitiesView.show(servicePick?.kind === 'area' ? servicePick.ids : 'none');
+      scene.add(utilitiesView.group);
+    }
     // F-196: the designed parts round the buildings: built from their code here, as the server checked them.
     if (d.dressing && !d.scene && opts.sceneBuild) {
       try {
@@ -2680,16 +3023,55 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
           }
         });
         scene.add(dressRun.root);
+        void showScans(loader, dressRun.root);
+        // F-206: furnished rooms take the place of the catalogue furniture, and stop a walker where they stand.
+        if (d.dressing.rich) {
+          const rooms = d.dressing.rooms;
+          if (!rooms) {
+            gltf.scene.getObjectByName('furniture')?.removeFromParent();
+            d.colliders.furniture = [];
+          } else {
+            // Only the rooms furnished in code give up their catalogue furniture; one whose code failed keeps it.
+            const gone = (name: string) => rooms.some((r) => name.startsWith(`furniture_${r}_`) || name.startsWith(`fixtures_${r}_`) || name.startsWith(`furniture_${r}-`));
+            const drop: THREE.Object3D[] = [];
+            for (const group of ['furniture', 'fixtures']) gltf.scene.getObjectByName(group)?.traverse((o) => o !== gltf.scene && gone(o.name) && drop.push(o));
+            for (const o of drop) o.removeFromParent();
+            const inside = (x: number, y: number, poly: [number, number][]) => {
+              let c = false;
+              for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+                const a = poly[i]!;
+                const b = poly[j]!;
+                if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) c = !c;
+              }
+              return c;
+            };
+            const furnished = d.levels.flatMap((l) => l.rooms).filter((r) => rooms.includes(r.roomId));
+            if (d.colliders.furniture) d.colliders.furniture = d.colliders.furniture.filter((b) => !furnished.some((r) => inside(b.x, b.y, r.polygon as [number, number][])));
+          }
+        }
+        const offset = d.dressing.offset;
+        const solid: NonNullable<typeof d.colliders.furniture> = [];
+        for (const box of dressRun.colliders) {
+          const lvl = [...d.levels].reverse().find((l) => box.zMin >= l.elevation - 0.05) ?? d.levels[0]!;
+          // Rugs and floors are walked over; lights overhead are walked under.
+          if (box.zMax < lvl.elevation + 0.25 || box.zMin > lvl.elevation + 2) continue;
+          solid.push({ ...box, x: box.x + offset[0], y: box.y + offset[1], zMin: Math.max(box.zMin, lvl.elevation), levelId: lvl.levelId });
+        }
+        if (solid.length) d.colliders.furniture = [...(d.colliders.furniture ?? []), ...solid];
       } catch (error) {
         // A part that does not build is left out; the walk goes on.
         dressRun = null;
         emit('error', new Error(`The designed parts could not be shown: ${(error as Error)?.message ?? String(error)}`));
       }
     }
+    passed = furnitureInTheWay(d);
     // F-185: cars, people and trains on the streets round the building. A recording keeps them out.
     if (d.site?.streets && !opts.capture && opts.mode === 'free') {
       life = createCityLife(scene, d.site.streets, { mobile: quality === 'mobile', seed: opts.seed });
-      if (life.city.cars.length > 0) for (const button of driveButtons) button.style.display = isTouch ? 'block' : '';
+      if (life.city.cars.length > 0) {
+        for (const button of driveButtons) button.style.display = isTouch ? 'block' : '';
+        restack();
+      }
     }
     // Outside, the streets reach far further than any room.
     if (d.site) {
@@ -2705,14 +3087,19 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       fans: fanSpots(d).map((fan) => fan.at),
       dust: true,
       lamps: lampSpots(d),
+      rooms: d.levels.flatMap((l) => l.rooms.map((r) => ({ polygon: r.polygon.map(([x, y]): [number, number] => [x, -y]), from: l.elevation, to: l.elevation + l.height }))),
       ...(opts.scans ? { scans: opts.scans } : {}),
       ...(opts.skyUrl ? { skyUrl: opts.skyUrl } : {}),
+      ...(opts.viewUrl && !d.site ? { viewUrl: opts.viewUrl } : {}),
     });
     if (siteRoot) realism.dress(siteRoot);
+    // F-258: what was written for this home takes light and materials like the rest of it.
+    if (dressRun) realism.dress(dressRun.root);
     // Out in an area, streets run hundreds of metres: a room's haze would fade them to the sky's colour.
     if (d.site) realism.haze(0.0012);
     // F-176: the weather the project is saved with.
     if (d.mood && MOODS.some((m) => m.id === d.mood)) realism.setMood(d.mood as Mood);
+    showHour(hour ?? hourOf(realism.mood()));
     // F-185: after dark the cars' lights are on.
     life?.setNight(['night', 'evening'].includes(realism.mood()));
     if (opts.sounds && !opts.capture) {
@@ -2725,6 +3112,11 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
         }
         sound = createSoundscape(urls, humsOf(d), soundWanted);
         sound.setMood(shown.mood());
+        // An hour already chosen is kept.
+        if (hour !== null) {
+          darkNow = null;
+          setHour(hour);
+        }
         showSound();
       });
     }
@@ -2758,6 +3150,10 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     showViews();
     if (!opts.capture) raf = requestAnimationFrame(frame);
     emit('progress', 1);
+    // F-262: one service to begin with, the first this home has; the switch changes it.
+    const first = opts.services === 'first' ? serviceOptions()[0] : undefined;
+    if (first) pickService(first);
+    else if (opts.services && opts.services !== 'first') toggleServices(opts.services);
     emit('ready');
   };
   // Listeners attach after this returns, so loading starts on the next tick.
@@ -2791,6 +3187,8 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
         autoWalk,
         drawn,
         mood: realism?.mood() ?? '',
+        hour,
+        feet: empty ? 0 : feetNow(),
         view,
         clay,
         style: styler.current(),
@@ -2889,9 +3287,12 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     },
     applySwatch,
     photo,
+    showServices(show) {
+      const reply = toggleServices(show);
+      showVoice(reply, 2);
+      return reply;
+    },
     shootPhoto,
-    realLook,
-    showRealLook,
     setView,
     setClay,
     setStyle,
@@ -2922,6 +3323,14 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       aerial(levelId) {
         aerialView(levelId, 0, 1, 0);
       },
+      from(eye, target) {
+        camera.position.copy(toWorld(...eye));
+        camera.lookAt(toWorld(...target));
+        realism!.touchShadows();
+        streamDetail(0);
+        realism!.update(0, camera);
+        present();
+      },
       shot(shot, t, dt) {
         const x = Math.max(0, Math.min(1, t));
         // Ease in and out, so a cut lands on a camera that is already moving gently.
@@ -2948,6 +3357,8 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       canvas.removeEventListener('mousedown', onCanvasDown);
       canvas.removeEventListener('click', onCanvasClick);
       hud.remove();
+      servicesView?.dispose();
+      servicesLook?.dispose();
       realism?.dispose();
       if (root) scene.remove(root);
       if (siteRoot) scene.remove(siteRoot);
