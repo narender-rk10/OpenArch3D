@@ -1,4 +1,3 @@
-// From the Pascal editor's IFC exporter (MIT licence, see packages/compiler-ifc/LICENSE.txt).
 import { GuidRegistry } from './guid.js'
 import {
   DERIVED,

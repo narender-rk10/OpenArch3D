@@ -11,8 +11,7 @@
     }
   },
   "files": [
-    "dist",
-    "LICENSE.txt"
+    "dist"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json"

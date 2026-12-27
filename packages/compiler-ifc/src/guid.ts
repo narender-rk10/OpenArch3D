@@ -1,4 +1,3 @@
-// From the Pascal editor's IFC exporter (MIT licence, see packages/compiler-ifc/LICENSE.txt).
 const IFC_GUID_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$'
 const IFC_GUID_PATTERN = /^[0-3][0-9A-Za-z_$]{21}$/
 
