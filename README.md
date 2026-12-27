@@ -36,9 +36,9 @@ OpenArch3D keeps a building as **one structured, versioned, checked model** call
 
 ## 🎬 Demo Video
 
-<!-- When the video is on YouTube, put its address in place of the line below:
-[![Watch the OpenArch3D demo](docs/screenshots/demo-video.jpg)](https://www.youtube.com/watch?v=VIDEO_ID) -->
-![OpenArch3D demo video, coming soon](docs/screenshots/demo-video.jpg)
+[![Watch the OpenArch3D demo on YouTube](docs/screenshots/demo-video.jpg)](https://youtu.be/iYYYSz7LSFg)
+
+**[▶ Watch the demo on YouTube](https://youtu.be/iYYYSz7LSFg)**
 
 ---
 
