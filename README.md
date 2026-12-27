@@ -466,8 +466,6 @@ OpenArch3D/
 └── docs/                    # user journey, decisions, screenshots
 ```
 
-[CHANGELOG.md](CHANGELOG.md) has one line for every feature, and [docs/decisions.md](docs/decisions.md) explains the choices made.
-
 ---
 
 ## 🔬 Testing
