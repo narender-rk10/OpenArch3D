@@ -1,5 +1,6 @@
 import { areaSchedule, type Layout2D } from '@openarch3d/compiler-2d';
 import { levelTitle, type BuildingSpec } from '@openarch3d/spec';
+import { colourRows, planColours, srgb } from './colours.js';
 import { costSummary, type PricingTable } from './cost.js';
 import { Doc, drawPlan, drawTable, fitPlanScale, INK, money, MUTED, needsDevanagari, RULE, type Sheet } from './draw.js';
 import { materialFor, roomFinishSchedule } from './schedules.js';
@@ -58,7 +59,7 @@ export async function buildClientDeck(spec: BuildingSpec, layouts: Layout2D[], o
   cover.text(opts.date, 14, H - 16, { size: 3.2, color: white });
   if (layouts[0]) {
     const area = { x: W * 0.42 + 8, y: 10, w: W * 0.58 - 16, h: H - 20 };
-    drawPlan(cover, layouts[0], { area, scale: fitPlanScale(layouts.slice(0, 1), area, false), dims: false, labels: false });
+    drawPlan(cover, layouts[0], { area, scale: fitPlanScale(layouts.slice(0, 1), area, false), dims: false, labels: false, colours: planColours(spec, layouts[0]) });
   }
 
   // Concept
@@ -86,7 +87,7 @@ export async function buildClientDeck(spec: BuildingSpec, layouts: Layout2D[], o
     return sheet;
   };
   for (const layout of layouts) {
-    drawPlan(planPage(`Plan: ${levelTitle(layout.level)}`), layout, { area: planArea, scale, dims: false });
+    drawPlan(planPage(`Plan: ${levelTitle(layout.level)}`), layout, { area: planArea, scale, dims: false, colours: planColours(spec, layout) });
     drawPlan(planPage(`Dimensions: ${levelTitle(layout.level)}`), layout, { area: planArea, scale, dims: true });
   }
 
@@ -105,7 +106,7 @@ export async function buildClientDeck(spec: BuildingSpec, layouts: Layout2D[], o
       const x = X + (i % 4) * (SWATCH + GAP);
       const top = 38 + Math.floor(i / 4) * (SWATCH + 34);
       const material = materialFor(id);
-      sheet.rect(x, top, SWATCH, SWATCH, material.color);
+      sheet.rect(x, top, SWATCH, SWATCH, srgb(material.color));
       sheet.frame(x, top, SWATCH, SWATCH, RULE);
       sheet.text(sheet.fit(material.name, SWATCH + GAP - 4, 3.2, true), x, top + SWATCH + 6, { size: 3.2, bold: true });
       sheet.paragraph(byMaterial.get(id)!.join(', '), x, top + SWATCH + 11, SWATCH + GAP - 6, { size: 2.7, color: MUTED });
@@ -113,7 +114,7 @@ export async function buildClientDeck(spec: BuildingSpec, layouts: Layout2D[], o
   };
   board('Materials: floors', finishes.map((r) => ({ material: r.floor, room: r.label })));
   board('Materials: walls, ceilings and base', [
-    ...finishes.map((r) => ({ material: r.walls, room: r.label })),
+    ...colourRows(spec, layouts).flatMap((r) => r.walls.map((material) => ({ material, room: r.room }))),
     ...finishes.map((r) => ({ material: r.ceiling, room: r.label })),
     ...finishes.map((r) => ({ material: r.base, room: r.label })),
   ]);

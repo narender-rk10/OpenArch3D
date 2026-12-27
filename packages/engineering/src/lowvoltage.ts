@@ -3,11 +3,12 @@
  * entrances and along corridors, access readers on the entrance doors, door phones and intruder alarm
  * sensors, with cable lengths for pricing. Counts follow common cabling practice (TIA-568, EN 50173).
  */
-import { area, centroid } from '@openarch3d/compiler-2d';
+import { area, centroid, pointInPolygon } from '@openarch3d/compiler-2d';
 import { z } from 'zod';
 import { bounds, dist, num, round, spread, type Finding, type Mark, type Point, type Report } from './common.js';
 import { drawPlan } from './draw.js';
 import { doorLinks } from './graph.js';
+import { choicesTable, LowVoltageLayout, picks } from './layout.js';
 import type { Model } from './model.js';
 
 export const LowVoltageOptions = z.object({
@@ -25,22 +26,28 @@ export const LowVoltageOptions = z.object({
   retentionDays: z.number().min(1).max(180).default(30),
   /** Mbit/s one camera records. */
   cameraMbps: z.number().min(0.5).max(16).default(4),
+  /** F-271: what goes in which room, as the AI chose it. */
+  layout: LowVoltageLayout.optional(),
 });
 export type LowVoltageOptions = z.infer<typeof LowVoltageOptions>;
 
 const OUTLETS: Record<string, number> = { living: 2, dining: 0, kitchen: 0, bedroom: 1, study: 2, office: 2, meeting: 2, reception: 2, entry: 0, utility: 0 };
+/** Where a camera or a motion sensor never goes, whoever asks. */
+const PRIVATE = new Set(['bedroom', 'bathroom']);
+const NO_SENSOR = new Set(['bathroom', 'shaft', 'lift', 'stair']);
 
 /** @deterministic */
 export function lowvoltage(model: Model, raw: Partial<LowVoltageOptions> = {}): Report {
   const o = LowVoltageOptions.parse(raw);
+  const chosen = picks(o.layout);
   const marks: Mark[] = [];
   const findings: Finding[] = [];
   const totals = { data: 0, ap: 0, cctv: 0, reader: 0, doorphone: 0, alarm: 0 };
   let cableMetres = 0;
   const rows: (string | number)[][] = [];
-  // The rack goes in a utility, storage or shaft room on the ground floor, else the one nearest the entrance.
+  // The rack goes in a utility, storage or shaft room on the ground floor, else one people pass through; never a bathroom while there is any other.
   const g = model.ground.layout;
-  const rackRoom = g.rooms.find((r) => ['utility', 'storage', 'shaft'].includes(r.type)) ?? g.rooms[0];
+  const rackRoom = g.rooms.find((r) => r.roomId === o.layout?.rack) ?? g.rooms.find((r) => ['utility', 'storage', 'shaft'].includes(r.type)) ?? g.rooms.find((r) => ['corridor', 'lobby', 'entry', 'office', 'reception', 'study', 'living'].includes(r.type)) ?? g.rooms.find((r) => r.type !== 'bathroom') ?? g.rooms[0];
   // In a corner of its room, so it does not sit under the room's other devices.
   const rackBox = rackRoom ? bounds(rackRoom.polygon as Point[]) : undefined;
   const rack: Point = rackBox ? [rackBox.x0 + Math.min(0.5, rackBox.w / 3), rackBox.y0 + Math.min(0.5, rackBox.h / 3)] : [0, 0];
@@ -53,7 +60,7 @@ export function lowvoltage(model: Model, raw: Partial<LowVoltageOptions> = {}): 
     // Outlets.
     for (const room of layout.rooms) {
       const n = OUTLETS[room.type] ?? 0;
-      const count = model.use === 'residential' || n === 0 ? n : Math.max(n, Math.ceil(area(room.polygon) / 10));
+      const count = chosen.get(room.roomId)?.data ?? (model.use === 'residential' || n === 0 ? n : Math.max(n, Math.ceil(area(room.polygon) / 10)));
       for (const at of spread(room.polygon, count)) {
         marks.push({ levelId: level.levelId, kind: 'data', at });
         here.data++;
@@ -65,7 +72,10 @@ export function lowvoltage(model: Model, raw: Partial<LowVoltageOptions> = {}): 
     // Access points: one per coverage area, in the corridor or the largest room.
     const apN = Math.max(1, Math.ceil(level.footprint / o.apCoverage));
     const hosts = [...layout.rooms].filter((r) => !['bathroom', 'shaft', 'lift', 'stair'].includes(r.type)).sort((a, b) => area(b.polygon) - area(a.polygon));
-    const place = apN === 1 ? [centroid((layout.rooms.find((r) => r.type === 'corridor') ?? hosts[0])?.polygon ?? layout.footprint[0]!) as Point] : spread(layout.footprint[0]!, apN);
+    // The rooms the AI chose, and more of the largest ones if those are too few for the floor's area.
+    const near = layout.rooms.filter((r) => chosen.get(r.roomId)?.wifi && !['shaft', 'lift'].includes(r.type));
+    const more = hosts.filter((r) => !near.includes(r)).slice(0, Math.max(0, apN - near.length));
+    const place = near.length > 0 ? [...near, ...more].map((r) => centroid(r.polygon) as Point) : apN === 1 ? [centroid((layout.rooms.find((r) => r.type === 'corridor') ?? hosts[0])?.polygon ?? layout.footprint[0]!) as Point] : spread(layout.footprint[0]!, apN);
     for (const at of place) {
       marks.push({ levelId: level.levelId, kind: 'ap', at });
       here.ap++;
@@ -91,7 +101,17 @@ export function lowvoltage(model: Model, raw: Partial<LowVoltageOptions> = {}): 
     // Corridors longer than 12 m get a camera every 12 m.
     if (o.cctv) {
       for (const room of layout.rooms) {
-        if (room.type !== 'corridor' && room.type !== 'lobby') continue;
+        const watched = room.type === 'corridor' || room.type === 'lobby';
+        const pick = PRIVATE.has(room.type) ? false : (chosen.get(room.roomId)?.camera ?? watched);
+        if (!pick) continue;
+        if (!watched) {
+          // One in a corner sees a whole room.
+          const box = bounds(room.polygon as Point[]);
+          const corner: Point = [box.x0 + Math.min(0.35, box.w / 4), box.y1 - Math.min(0.35, box.h / 4)];
+          marks.push({ levelId: level.levelId, kind: 'cctv', at: pointInPolygon(corner, room.polygon) ? corner : (centroid(room.polygon) as Point) });
+          here.cctv++;
+          continue;
+        }
         const b = bounds(room.polygon as Point[]);
         const len = Math.max(b.w, b.h);
         const n = Math.ceil(len / 12);
@@ -105,9 +125,9 @@ export function lowvoltage(model: Model, raw: Partial<LowVoltageOptions> = {}): 
         }
       }
     }
-    if (o.alarm && isGround) {
+    if (o.alarm) {
       for (const room of layout.rooms) {
-        if (['bathroom', 'shaft', 'lift', 'stair'].includes(room.type)) continue;
+        if (NO_SENSOR.has(room.type) || !(chosen.get(room.roomId)?.alarm ?? isGround)) continue;
         marks.push({ levelId: level.levelId, kind: 'alarm', at: centroid(room.polygon) as Point });
         here.alarm++;
       }
@@ -139,7 +159,19 @@ export function lowvoltage(model: Model, raw: Partial<LowVoltageOptions> = {}): 
       { label: 'Cameras', value: String(cameras) },
       { label: 'Cable', value: `${num(cableMetres, 0)} m` },
     ],
+    ...(o.layout ? { chosen: o.layout.reason } : {}),
     sections: [
+      ...choicesTable(model, o.layout?.rooms, (id) => {
+        const pick = chosen.get(id)!;
+        const type = model.levels.flatMap((l) => l.layout.rooms).find((r) => r.roomId === id)!.type;
+        return [
+          pick.data ? `${pick.data} data outlet${pick.data === 1 ? '' : 's'}` : '',
+          pick.wifi && !['shaft', 'lift'].includes(type) ? 'Wi-Fi' : '',
+          pick.camera && o.cctv && !PRIVATE.has(type) ? 'camera' : '',
+          pick.alarm && o.alarm && !NO_SENSOR.has(type) ? 'alarm sensor' : '',
+          rackRoom?.roomId === id ? 'rack' : '',
+        ].filter(Boolean).join(', ') || 'nothing';
+      }),
       { title: 'By floor', columns: ['Level', 'Storeys', 'Data outlets', 'Access points', 'Cameras', 'Card readers', 'Door phones', 'Alarm sensors'], rows },
       {
         title: 'Whole building',
@@ -149,6 +181,7 @@ export function lowvoltage(model: Model, raw: Partial<LowVoltageOptions> = {}): 
     ],
     findings,
     assumptions: [
+      ...(o.layout ? ['Rooms the AI named follow its choice, in the first table. The rest follow the rules below. It cannot put a camera in a bedroom or a bathroom.'] : []),
       'Outlets: two in a living room or study, one in a bedroom; offices and shops one for every 10 m².',
       `One access point for every ${o.apCoverage} m² of floor, in the corridor or the middle of the floor.`,
       'Cat 6 cable to a rack on the ground floor, by a straight run along the walls, with 5.5 m for slack and the drop at both ends.',

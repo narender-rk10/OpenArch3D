@@ -1,5 +1,6 @@
 import {
   insidePolygon,
+  pointSegmentDistance,
   massingFloorArea,
   recipeBounds,
   polygonArea,
@@ -8,6 +9,7 @@ import {
   signedArea,
   type District,
   type DistrictContext,
+  type OutdoorItem,
   type Point,
   type ProjectSpec,
   type Rail,
@@ -35,6 +37,48 @@ export interface ObjectPlan {
   elevation: number;
   /** Its outline on the ground, for drawings and for the walker. */
   footprint: Point[];
+}
+
+/** F-272: a placed piece as it stands: on the ground under it, with its outline for drawings. */
+export interface ItemPlan extends OutdoorItem {
+  base: number;
+  top: number;
+  footprint: Point[];
+  /** What a walker cannot walk through: its outline, or a tree's trunk. Null for what is stepped over. */
+  solid: Point[] | null;
+}
+
+/** Height of a footpath and of a plot's ground. */
+const PAVED = 0.15;
+
+/** The outline of a placed piece on the ground, turned. @deterministic */
+export function itemFootprint(item: Pick<OutdoorItem, 'at' | 'turn' | 'size' | 'scale'>, most = Infinity): Point[] {
+  const w = Math.min(most, item.size[0] * item.scale[0]) / 2;
+  const d = Math.min(most, item.size[2] * item.scale[2]) / 2;
+  const [c, s] = [Math.cos(item.turn), Math.sin(item.turn)];
+  return ([[-w, -d], [w, -d], [w, d], [-w, d]] as Point[]).map(([x, y]) => [round(item.at[0] + x * c - y * s), round(item.at[1] + x * s + y * c)]);
+}
+
+/** Wide above and narrow at the ground: walked under. */
+const ON_A_STEM = /(tree|palm|umbrella)/;
+
+/** @deterministic */
+function standItems(project: ProjectSpec, district: District): ItemPlan[] {
+  // A plot with a designed building or a designed park is level with it, at 0.
+  const level = new Set((project.design?.parts ?? []).flatMap((p) => (p.kind === 'site' && p.code && !p.fallback && p.partId.startsWith('site-') ? [p.partId.slice(5)] : [])));
+  const ground = (at: Point) => {
+    for (const road of district.roads) {
+      const away = Math.min(...road.centerline.slice(1).map((b, i) => pointSegmentDistance(at, road.centerline[i]!, b)));
+      if (away <= road.width / 2) return away <= road.width / 2 - Math.min(FOOTPATH[road.kind], road.width / 4) ? ROAD_TOP : PAVED;
+    }
+    const parcel = district.parcels.find((p) => insidePolygon(at, p.polygon));
+    return parcel && !parcel.buildingId && !level.has(parcel.parcelId) ? PAVED : 0;
+  };
+  return (district.items ?? []).map((item) => {
+    const base = ground(item.at);
+    const tall = item.size[1] * item.scale[1];
+    return { ...item, base, top: base + tall, footprint: itemFootprint(item), solid: tall <= 0.25 ? null : itemFootprint(item, ON_A_STEM.test(item.src) ? 0.5 : Infinity) };
+  });
 }
 
 /** Footpath each side of a road, by kind. */
@@ -72,6 +116,8 @@ export interface DistrictPlan {
   maxFsi?: number;
   totals: { builtArea: number; fsi: number; openSpaceShare: number; parcelArea: number; roadArea: number };
   objects: ObjectPlan[];
+  /** F-272: pieces placed outdoors by hand. */
+  items?: ItemPlan[];
   /** F-172: what already stands there, from a map. */
   context?: DistrictContext;
 }
@@ -271,6 +317,7 @@ export function compileDistrict(project: ProjectSpec): DistrictPlan | null {
       roadArea: district.roads.reduce((s, r) => s + polylineLength(r.centerline) * r.width, 0),
     },
     objects: placeObjects(project, district),
+    ...(district.items?.length ? { items: standItems(project, district) } : {}),
     ...(district.context ? { context: district.context } : {}),
   };
 }

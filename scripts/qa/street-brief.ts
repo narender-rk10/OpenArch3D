@@ -41,7 +41,7 @@ const llm: Llm = {
   },
 };
 const bundle = buildBundle();
-const media = createMediaEngine({ chromePath: process.env.CHROME_PATH, recorderBundle: async () => '', software: true })!;
+const media = createMediaEngine({ chromePath: process.env.CHROME_PATH, software: true })!;
 const ctx = { orgId: 'qa', traceId: 'qa', llm, specs: new FileSpecStore(dir), jobs: new JobQueue(), signingKey: 'k', artifacts: new ArtifactStore(join(dir, 'files'), 'http://127.0.0.1:9', 'k'), media, tourBundle: () => bundle, now: () => new Date(), log: () => undefined } as never;
 const save = (name: string, pictures: string[]) => pictures.forEach((p, i) => writeFileSync(join(shots, `${name}-${i}.jpg`), Buffer.from(p.slice(p.indexOf(',') + 1), 'base64')));
 try {

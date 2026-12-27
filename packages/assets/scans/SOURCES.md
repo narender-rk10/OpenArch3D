@@ -31,3 +31,12 @@ Added on 2026-12-23 for F-257, scaled to 1024 or 512 pixels:
 | `sky/view.webp` | Poly Haven, Meadow 2, by Sergej Majboroda, https://polyhaven.com/a/meadow_2: shown brighter in its shadows, with its sky marked in the alpha | CC0 1.0 |
 
 ambientCG licence: https://docs.ambientcg.com/license/ · Poly Haven licence: https://polyhaven.com/license
+
+Added on 2026-12-25 for F-274 (the Paint tool), scaled to 512 pixels. `terracotta-tile`, `oak-panel` and the like
+in `src/data/surfaces.json` reuse the sets above. These came with the Pascal editor, whose repository
+(https://github.com/pascalorg/editor) is under the MIT licence; it does not say who made each texture, so
+check them before the product is sold: `oak-hexagon/`, `oak-basket/`, `oak-square/`, `oak-strip/`, `board-grey/`,
+`board-red/`, `board-smoked/`, `wood-blocks/`, `honey-veneer/`, `tile-flower/`, `tile-star/`, `tile-triangle/`,
+`tile-herringbone/`, `tile-cream/`, `tile-grey/`, `tile-charcoal/`, `tile-pool/`, `marble-white/`, `marble-gold/`,
+`marble-black/`, `marble-two/`, `quartzite-green/`, `labradorite/`, `sandstone-block/`, `brick-red/`,
+`brick-rustic/`, `brick-aged/`.

@@ -327,6 +327,10 @@ function massingSolids(parcel: ParcelPlan): { body: Solid; bands: Solid; roof: S
  * rail on ballast or on a viaduct, every parcel's massing in storeys, and trees.
  * @deterministic
  */
+/** Where trees stand along the footpaths by themselves, before junctions and railways are left out. @deterministic */
+export const streetTreeSpots = (plan: DistrictPlan): Point[] =>
+  plan.roads.flatMap((road) => (road.footpath < 2 ? [] : [-1, 1].flatMap((side) => stations(offsetLine(road.centerline, side * (road.width / 2 - road.footpath / 2)), STREET_TREE_SPACING).map((s) => s.at))));
+
 export function buildDistrictScene(plan: DistrictPlan, specId: string, catalog: readonly ObjectDef[] = [], opts: DistrictOptions = {}): SceneGraph {
   return freeing(() => districtScene(plan, specId, catalog, opts));
 }
@@ -529,12 +533,7 @@ function districtScene(plan: DistrictPlan, specId: string, catalog: readonly Obj
     insidePolygon(p, plan.boundary) &&
     !roadOutlines.some((outline) => insidePolygon(p, outline)) &&
     !plan.rails.some((rail) => (rail.level ?? 'ground') === 'ground' && rail.centerline.some((_, i, l) => i > 0 && distanceToSegment(p, l[i - 1]!, l[i]!) < rail.corridor / 2 + 1));
-  for (const road of lean || written ? [] : plan.roads) {
-    if (road.footpath < 2) continue;
-    for (const side of [-1, 1]) {
-      for (const s of stations(offsetLine(road.centerline, side * (road.width / 2 - road.footpath / 2)), STREET_TREE_SPACING)) if (clear(s.at)) spots.push(s.at);
-    }
-  }
+  if (!lean && !written) spots.push(...streetTreeSpots(plan).filter(clear));
   const trunks: Solid[] = [];
   const crowns: Solid[] = [];
   for (const [x, y] of spots) {

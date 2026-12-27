@@ -2,7 +2,7 @@
  * F-194 to F-197 in the studio: the Brief step (what was designed, and ideas for the assistant), the Design step (a live board of every part as it is made, its picture, score and
  * Redo), and the Options step (other layouts of the same rooms, A to E, side by side).
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, type Project } from './api.js';
 import { askAssistant } from './ask.js';
 import { primaryScope, readyParts } from './catalog.js';
@@ -26,7 +26,8 @@ interface Board {
   statuses: TaskStatus[];
   used: number;
   limit: number;
-  stage: 'routing' | 'structure' | 'design' | 'stitching' | 'done' | 'failed';
+  stage: 'routing' | 'structure' | 'design' | 'stitching' | 'checking' | 'done' | 'failed';
+  step?: string;
   notes: string[];
 }
 interface Part {
@@ -50,9 +51,20 @@ interface DesignView {
   parts: Part[];
   dressed: boolean;
 }
+/** F-288: the last look at the whole project. */
+interface Check {
+  at: string;
+  score?: number;
+  stale: boolean;
+  problems: string[];
+  fixes: { part?: string; what: string }[];
+  notes: string[];
+  pictures: { label: string; night: boolean; url: string }[];
+}
 interface BuildView {
   board: Board | null;
   budget: number;
+  check?: Check | null;
   today?: { left: number; limit: number };
   design: DesignView | null;
 }
@@ -62,6 +74,7 @@ const STAGES: [Board['stage'], string][] = [
   ['structure', 'Laying out'],
   ['design', 'Designing the parts'],
   ['stitching', 'Joining them'],
+  ['checking', 'Checking the whole'],
   ['done', 'Done'],
 ];
 /** Every state says what it is in words, never by colour alone. */
@@ -97,6 +110,32 @@ export function useBuild(project: Project, version: number, onFinished: () => vo
     };
   }, [project.id, version, tick, onFinished]);
   return [view, refresh];
+}
+
+/** F-270: a picture of each part, taken in the walkthrough. The first look at a version waits while they are made. */
+function useDesignPictures(project: Project, version: number, ready: boolean) {
+  const [state, setState] = useState<{ pictures: Record<string, string>; making: boolean; problem?: string }>({ pictures: {}, making: false });
+  useEffect(() => {
+    if (!ready || !project.specId) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      try {
+        const next = await api<typeof state>(`/projects/${project.id}/design/pictures`);
+        if (stopped) return;
+        setState(next);
+        if (next.making) timer = setTimeout(ask, 3000);
+      } catch {
+        if (!stopped) setState((now) => ({ ...now, making: false, problem: 'The pictures did not load.' }));
+      }
+    };
+    void ask();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [project.id, project.specId, version, ready]);
+  return state;
 }
 
 function Swatches({ colours }: { colours: string[] }) {
@@ -181,13 +220,114 @@ export function PlanRise({ project, version }: { project: Project; version: numb
   );
 }
 
+/** F-288: the whole project by day and by night, what is wrong in the pictures, and what could be better. */
+function FinalCheck({ project, check, parts, onStarted }: { project: Project; check: Check | null; parts: Part[]; onStarted: () => void }) {
+  const [night, setNight] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState('');
+  const start = async (fix: boolean) => {
+    setBusy(true);
+    setFailure('');
+    try {
+      await api(`/projects/${project.id}/check`, { fix });
+      onStarted();
+    } catch (error) {
+      setFailure((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const titleOf = (partId?: string) => parts.find((p) => p.partId === partId)?.title;
+  const pictures = check?.pictures.filter((p) => p.night === night) ?? [];
+  const list = (title: string, rows: ReactNode[]) =>
+    rows.length > 0 && (
+      <div>
+        <h3>{title}</h3>
+        <ul className="small notes">{rows}</ul>
+      </div>
+    );
+  return (
+    <div className="card final-check">
+      <div className="section-row">
+        <h2>Final check</h2>
+        {check?.score !== undefined && <span className={`badge ${check.score >= 8 ? 'state-done' : 'state-fallback'}`}>{check.score}/10 as a whole</span>}
+        <span className="spacer" />
+        {check && check.pictures.length > 0 && (
+          <div className="day-night" role="group" aria-label="Pictures by day or at night">
+            <button type="button" aria-pressed={!night} onClick={() => setNight(false)}>
+              Day
+            </button>
+            <button type="button" aria-pressed={night} onClick={() => setNight(true)}>
+              Night
+            </button>
+          </div>
+        )}
+      </div>
+      {!check && <p className="muted small">See the whole project in pictures, by day and by night, with anything dark, blank or unfinished pointed out before you show it to anyone.</p>}
+      {check?.stale && <p className="notice">The design has changed since this check. Check again to see it as it is now.</p>}
+      {pictures.length > 0 && (
+        <div className="check-grid">
+          {pictures.map((p, i) => (
+            <figure key={`${night}-${i}`}>
+              <img src={p.url} alt={`${p.label}, ${night ? 'at night' : 'by day'}`} loading="lazy" />
+              <figcaption className="small">{p.label}</figcaption>
+            </figure>
+          ))}
+        </div>
+      )}
+      {check && check.problems.length === 0 && check.pictures.length > 0 && <p className="small">No picture is dark, blank or burnt out, and no part is unfinished.</p>}
+      {check && list('Seen in the pictures', check.problems.map((p) => <li key={p}>{p}</li>))}
+      {check &&
+        list(
+          'What could be better',
+          check.fixes.map((f) => {
+            const title = titleOf(f.part);
+            return (
+              <li key={f.what}>
+                {title && <b>{title}: </b>}
+                {f.what}{' '}
+                {title && (
+                  <button type="button" className="button quiet small-button" onClick={() => askAssistant(`Redo "${title}": ${f.what}`)} aria-label={`Ask the assistant to change ${title}`}>
+                    Change it
+                  </button>
+                )}
+              </li>
+            );
+          }),
+        )}
+      {check?.notes.map((n) => (
+        <p key={n} className="muted small">
+          {n}
+        </p>
+      ))}
+      {failure && (
+        <p className="notice bad" role="alert">
+          {failure}
+        </p>
+      )}
+      <div className="section-row">
+        <button type="button" className="button primary" disabled={busy} onClick={() => void start(false)}>
+          {check ? 'Check again' : 'Check the whole project'}
+        </button>
+        {parts.length > 0 && (
+          <button type="button" className="button" disabled={busy} onClick={() => void start(true)} title="The AI improves up to three parts and keeps the better version">
+            Check and improve
+          </button>
+        )}
+        <span className="muted small">A check takes a few minutes and 1 model call; improving takes up to 12.</span>
+      </div>
+    </div>
+  );
+}
+
 /** F-197: the live board while a run goes on, and the saved parts after it. */
 export function DesignTab({ project, version, onChanged, onProject }: { project: Project; version: number; onChanged: () => void; onProject: () => void }) {
   const finished = useCallback(() => {
     onProject();
     onChanged();
   }, [onChanged, onProject]);
-  const [view] = useBuild(project, version, finished);
+  const [view, refresh] = useBuild(project, version, finished);
+  const shots = useDesignPictures(project, version, Boolean(view?.design && !live(view.board)));
   if (!view) return <div className="placeholder">Loading…</div>;
   const { board, design } = view;
   if (!board && !design)
@@ -207,7 +347,7 @@ export function DesignTab({ project, version, onChanged, onProject }: { project:
       {board && (
         <div className="card">
           <div className="section-row">
-            <h2>{board.route?.title ?? 'Building'}</h2>
+            <h2>{board.route?.title ?? design?.title ?? 'Building'}</h2>
             <span className="spacer" />
             <span className="muted small">
               {board.used} of {board.limit} model calls{view.today ? ` · ${view.today.left} of ${view.today.limit} left today` : ''}
@@ -220,6 +360,11 @@ export function DesignTab({ project, version, onChanged, onProject }: { project:
               </li>
             ))}
           </ol>
+          {live(board) && board.step && (
+            <p className="small" role="status">
+              {board.step}
+            </p>
+          )}
           <div className="meter" role="progressbar" aria-valuemin={0} aria-valuemax={board.limit} aria-valuenow={board.used} aria-label="Model calls used">
             <span style={{ width: `${Math.min(100, (board.used / Math.max(1, board.limit)) * 100)}%` }} />
           </div>
@@ -247,6 +392,7 @@ export function DesignTab({ project, version, onChanged, onProject }: { project:
           </div>
         </div>
       ) : null}
+      {!live(board) && project.specId && <FinalCheck project={project} check={view.check ?? null} parts={design?.parts ?? []} onStarted={refresh} />}
       {design?.bible && (
         <div className="card bible">
           <h2>Style bible</h2>
@@ -264,15 +410,21 @@ export function DesignTab({ project, version, onChanged, onProject }: { project:
           )}
         </div>
       )}
+      {(shots.making || shots.problem) && (
+        <p className="muted small" role="status">
+          {shots.making ? 'Taking pictures of the rooms from the walkthrough. This takes about a minute the first time.' : shots.problem}
+        </p>
+      )}
       <div className="part-grid">
         {(board?.statuses.length ? board.statuses : (design?.parts ?? []).map((p): TaskStatus => ({ taskId: p.partId, kind: p.kind, title: p.title, state: (p.fallback ? 'fallback' : 'done') as State, calls: 0, ...(p.score !== undefined ? { score: p.score } : {}) })))
           .filter((s) => s.kind !== 'bible' || s.state !== 'kept')
           .map((status) => {
             const part = saved.get(status.taskId);
+            const picture = shots.pictures[status.taskId] ?? status.pictureUrl;
             const redoable = !live(board) && part && status.kind !== 'structure' && status.kind !== 'bible';
             return (
               <div key={status.taskId} className={`part-card state-${status.state}`}>
-                {status.pictureUrl ? <img src={status.pictureUrl} alt={status.title} /> : <div className={`part-picture kind-${status.kind}`} aria-hidden="true" />}
+                {picture ? <img src={picture} alt={status.title} /> : <div className={`part-picture kind-${status.kind}${shots.making ? ' making' : ''}`} aria-hidden="true" />}
                 <div className="part-body">
                   <div className="section-row">
                     <strong>{status.title}</strong>

@@ -25,7 +25,7 @@ export function levelRooms(layout: Layout2D): RoomBrief[] {
     if (!w) return [];
     const len = Math.hypot(w.end[0] - w.start[0], w.end[1] - w.start[1]) || 1;
     const at = (d: number): [number, number] => [w.start[0] + ((w.end[0] - w.start[0]) * d) / len, w.start[1] + ((w.end[1] - w.start[1]) * d) / len];
-    const sill = (o as { sill?: number }).sill ?? (o.kind === 'window' ? 0.9 : 0);
+    const sill = o.kind === 'window' ? (o.sillHeight ?? 0) : 0;
     return [{ kind: o.kind as 'door' | 'window', a: at(o.offset), b: at(o.offset + o.width), sill, head: sill + o.height, thickness: w.thickness }];
   });
   return layout.rooms.map((room) => {

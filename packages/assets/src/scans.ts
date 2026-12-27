@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { PAINT_SURFACES } from './index.js';
 
 /**
  * Photo-scanned surfaces for the walkthrough (CC0, see scans/SOURCES.md), read from disk on the
@@ -55,12 +56,12 @@ const read = (path: string) => new Uint8Array(readFileSync(new URL(path, DIR)));
 export function loadScanPack(materialIds: Iterable<string>, opts: { view?: boolean } = {}): ScanPack {
   const materials: Record<string, string> = {};
   for (const id of [...new Set([...materialIds, ...(opts.view ? ['lawn', 'footpath-paving'] : [])])].sort()) {
-    const set = SCAN_MATERIALS[id];
+    const set = SCAN_MATERIALS[id] ?? PAINT_SURFACES.find((s) => s.id === id)?.set;
     if (set) materials[id] = set;
   }
   const sets: ScanPack['sets'] = {};
-  for (const set of [...new Set(Object.values(materials))].sort() as ScanSet[]) {
-    sets[set] = { size: SCAN_SETS[set], ...(TINTED_SETS.has(set) ? { tint: true } : {}), color: read(`${set}/color.jpg`), normal: read(`${set}/normal.jpg`), roughness: read(`${set}/roughness.jpg`) };
+  for (const set of [...new Set(Object.values(materials))].sort()) {
+    sets[set] = { size: SCAN_SETS[set as ScanSet] ?? PAINT_SURFACES.find((s) => s.set === set)!.size, ...(TINTED_SETS.has(set) ? { tint: true } : {}), color: read(`${set}/color.jpg`), normal: read(`${set}/normal.jpg`), roughness: read(`${set}/roughness.jpg`) };
   }
   return { sets, materials, sky: read('sky/sky.jpg'), ...(opts.view ? { view: read('sky/view.webp') } : {}) };
 }

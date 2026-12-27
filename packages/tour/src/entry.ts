@@ -95,6 +95,7 @@ try {
     seed: Number(query.get('seed') ?? 1),
     quality: quality === 'mobile' || quality === 'desktop' ? quality : 'auto',
     capture: query.has('capture'),
+    film: query.has('film'),
     fullLook: query.get('look') === 'full',
     // F-262: the studio's services walk opens on the pipes and cables.
     ...(query.get('services') === 'first' || query.get('services') === 'both' ? { services: query.get('services') as 'first' | 'both' } : {}),

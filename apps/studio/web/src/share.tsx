@@ -48,7 +48,7 @@ export function ShareCard({ project }: { project: Project }) {
     <div className="card">
       {confirmDialog}
       <h2>Share with an architect or builder</h2>
-      <p className="muted small">A private link to view the plans and walkthrough, and download the drawings, with no account. It does not show your chat or marketing details. A licensed professional must review any plan before construction.</p>
+      <p className="muted small">A private link to view the plans and walkthrough, and download the drawings, with no account. It does not show your chat, price or contact. A licensed professional must review any plan before construction.</p>
       {link && (
         <label className="field">
           Anyone with this link can view the project
@@ -133,7 +133,7 @@ export function BuyerLinkCard({ project, onClose }: { project: Project; onClose:
       {state && missing.length > 0 && (
         <p className="notice small">
           The welcome screen has no {missingText} yet.{' '}
-          <button className="link-button" onClick={() => askAssistant('For the adverts and the buyers’ link: ')}>
+          <button className="link-button" onClick={() => askAssistant('For the buyers’ link: ')}>
             Tell the assistant
           </button>
         </p>

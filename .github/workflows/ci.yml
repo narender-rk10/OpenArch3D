@@ -18,3 +18,20 @@ jobs:
       - run: pnpm build
       - run: pnpm build:fixtures
       - run: pnpm e2e:tour
+
+  # F-278: the image builds, starts with nothing set, and still has its data after a restart.
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build --wait --wait-timeout 240
+      - run: |
+          curl -fsS http://localhost:3200/api/status
+          curl -fsS -H 'content-type: application/json' -d '{"email":"ci@example.com","password":"only for this check"}' http://localhost:3200/api/signup
+      - run: docker compose exec -T studio test -s /data/links.secret
+      - run: |
+          docker compose down
+          docker compose up -d --wait --wait-timeout 240
+          curl -fsS -H 'content-type: application/json' -d '{"email":"ci@example.com","password":"only for this check"}' http://localhost:3200/api/login
+      - if: always()
+        run: docker compose logs --tail 200

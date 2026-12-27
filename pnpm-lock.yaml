@@ -564,6 +564,9 @@ importers:
       '@openarch3d/spec':
         specifier: workspace:*
         version: link:../spec
+      '@openarch3d/tour':
+        specifier: workspace:*
+        version: link:../tour
 
   packages/orchestrator:
     dependencies:

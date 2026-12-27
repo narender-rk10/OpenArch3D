@@ -426,8 +426,10 @@ describe('what providers receive', () => {
     // to 14,500 for design_utilities and edit_utilities (F-200), loose the same way, and to 15,200 for
     // engineering_report (F-211), one tool for seven reports,
     // to 16,500 for export_cad (F-231), the drawing set as a DWG and a DXF,
-    // and to 17,300 for add_building (F-259), which adds to a project without replacing its map.
-    expect(JSON.stringify(toChatTools(tools)).length).toBeLessThan(17300);
+    // and to 17,300 for add_building (F-259), which adds to a project without replacing its map,
+    // to 17,600 for layouts the AI chooses (F-271) and things placed outdoors (F-272), both in tools there were;
+    // to 18,200 for the paint tool (F-274).
+    expect(JSON.stringify(toChatTools(tools)).length).toBeLessThan(18200);
   });
 
   it('a failed tool summary keeps the hint', () => {

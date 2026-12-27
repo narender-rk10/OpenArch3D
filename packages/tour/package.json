@@ -45,6 +45,11 @@
       "types": "./dist/scene-code/run.d.ts",
       "default": "./dist/scene-code/run.js"
     },
+    "./film": {
+      "workspace-source": "./src/film.ts",
+      "types": "./dist/film.d.ts",
+      "default": "./dist/film.js"
+    },
     "./voice": {
       "workspace-source": "./src/voice.ts",
       "types": "./dist/voice.d.ts",

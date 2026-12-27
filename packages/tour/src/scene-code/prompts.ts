@@ -23,7 +23,9 @@ Rules:
 - Keep within budget: at most 1,500,000 triangles and 2,500 meshes. Repeat things with kit.instances. At most 16 lights; the viewer already gives sun, sky and soft shadows, so add lights only for lamps.
 - spawn is where a visitor starts walking: [x, z, yawRadians], on open ground, looking at the main subject. yaw 0 looks toward -z (north).
 - update(dt, t) is only for things that move (traffic, water, a turning sign, people walking). Leave it out for a still scene. Set obj.userData.solid = false on anything that moves, so a visitor is not stopped where it started; kit.person is already so.
+- Something people ride (a big wheel, a train, a carousel) can be ridden by the visitor. Put a THREE.Object3D in each place to sit, moving with it and facing its own +z, with userData.ride = 'the giant wheel' and userData.eye = [x, y, z], the eyes from that place; and one on the ground where it is boarded, with userData.board = 'the giant wheel'.
 - Every part must rest on the ground or on another part: the check refuses parts that float with nothing touching them. Mark a part that is meant to hang (a bird, a cloud) with userData.floats = true.
+- After dark the viewer dims the sky. Light the place for the night: material.userData.night = 0.1 to 0.4 makes a wall, a pavement or planting glow as if lamps stood by it, and 0.6 to 1.5 a pool lit from below, at night only; and on a lamp post set object.userData.lampHead = [x, y, z], the lamp from the post's own origin, for its light on the ground.
 - Light it so the pictures read: nothing blown out to white over large areas, nothing lost in black.
 - Use the kit. Its materials are tuned PBR with real textures, and its parts are well modelled, which makes the scene look right:
   kit.material(name) where name is one of: concrete, plaster, white-plaster, brick, stone, marble, tile, wood, dark-wood, glass, water, asphalt, paving, grass, soil, sand, metal, steel, brass, roof-tile, fabric, leather, leaves, bark, road-marking, or '#rrggbb'. kit.material(name, { color, roughness, metalness }) varies one.
@@ -40,6 +42,12 @@ Rules:
   kit.car([x, z], heading, { kind: 'car' | 'suv' | 'van' | 'bus', color }) — heading in radians, 0 toward +x.
   kit.person([x, z], heading, { shirt }) and kit.lamp([x, z], { height })
   kit.instances(geometry, material, transforms /* [{ at: [x, y, z], rotY, scale }] */)
+  Richer pieces, each made to your sizes and colours. A material is a kit.finish(...), a kit.material(...) or '#rrggbb'. They stand at their at: [x, y, z], turned by rotY; the front is +z. Give every one its own sizes and colours for this place: left at their defaults they look like everybody else's.
+  kit.palms([[x, z], ...], { height, leaves /* '#rrggbb' */ }), kit.shrubs([[x, z], ...], { size, color, bloom }), kit.grasses([[x, z], ...], { size, color }) — planting, all in one go; for palms use this before kit.tree.
+  kit.pool({ at, rotY, width, depth, round, outline: [[x, z], ...], edge, water, coping }) — moving water in a stone edge, lit at night.
+  kit.lounger({ at, rotY, frame, pad, towel }), kit.parasol({ at, radius, height, canvas }), kit.globeLamp({ at, height, globes: 1 | 2 | 3, metal })
+  kit.fountain({ at, radius, height, jets, stone }), kit.sailboat({ at /* y is the water */, rotY, length, sail, circle /* radius it sails round */ })
+  kit.giantWheel({ at, rotY, radius, cabins, color, lights, name }), kit.carousel({ at, radius, horses, colors: [cloth, stripe, trim], name }), kit.swingRide({ at, radius, seats, colors, name }) — complete rides that turn by themselves and can be ridden already: add no update, seats or boarding place for them. Keep the ground round them clear: a wheel of radius r needs 0.9 r on each side, a swing ride 1.8 times its radius.
   kit.random(), kit.noise(x, z) in -1..1, kit.canvasTexture(width, height, draw /* (ctx2d) => void */)
 - Plain THREE geometry (LatheGeometry, TubeGeometry, ExtrudeGeometry, shapes and curves) is welcome for anything the kit lacks. Give meshes kit materials.`;
 
@@ -48,7 +56,7 @@ export const SCENE_SYSTEM = `${SCENE_GUIDANCE}\n\n${SCENE_RULES}`;
 
 /** How a model is asked to judge pictures of a scene against what was asked. */
 export const REVIEW_GUIDANCE = `You judge pictures of a 3D scene against the request it was made for, as an architectural visualisation art director. score 8 or more means it matches the request and looks professional. fixes are at most 5 concrete changes to the scene (what, where, how big), most important first; none if the score is 8 or more.`;
-export const REVIEW_RULES = `Reply with JSON only: {"score": 1-10, "fixes": ["...", "..."]}.`;
+export const REVIEW_RULES = `Reply with JSON only: {"score": 1-10, "fixes": ["...", "..."], "better": true or false, only when an earlier version is shown too}.`;
 export const REVIEW_SYSTEM = `${REVIEW_GUIDANCE}\n\n${REVIEW_RULES}`;
 
 /** One room, furnished richly: the look asked for. */
@@ -75,7 +83,7 @@ Fifteen well-made things beat forty crude ones.`;
 /** F-258: the AI looks at its own room, as a visitor sees it from inside. */
 export const ROOM_REVIEW_GUIDANCE = `You are a strict art director. You get a picture of a room in a walkthrough, taken from inside it at eye height, and the brief it was made for. Score it out of 10: up to 3 for how real shapes and materials look, 3 for how well it answers this brief and these people, 2 for layout and scale, 2 for light and colour. A room that would suit any brief scores at most 5; so does one with a main piece that is missing, looks like plain blocks, or is out of scale. 8 or more is good enough to show a client.
 fixes are at most 4, the most visible first. Each names one piece or surface, what is wrong with it in the picture, and what to build instead with sizes, colour and finish. The house's plain walls, doors, windows, fan and curtains are not the room's code: do not ask to change them. Nor is the camera: never ask to move it, only to move what blocks it.`;
-export const ROOM_REVIEW_RULES = 'You did not make this and have not seen its code: judge only what the picture shows. keep is at most 4 things that are right and must not be broken by the fixes. Reply with JSON only: {"score": 0-10, "fixes": ["..."], "keep": ["..."]}.';
+export const ROOM_REVIEW_RULES = 'You did not make this and have not seen its code: judge only what the picture shows. keep is at most 4 things that are right and must not be broken by the fixes. Reply with JSON only: {"score": 0-10, "fixes": ["..."], "keep": ["..."], "better": true or false, only when an earlier version is shown too}.';
 
 /** One room: the kit's furniture and the rules its code is checked against. */
 export const ROOM_RULES = `Reply with ONE fenced \`\`\`js block and nothing else. It defines:
@@ -104,7 +112,18 @@ Shapes. kit.box, kit.cylinder, kit.roundedBox and kit.soft are placed and turned
   new THREE.Mesh(any three.js geometry, kit.finish(...)) for pieces of your own design. Put the parts of one piece in a THREE.Group, built round [0, 0, 0] facing +z, then place and turn the group. Set userData.piece = true on it so that it stops a walker as one thing.
 Pictures and patterns you draw yourself (maps, art, book spines, labels): kit.canvasTexture(width, height, (ctx) => { ... }) gives a texture for a material's map. There is no document.
 kit.random() gives the next number from 0 to 1 each time it is called.
-Ready-made pieces, which stand on their y, for background things only, never for what the room is remembered by:
+Richer pieces, made to your sizes and colours: the right start for a main piece when its form suits the idea. They stand on their y, face +z, and take kit.finish(...) for every material. Always give them sizes, finishes and colours chosen for this room: at their defaults two homes would match. Add your own parts to them (a throw, a tray, carving) or design the piece yourself when the brief asks for something else.
+  kit.loungeSofa({ at, rotY, width, depth, seatHeight, backHeight, arms /* width of an arm */, fabric, base, pillows: [finish, ...] })
+  kit.curvedSofa({ at, rotY, radius /* of its back, 1.6-6 */, arc /* how far round, in radians */, fabric, base, pillows: [...] })
+  kit.tubChair({ at, rotY, size, fabric, seat, base }), kit.diningChair({ at, rotY, width, seatHeight, fabric, frame }), kit.bench({ at, rotY, width, depth, fabric, legs }), kit.reclinerSeat({ at, rotY, width, fabric, footrest })
+  kit.dressedBed({ at, rotY, width, length, headboardWidth, headboardHeight, headboard, frame, linen, accent, throw, nightstands, lamps, light }) its headboard at -z
+  kit.drumTable({ at, radius, height, top, base }), kit.ribbedConsole({ at, rotY, width, height, depth, rib, float, finish, top })
+  kit.fireplace({ at, rotY, width, fire, height, hearth, breast, surround, light }) its back at -z, kit.grandPiano({ at, rotY, finish, stool })
+  kit.tableLamp({ at /* the top it stands on */, height, base, shade, light }), kit.vase({ at, height, finish, stems, bloom }), kit.bowl({ at, radius, finish, fruit }), kit.books({ at, rotY, count, colors, standing })
+  kit.pendant({ at /* x, floorY, z */, ceiling /* ceilingY - floorY */, drop, radius, count, spacing, shade, metal, light }), kit.ringLight({ at, ceiling, drop, radii: [lowest, ...], tilt, metal, light })
+  On a wall, their back to it and at on its face: kit.sconce({ at /* middle */, rotY, height, metal, light }), kit.painting({ at /* middle */, rotY, kind: 'waves' | 'arches' | 'leaves' | 'lines', width, height, colors: [four], frame }), kit.quiltedPanel({ at /* lower middle */, rotY, width, height, cell, fabric })
+  Baths, their backs at -z: kit.stoneVanity({ at, rotY, width, basins, mirror: 'round' | 'wide' | 'none', stone, shelf, metal }), kit.wallToilet({ at, rotY, panel, metal }), kit.rainShower({ at, rotY, width, depth, height, stone, metal, screen }), kit.standingTub({ at, rotY, length /* along z */, width, finish, metal, tray })
+Plain ready-made pieces, which stand on their y, for background things only, never for what the room is remembered by:
   kit.sofa({ at, rotY, width, depth, fabric, legs, corner: 'left' | 'right', cornerDepth, pillows })
   kit.armchair({ at, rotY, fabric, legs, style: 'tub' | 'club' })
   kit.chair({ at, rotY, fabric, frame, height /* 0.46 dining, 0.65-0.78 counter stool */, back })
@@ -220,4 +239,9 @@ What makes a building look real, in this order:
 export const TOWNSHIP_REVIEW_GUIDANCE = `You are a strict art director of a property developer. You get pictures of a new township in a 3D walkthrough: from the street at eye height, both ways, then from above. Any pictures after those are the person's references. Score the first three out of 10: up to 4 for how closely the buildings match the references (their colours, balconies, windows, tops), or the brief when there are none, 3 for how real shapes, depth and surfaces look, 3 for how well it all belongs together with some variety. Plain boxes with windows in rows score at most 4, however tidy. 8 or more is good enough for a buyer to see.
 fixes are at most 3, the most visible first. Each names one thing in the pictures, what is wrong with it, and what to build instead with sizes, colours and finish. The outlines, roads, footpaths, sky, cars and people walking are not this code's: do not ask to change them. Nor is the camera.`;
 
-export const STREET_REVIEW_RULES = 'You did not make this and have not seen its code: judge only what the pictures show. keep is at most 4 things that are right and must not be broken by the fixes. Reply with JSON only: {"score": 0-10, "fixes": ["..."], "keep": ["..."]}.';
+export const STREET_REVIEW_RULES = 'You did not make this and have not seen its code: judge only what the pictures show. keep is at most 4 things that are right and must not be broken by the fixes. Reply with JSON only: {"score": 0-10, "fixes": ["..."], "keep": ["..."], "better": true or false, only when an earlier version is shown too}.';
+
+/** F-288: the last look at a finished project, as a whole. */
+export const PROJECT_REVIEW_GUIDANCE = `You are the art director who signs off a finished project before a client sees it. You get pictures from its walkthrough, by day and by night, and what was asked for. Judge the whole, not the parts one by one: up to 3 for whether it is what was asked for, 3 for whether it all looks like one place by one designer, 2 for how real it looks by day, 2 for how it looks at night: lamps lit, windows warm, nothing black and nothing glowing that should not. 8 or more is good enough to show.
+fixes are at most 5, the most damaging first. Each names the ONE part to change, by its id from the list, and says what is wrong in the pictures and what to build instead, with sizes, colours and finishes. Use null for the part only when no part in the list is to blame. The sky, the weather and the camera are not to be changed.`;
+export const PROJECT_REVIEW_RULES = 'You did not make this and have not seen its code: judge only what the pictures show. Reply with JSON only: {"score": 0-10, "fixes": [{"part": "id" or null, "what": "..."}], "better": true or false, only when an earlier version is shown too}.';

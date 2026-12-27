@@ -4,12 +4,14 @@
  * With no OPENARCH3D_DATABASE_URL, data is kept in .data/db by PGlite, so nothing needs installing.
  * Set it to a postgres:// URL to use a Postgres server. Other settings are in .env.example.
  */
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { Database } from '@openarch3d/db';
 import { createMediaEngine } from '@openarch3d/media';
-import { ArtifactStore, folderFactsCache, llmFromEnv, loadSigningKey } from '@openarch3d/mcp-router';
-import { createBlenderProvider, createPhotorealRunner, createRenderClient } from '@openarch3d/render-client';
+import { ArtifactStore, folderFactsCache, llmFromEnv } from '@openarch3d/mcp-router';
+import { createBlenderProvider, createRenderClient } from '@openarch3d/render-client';
 import { ENV_PREFIX, SpecError } from '@openarch3d/spec';
 import { createApp } from '@openarch3d/studio';
 import { buildBundle, buildRecorderBundle } from './build-tour.js';
@@ -18,13 +20,22 @@ import { ensureLiteLlm, providerFields } from './litellm.js';
 
 const read = (name: string) => process.env[`${ENV_PREFIX}${name}`];
 
+/** F-278: with no key set, one is made the first time and kept, so links to files still open after a restart. */
+function keptSigningKey(dataDir: string): string {
+  const path = join(dataDir, 'links.secret');
+  if (!existsSync(path)) {
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(path, randomBytes(32).toString('hex'), { mode: 0o600 });
+  }
+  return readFileSync(path, 'utf8').trim();
+}
+
 try {
   const port = Number(read('STUDIO_PORT') ?? 3200);
   const host = read('STUDIO_HOST') ?? '127.0.0.1';
   const dataDir = read('DATA_DIR') ?? '.data';
   const publicUrl = (read('PUBLIC_URL') ?? `http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}`).replace(/\/+$/, '');
-  const signingKey = loadSigningKey();
-  if (!read('SIGNING_KEY')) process.stderr.write(`${ENV_PREFIX}SIGNING_KEY is not set, so file links stop working after a restart.\n`);
+  const signingKey = read('SIGNING_KEY') || keptSigningKey(dataDir);
 
   const db = await Database.open(read('DATABASE_URL') ?? join(dataDir, 'db'));
   // F-247: the one gateway to every AI provider. The studio opens meanwhile; the models follow within a minute.
@@ -39,9 +50,8 @@ try {
     bundle = undefined;
     throw error;
   }));
-  let recorder: Promise<string> | undefined;
-  const media = createMediaEngine({ chromePath: process.env.CHROME_PATH, recorderBundle: () => (recorder ??= buildRecorderBundle()) });
-  if (!media) process.stderr.write('Google Chrome was not found, so videos and marketing files are off. Set CHROME_PATH to turn them on.\n');
+  const media = createMediaEngine({ chromePath: process.env.CHROME_PATH, container: read('CONTAINER') === '1', recorder: buildRecorderBundle });
+  if (!media) process.stderr.write('Google Chrome was not found, so films cannot be made and the AI cannot look at pictures of its own designs. Set CHROME_PATH to turn that on.\n');
   const blenderPath = read('BLENDER_PATH');
   const render = blenderPath ? createRenderClient(createBlenderProvider({ blenderPath, workDir: join(dataDir, 'renders') })) : null;
   const metricsToken = read('METRICS_TOKEN');
@@ -58,8 +68,6 @@ try {
     render,
     // F-222: what the AI said of each country, kept so it is asked once.
     countryFacts: folderFactsCache(join(dataDir, 'country')),
-    // F-224: photo-real pictures and films, when Blender is installed here.
-    photoreal: blenderPath ? createPhotorealRunner({ blenderPath, workDir: join(dataDir, 'renders') }) : null,
     ...(metricsToken ? { metricsToken } : {}),
     secureCookies: publicUrl.startsWith('https://'),
     trustProxy: ['1', 'true'].includes(read('TRUST_PROXY') ?? ''),

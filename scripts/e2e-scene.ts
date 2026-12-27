@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ArtifactStore, callTool, FileSpecStore, JobQueue, NoLlm, sceneTourFile, type ToolContext } from '@openarch3d/mcp-router';
 import { createMediaEngine, findChrome, withChrome } from '@openarch3d/media';
-import { buildBundle, buildRecorderBundle } from './build-tour.js';
+import { buildBundle } from './build-tour.js';
 
 const outDir = process.argv[2];
 if (outDir) mkdirSync(outDir, { recursive: true });
@@ -27,7 +27,7 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 const dir = mkdtempSync(join(tmpdir(), 'scene-e2e-'));
 let bundle: Promise<string> | undefined;
-const media = createMediaEngine({ chromePath, recorderBundle: buildRecorderBundle, software: true })!;
+const media = createMediaEngine({ chromePath, software: true })!;
 const ctx: ToolContext = {
   orgId: 'org-a',
   traceId: 'scene-e2e',

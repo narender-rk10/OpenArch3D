@@ -92,6 +92,8 @@ function siteOf(plan: DistrictPlan, buildingId: string, origin: Point, designed:
   for (const pier of viaductPiers(plan)) for (const [a, b] of ring(pier)) boxes.push(edgeBox(local(a), local(b)));
   // Objects standing in the street, such as a parked truck or a kiosk. Those up on a viaduct are out of reach.
   for (const object of plan.objects) if (object.elevation < 1.5) for (const [a, b] of ring(object.footprint)) boxes.push(edgeBox(local(a), local(b), 0.1));
+  // F-272: and what was placed there by hand.
+  for (const { solid } of plan.items ?? []) if (solid) for (const [a, b] of ring(solid)) boxes.push(edgeBox(local(a), local(b), 0.1));
   // A railway on the ground is fenced along both sides.
   for (const rail of plan.rails) {
     if ((rail.level ?? 'ground') !== 'ground') continue;

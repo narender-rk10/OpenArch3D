@@ -15,7 +15,7 @@ import { Database } from '@openarch3d/db';
 import { createMediaEngine } from '@openarch3d/media';
 import { ArtifactStore, GatewayLlm } from '@openarch3d/mcp-router';
 import { createApp } from '@openarch3d/studio';
-import { buildBundle, buildRecorderBundle } from './build-tour.js';
+import { buildBundle } from './build-tour.js';
 
 const chrome = [
   process.env.CHROME_PATH,
@@ -59,11 +59,10 @@ const PROGRAM = {
 
 /** F-194: what the stand-in answers each of the orchestrator's questions; anything else is read as a brief. */
 function designAnswer(system: string, user: string): string {
-  if (system.includes('router of an architecture studio')) return JSON.stringify({ scope: 'house', title: 'Garden house', structureBrief: 'A 2-bedroom house of 90 m2 with a garden', outputs: ['plan', '3d', 'tour', 'marketing'], style: 'warm minimal', fullDesign: 0, questions: [], assumptions: ['one storey'] });
+  if (system.includes('router of an architecture studio')) return JSON.stringify({ scope: 'house', title: 'Garden house', structureBrief: 'A 2-bedroom house of 90 m2 with a garden', outputs: ['plan', '3d', 'tour'], style: 'warm minimal', fullDesign: 0, questions: [], assumptions: ['one storey'] });
   if (system.startsWith('You are the art director of an architecture studio')) return JSON.stringify({ summary: 'Warm minimal: white plaster, oak, linen.', palette: ['#f4efe6', '#d8c3a5', '#a07d5a', '#3d3a35'], materials: ['oak', 'plaster'], windows: 'slim black frames', roofs: 'flat', era: 'contemporary', furniture: 'low oak pieces', light: 'soft daylight' });
   if (system.includes('interior designer')) return JSON.stringify({ wall: user.includes('Bathroom') ? '#e9e4da' : '#efe6d8', floor: user.includes('Bathroom') ? 'porcelain-tile' : 'oak-floor', ceiling: 'paint-white', furniture: 'a low sofa, an oak table and a rug', mood: 'calm' });
   if (system.includes('exterior of a building')) return JSON.stringify({ facade: '#e8e0d2', trim: '#2b2b2b', notes: '' });
-  if (system.includes('marketing words')) return JSON.stringify({ headline: 'A calm garden house', tagline: 'Oak floors and soft light.', features: ['Garden'] });
   if (system.includes('whole 3D scene')) return `\`\`\`js
 function build({ THREE, kit }) {
   const scene = new THREE.Group();
@@ -97,14 +96,14 @@ const standIn = createServer((req, res) => {
       const lastUser = [...request.messages].reverse().find((m: { role: string }) => m.role === 'user').content as string;
       const start = request.messages.findLastIndex((m: { role: string }) => m.role === 'user');
       const done = request.messages.slice(start).filter((m: { role: string }) => m.role === 'tool').length;
-      const script = /buyer/i.test(lastUser) ? ['walkthrough_view'] : /price is/i.test(lastUser) ? ['selling_details'] : /flyer|square post/i.test(lastUser) ? ['create_marketing'] : /tour/i.test(lastUser) ? ['create_tour'] : ['parse_brief', 'compile_plan'];
+      const script = /buyer/i.test(lastUser) ? ['walkthrough_view'] : /price is/i.test(lastUser) ? ['selling_details'] : /tour/i.test(lastUser) ? ['create_tour'] : ['parse_brief', 'compile_plan'];
       const next = script[done];
       if (next) {
         toolCalls.push(next);
-        const args = next === 'parse_brief' ? { brief: lastUser } : next === 'selling_details' ? { businessName: 'Sample Homes', headline: 'A bright home', price: 'INR 1.25 Cr' } : next === 'create_marketing' ? { format: /square/i.test(lastUser) ? 'social-square' : 'flyer', headline: 'Written by the model' } : next === 'walkthrough_view' ? { show: 'share-buyers' } : {};
+        const args = next === 'parse_brief' ? { brief: lastUser } : next === 'selling_details' ? { businessName: 'Sample Homes', headline: 'A bright home', price: 'INR 1.25 Cr' } : next === 'walkthrough_view' ? { show: 'share-buyers' } : {};
         message = { role: 'assistant', content: null, tool_calls: [{ id: `call-${toolCalls.length}`, type: 'function', function: { name: next, arguments: JSON.stringify(args) } }] };
       } else {
-        message = { role: 'assistant', content: /buyer/i.test(lastUser) ? 'The link for buyers is in the Tour tab: create it and send it.' : /flyer/i.test(lastUser) ? 'Your flyer is being made, and will appear in the Marketing tab.' : /tour/i.test(lastUser) ? 'Your walkthrough is ready in the Tour tab.' : 'Your plan is ready in the Plan tab. I assumed a 2.7 m ceiling. Would you like a walkthrough next?' };
+        message = { role: 'assistant', content: /buyer/i.test(lastUser) ? 'The link for buyers is in the Tour tab: create it and send it.' : /tour/i.test(lastUser) ? 'Your walkthrough is ready in the Tour tab.' : 'Your plan is ready in the Plan tab. I assumed a 2.7 m ceiling. Would you like a walkthrough next?' };
       }
     }
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -127,7 +126,7 @@ const app = createApp({
   artifacts: new ArtifactStore(join(data, 'files'), publicUrl, 'e2e-key'),
   signingKey: 'e2e-key',
   tourBundle: () => (bundle ??= buildBundle()),
-  media: createMediaEngine({ chromePath: chrome, recorderBundle: buildRecorderBundle }),
+  media: createMediaEngine({ chromePath: chrome, software: true }),
   webDir,
   log: () => undefined,
 });
@@ -259,10 +258,10 @@ try {
 
   console.log('Sign up');
   await page.go('/');
-  check('a new visitor sees the homepage', await page.waitFor(has('Write what you want to build.')));
+  check('a new visitor sees the homepage', await page.waitFor(has('Describe it. Change it.')));
   await sleep(2600);
   await page.shot('00-homepage');
-  for (const section of ['how', 'features', 'who']) {
+  for (const section of ['start', 'model', 'services', 'views', 'who']) {
     await page.eval(`document.getElementById('${section}').scrollIntoView({ behavior: 'instant' })`);
     await sleep(150);
     await page.shot(`00-homepage-${section}`);
@@ -427,34 +426,15 @@ try {
   await sleep(200);
   await page.shot('11-editor-refused');
 
-  console.log('Marketing');
-  await page.openStep('3D Views', 'Video & marketing');
-  check('the marketing tab opens', await page.waitFor(has('Selling details'), 15000));
-  check('India is reminded about registration numbers', await page.waitFor(has('RERA'), 8000));
-  // F-233: the details and the advert are asked of the assistant; the tab shows them.
+  console.log('Selling details and the film page');
+  await page.openStep('3D Views', 'Walkthrough film');
+  check('the film page opens', await page.waitFor(has('Tell the assistant what you want'), 15000));
+  // F-233: the details are told to the assistant; the buyers' link and an advert use them.
   await page.fill('.chat-form textarea', 'We are Sample Homes, the price is INR 1.25 Cr');
   await page.clickText('Send');
-  check('the details are saved', await page.waitFor(`document.querySelector('.selling')?.innerText.includes('INR 1.25 Cr')`, 40000));
-  await page.shot('12-marketing');
+  check('the details are saved', await page.waitFor(`fetch('/api/projects/${projectId}/marketing').then((r) => r.json()).then((r) => r.copy.price === 'INR 1.25 Cr' && r.copy.headline === 'A bright home' && r.copy.businessName === 'Sample Homes')`, 40000));
   await page.waitFor(`!document.querySelector('.chat-form textarea').disabled && !document.querySelector('.chat .spinner')`, 20000);
-  await page.fill('.chat-form textarea', 'Make a square post');
-  await page.clickText('Send');
-  check('a square post gets made, and is listed', await page.waitFor(has('Made so far'), 120000));
-  check('its picture loads', await page.waitFor("document.querySelector('img.output-media')?.naturalWidth === 1080", 15000));
-  const remembered = await page.eval<any>(`fetch('/api/projects/${projectId}/marketing').then((r) => r.json())`);
-  check('saved details survive', remembered.copy.headline === 'A bright home' && remembered.copy.price === 'INR 1.25 Cr' && remembered.copy.businessName === 'Sample Homes', remembered.copy);
-  await sleep(300);
-  await page.shot('13-marketing-made');
-
-  console.log('Asking for a flyer, in the chat');
-  await page.fill('.chat-form textarea', 'Please make a flyer for this home');
-  await page.clickText('Send');
-  check('the reply arrives', await page.waitFor(has('being made'), 40000));
-  check('the model chose create_marketing', toolCalls.at(-1) === 'create_marketing', toolCalls);
-  check('the flyer appears in the tab by itself', await page.waitFor(has('Open Flyer'), 120000));
-  const flyerUrl = await page.eval<string>("[...document.querySelectorAll('a')].find((a) => a.textContent === 'Open Flyer').href");
-  const flyer = await fetch(flyerUrl);
-  check('the flyer link works', flyer.status === 200 && flyer.headers.get('content-type') === 'application/pdf', flyer.status);
+  await page.shot('12-film');
 
   console.log('Sharing with a professional');
   await page.clickText('Drawings, PDF, DXF, IFC, 3D…');
@@ -497,7 +477,7 @@ try {
   await page.clickText('Send');
   check('the model chose walkthrough_view', await page.waitFor(has('link for buyers is in the Tour tab'), 40000) && toolCalls.at(-1) === 'walkthrough_view', toolCalls);
   check('the Tour tab opens with the buyers\' link panel', await page.waitFor("document.querySelector('.buyer-card') !== null", 40000));
-  check('the panel knows the price and headline from Marketing', !(await text(page)).includes('no price'), await page.eval("document.querySelector('.buyer-card').innerText"));
+  check('the panel knows the saved price and headline', !(await text(page)).includes('no price'), await page.eval("document.querySelector('.buyer-card').innerText"));
   await page.clickText('Create the link');
   check('a buyer link is made', await page.waitFor("document.querySelector('.buyer-card input[readonly]') !== null", 15000));
   const buyerLink = await page.eval<string>("document.querySelector('.buyer-card input[readonly]').value");
@@ -542,14 +522,14 @@ try {
 
   console.log('Phone, in the new tabs');
   await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-  for (const [group, tab] of [['Model', 'Plan & edit'], ['3D Views', 'Video & marketing']] as const) {
+  for (const [group, tab] of [['Model', 'Plan & edit'], ['3D Views', 'Walkthrough film']] as const) {
     await page.openStep(group, tab);
     await sleep(800);
     const sideways = await page.eval<number>('document.documentElement.scrollWidth - innerWidth');
     check(`${tab} has no sideways scrolling at phone width`, sideways <= 0, sideways);
   }
   await sleep(200);
-  await page.shot('16-phone-marketing');
+  await page.shot('16-phone-film');
   await page.send('Emulation.setDeviceMetricsOverride', { width: 1360, height: 860, deviceScaleFactor: 1, mobile: false });
 
   console.log('State is saved');
@@ -624,7 +604,7 @@ try {
   // Clicked after the evaluation returns: a direct click here left Chrome's reply pending for good,
   // although the page itself carried on and signed out.
   await page.eval(`setTimeout(() => document.querySelector('dialog[open] .confirm-yes').click(), 50)`);
-  check('signing out returns to the homepage', await page.waitFor(has('Write what you want to build.')));
+  check('signing out returns to the homepage', await page.waitFor(has('Describe it. Change it.')));
   await page.clickText('Get started');
   await page.waitFor(has('Create your account'));
   await page.fill('input[name=email]', 'other@example.com');

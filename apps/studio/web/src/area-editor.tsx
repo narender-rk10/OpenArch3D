@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { api, type Project } from './api.js';
 import { askAssistant } from './ask.js';
+import { cornersOf, type CatalogueItem } from './furniture-fit.js';
+import { FurniturePanel, uploadModel } from './furniture-panel.js';
+import { SizeField } from './size-field.js';
+import './model-editor.css';
 
 type Point = [number, number];
 
@@ -33,7 +37,23 @@ interface Placement {
   placeId: string;
   defId: string;
   at: Point | { along: string; t: number; offset?: number };
+  rotation?: number;
 }
+/** F-272: a catalogue piece or an uploaded model standing outdoors. */
+interface OutdoorItem {
+  itemId: string;
+  name: string;
+  src: string;
+  at: Point;
+  turn: number;
+  scale: [number, number, number];
+  size: [number, number, number];
+}
+type ItemEdit =
+  | { type: 'placeItem'; src: string; at: Point; turn: number }
+  | { type: 'setItem'; itemId: string; at?: Point; turn?: number; scale?: [number, number, number] }
+  | { type: 'copyItem'; itemId: string; at: Point }
+  | { type: 'removeItem'; itemId: string };
 interface Area {
   name: string;
   scale?: string;
@@ -42,6 +62,7 @@ interface Area {
   rails: Rail[];
   parcels: Parcel[];
   objects?: Placement[];
+  items?: OutdoorItem[];
   context?: {
     source: string;
     buildings: { outline: Point[]; height: number; name?: string; estimated?: boolean }[];
@@ -62,7 +83,7 @@ interface AreaData {
 }
 
 type Selection =
-  | { kind: 'road' | 'rail' | 'plot' | 'existing' | 'object' | 'building'; index: number }
+  | { kind: 'road' | 'rail' | 'plot' | 'existing' | 'object' | 'item' | 'building'; index: number }
   | null;
 type Tool = 'select' | 'plot' | 'road';
 
@@ -95,6 +116,7 @@ const middleOf = (points: readonly Point[]): Point => {
   const ys = points.map((p) => p[1]);
   return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
 };
+const outlineOf = (i: Pick<OutdoorItem, 'at' | 'turn' | 'size' | 'scale'>) => cornersOf(i.at, i.turn, i.size[0] * i.scale[0], i.size[2] * i.scale[2]);
 const flip = (points: readonly Point[]) => points.map(([x, y]) => `${x},${-y}`).join(' ');
 const nameOf = (base: string, taken: Set<string>) => {
   let n = taken.size + 1;
@@ -122,6 +144,13 @@ export function AreaEditor({ project, version, onChanged, list, focus }: { proje
   const gesture = useRef<{ kind: 'pan' | 'move'; start: Point; client: Point; view?: { x: number; y: number; w: number; h: number } } | null>(null);
   const history = useRef<{ district: Area; origins: Point[] }[]>([]);
   const ownEdits = useRef(0);
+  // F-272: things placed outdoors.
+  const [adding, setAdding] = useState(false);
+  const [placing, setPlacing] = useState<CatalogueItem | null>(null);
+  const [ghost, setGhost] = useState<Point | null>(null);
+  const [uploads, setUploads] = useState(0);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const waiting = useRef(0);
 
   const load = useCallback(async () => {
     const result = await api<AreaData>(`/projects/${project.id}/area`);
@@ -174,6 +203,55 @@ export function AreaEditor({ project, version, onChanged, list, focus }: { proje
     },
     [data, project.id, load, onChanged],
   );
+
+  /** F-272: changes to a piece are saved one after another, and it follows the hand at once, so quick clicks all count. */
+  const sendItem = useCallback(
+    (edit: ItemEdit, note: string) => {
+      if (!data?.area) return;
+      const before = { district: data.area, origins: data.buildings.map((b) => b.origin) };
+      setProblem(null);
+      setSaved('');
+      if (edit.type === 'setItem') {
+        setData((d) => (d?.area ? { ...d, area: { ...d.area, items: (d.area.items ?? []).map((i) => (i.itemId === edit.itemId ? { ...i, ...(edit.at ? { at: edit.at } : {}), ...(edit.turn !== undefined ? { turn: edit.turn } : {}), ...(edit.scale ? { scale: edit.scale } : {}) } : i)) } } : d));
+      }
+      waiting.current++;
+      queue.current = queue.current.then(async () => {
+        let made: { itemId?: string; notes: string[] } | null = null;
+        try {
+          made = await api<{ itemId?: string; notes: string[] }>(`/projects/${project.id}/area`, { item: edit });
+          history.current.push(before);
+          setSaved([note, ...made.notes].join(' '));
+          ownEdits.current++;
+          onChanged();
+        } catch (error) {
+          const failure = error as Error & { hint?: string };
+          setProblem({ message: failure.message, ...(failure.hint ? { hint: failure.hint } : {}) });
+        }
+        // What the server holds, once nothing more is on its way.
+        if (--waiting.current > 0) return;
+        const now = await load().catch(() => null);
+        if (made && (edit.type === 'placeItem' || edit.type === 'copyItem')) {
+          const index = (now?.area?.items ?? []).findIndex((i) => i.itemId === made.itemId);
+          if (index >= 0) setSelected({ kind: 'item', index });
+        }
+      });
+    },
+    [data, project.id, load, onChanged],
+  );
+
+  const upload = async (file: File) => {
+    setProblem(null);
+    setSaved('Uploading the model…');
+    try {
+      const item = await uploadModel(file);
+      setUploads((n) => n + 1);
+      setPlacing(item);
+      setSaved(`${item.name} is ready. Click on the map where it goes.`);
+    } catch (error) {
+      setSaved('');
+      setProblem({ message: (error as Error).message });
+    }
+  };
 
   /** A point on screen in area metres, east and north. */
   const toArea = useCallback((clientX: number, clientY: number): Point => {
@@ -247,6 +325,17 @@ export function AreaEditor({ project, version, onChanged, list, focus }: { proje
   };
 
   const removePatch = removeOps;
+  const removeSelected = () => {
+    if (!selected) return;
+    if (selected.kind === 'item') sendItem({ type: 'removeItem', itemId: area.items![selected.index]!.itemId }, 'Removed.');
+    else if (removePatch(selected).length) void send(removePatch(selected), 'Removed.');
+    setSelected(null);
+  };
+  const put = (item: CatalogueItem, at: Point) => {
+    setPlacing(null);
+    setGhost(null);
+    sendItem({ type: 'placeItem', src: item.src, at, turn: 0 }, `${item.name} placed.`);
+  };
 
   const finishDrawing = () => {
     // A double-click lands twice on the same spot: keep points at least half a metre apart.
@@ -265,6 +354,8 @@ export function AreaEditor({ project, version, onChanged, list, focus }: { proje
 
   const onDown = (event: ReactPointerEvent<SVGSVGElement>, hit?: NonNullable<Selection>) => {
     if (busy) return;
+    // It lands where the pointer is let go.
+    if (placing) return void event.stopPropagation();
     const at = toArea(event.clientX, event.clientY);
     if (tool !== 'select') {
       event.stopPropagation();
@@ -285,6 +376,7 @@ export function AreaEditor({ project, version, onChanged, list, focus }: { proje
   const onMove = (event: ReactPointerEvent<SVGSVGElement>) => {
     const at = toArea(event.clientX, event.clientY);
     if (tool !== 'select') setHover(at);
+    if (placing) setGhost(at);
     const g = gesture.current;
     if (!g) return;
     if (g.kind === 'pan' && g.view) {
@@ -296,10 +388,16 @@ export function AreaEditor({ project, version, onChanged, list, focus }: { proje
     }
   };
 
-  const onUp = () => {
+  const onUp = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (placing) return put(placing, toArea(event.clientX, event.clientY));
     const g = gesture.current;
     gesture.current = null;
     if (g?.kind === 'move' && selected && dragBy && Math.hypot(dragBy[0], dragBy[1]) > 0.3) {
+      if (selected.kind === 'item') {
+        const item = area.items![selected.index]!;
+        setDragBy(null);
+        return sendItem({ type: 'setItem', itemId: item.itemId, at: shift([item.at], dragBy)[0]! }, `${item.name} moved.`);
+      }
       const patch = movePatch(selected, dragBy);
       if (patch.length > 0) void send(patch, `Moved ${Math.round(Math.hypot(dragBy[0], dragBy[1]))} m.`);
       else setDragBy(null);
@@ -328,6 +426,7 @@ export function AreaEditor({ project, version, onChanged, list, focus }: { proje
         <button aria-pressed={tool === 'plot'} onClick={() => { setTool('plot'); setSelected(null); setDrawing([]); }} title="Click each corner; double-click to finish">Draw plot</button>
         <button aria-pressed={tool === 'road'} onClick={() => { setTool('road'); setSelected(null); setDrawing([]); }} title="Click along the road; double-click to finish">Draw road</button>
         </div>
+        <button className="button" aria-pressed={adding} onClick={() => { setAdding((on) => !on); setPlacing(null); setTool('select'); setDrawing([]); }} title="Trees, garden things and your own 3D models, placed outdoors">Add items</button>
         <span className="spacer" />
         <button className="button" onClick={() => zoom(0.7)} aria-label="Zoom in">+</button>
         <button className="button" onClick={() => zoom(1 / 0.7)} aria-label="Zoom out">−</button>
@@ -336,19 +435,19 @@ export function AreaEditor({ project, version, onChanged, list, focus }: { proje
       <div className="area-body">
         <svg
           ref={svg}
-          className={`area-map ${tool !== 'select' ? 'drawing' : ''}`}
+          className={`area-map ${tool !== 'select' || placing ? 'drawing' : ''}`}
           viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
           preserveAspectRatio="xMidYMid meet"
           onPointerDown={(event) => onDown(event)}
           onPointerMove={onMove}
           onPointerUp={onUp}
-          onPointerLeave={() => setHover(null)}
+          onPointerLeave={() => { setHover(null); setGhost(null); }}
           onDoubleClick={() => tool !== 'select' && finishDrawing()}
           onWheel={(event) => zoom(event.deltaY > 0 ? 1.15 : 1 / 1.15, toArea(event.clientX, event.clientY))}
           onKeyDown={(event) => {
-            if (event.key === 'Escape') setDrawing([]);
+            if (event.key === 'Escape') { setDrawing([]); setPlacing(null); setGhost(null); }
             if (event.key === 'Enter') finishDrawing();
-            if ((event.key === 'Delete' || event.key === 'Backspace') && selected && removePatch(selected).length) void send(removePatch(selected), 'Removed.');
+            if ((event.key === 'Delete' || event.key === 'Backspace') && selected) removeSelected();
           }}
           tabIndex={0}
           role="application"
@@ -390,20 +489,52 @@ export function AreaEditor({ project, version, onChanged, list, focus }: { proje
               </circle>
             ) : null,
           )}
+          {area.items?.map((item, i) => (
+            <g key={item.itemId} className={`area-item ${isSel('item', i) ? 'chosen' : ''}`} transform={offset('item', i)} onPointerDown={(e) => onDown(e as unknown as ReactPointerEvent<SVGSVGElement>, { kind: 'item', index: i })}>
+              <title>{item.name}</title>
+              <circle cx={item.at[0]} cy={-item.at[1]} r={view.w / 90} />
+              <polygon points={flip(outlineOf(item))} style={hairline} />
+            </g>
+          ))}
+          {placing && ghost && (
+            <g className="area-item ghost">
+              <circle cx={ghost[0]} cy={-ghost[1]} r={view.w / 90} />
+              <polygon points={flip(cornersOf(ghost, 0, placing.size[0], placing.size[2]))} style={hairline} />
+            </g>
+          )}
           {drawing.length > 0 && (
             <polyline points={flip(hover ? [...drawing, hover] : drawing)} className={`area-draft ${tool}`} strokeWidth={tool === 'road' ? 12 : undefined} style={tool === 'plot' ? hairline : undefined} />
           )}
         </svg>
         <div className="area-side">
-        {list}
+        {!adding && list}
         <AreaPanel
           area={area}
           buildings={data.buildings}
           selected={selected}
           busy={busy}
           onChange={(patch, note) => void send(patch, note)}
-          onRemove={() => selected && void send(removePatch(selected), 'Removed.')}
+          onItem={sendItem}
+          onRemove={removeSelected}
         />
+        {adding && (
+          <FurniturePanel
+            title="Add items"
+            outdoors
+            placing={placing}
+            uploads={uploads}
+            coded={[]}
+            onHold={(item) => { setPlacing(item); if (item && matchMedia('(max-width: 760px)').matches) svg.current?.scrollIntoView({ block: 'nearest' }); setSelected(null); if (item) setSaved(`Drag ${item.name.toLowerCase()} on to the map, or click where it goes.`); }}
+            onPut={(item) => put(item, [round(view.x + view.w / 2), round(-(view.y + view.h / 2))])}
+            onUpload={(file) => void upload(file)}
+            onClose={() => { setAdding(false); setPlacing(null); setGhost(null); }}
+          />
+        )}
+        {adding && (
+          <button type="button" className="button" onClick={() => askAssistant('Make this and place it on the map (say what it is, and by which road or plot): ')}>
+            Ask for something else
+          </button>
+        )}
         </div>
       </div>
       <div className="area-status" role="status">
@@ -422,6 +553,7 @@ function AreaPanel({
   selected,
   busy,
   onChange,
+  onItem,
   onRemove,
 }: {
   area: Area;
@@ -429,6 +561,7 @@ function AreaPanel({
   selected: Selection;
   busy: boolean;
   onChange: (patch: unknown[], note: string) => void;
+  onItem: (edit: ItemEdit, note: string) => void;
   onRemove: () => void;
 }) {
   const field = (label: string, input: ReactNode) => (
@@ -551,12 +684,49 @@ function AreaPanel({
       </aside>
     );
   }
+  if (kind === 'item') {
+    const item = area.items?.[index];
+    if (!item) return null;
+    const { itemId } = item;
+    const turned = (by: number) => onItem({ type: 'setItem', itemId, turn: round((item.turn + by) % (Math.PI * 2)) }, 'Turned.');
+    const sized = (side: 0 | 1 | 2, to: number) => {
+      const scale = [...item.scale] as OutdoorItem['scale'];
+      scale[side] = Math.max(0.1, Math.min(20, to / item.size[side]));
+      onItem({ type: 'setItem', itemId, scale }, 'Size changed.');
+    };
+    return (
+      <aside className="area-panel">
+        <h3>{item.name}</h3>
+        <div>
+          {([['Width', 0], ['Length', 2], ['Height', 1]] as const).map(([label, side]) => (
+            <SizeField key={`${label}-${itemId}`} label={label} value={item.size[side] * item.scale[side]} step={0.1} onSave={(to) => sized(side, to)} />
+          ))}
+        </div>
+        <div className="me-buttons">
+          <button type="button" className="button" onClick={() => turned(Math.PI / 12)}>Turn 15°</button>
+          <button type="button" className="button" onClick={() => turned(Math.PI / 2)}>Turn 90°</button>
+          <button type="button" className="button" onClick={() => onItem({ type: 'copyItem', itemId, at: [round(item.at[0] + item.size[0] * item.scale[0] + 0.5), item.at[1]] }, 'Copied.')}>Copy</button>
+          <button type="button" className="button" onClick={onRemove}>Remove</button>
+        </div>
+        <p className="muted small">Drag it on the map to move it. It shows in the 3D model and the walkthrough.</p>
+      </aside>
+    );
+  }
   if (kind === 'object') {
+    const object = area.objects![index]!;
+    const { at } = object;
+    const used = new Set(area.objects!.map((o) => o.placeId));
     return (
       <aside className="area-panel">
         <h3>Object</h3>
-        <p className="small">{area.objects![index]!.defId}</p>
-        {remove}
+        <p className="small">{object.defId.replace(/-/g, ' ')}, made by the assistant.</p>
+        <div className="me-buttons">
+          <button type="button" className="button" disabled={busy} onClick={() => onChange([{ op: 'add', path: `/district/objects/${index}/rotation`, value: ((object.rotation ?? 0) + 45) % 360 }], 'Turned.')}>Turn 45°</button>
+          {Array.isArray(at) && (
+            <button type="button" className="button" disabled={busy} onClick={() => onChange([{ op: 'add', path: '/district/objects/-', value: { ...object, placeId: nameOf(object.defId.slice(0, 30), used), at: [at[0] + 3, at[1]] } }], 'Copied.')}>Copy</button>
+          )}
+          {remove}
+        </div>
       </aside>
     );
   }
@@ -614,6 +784,12 @@ export function resolvePick(data: { area: Area | null; buildings: DesignedBuildi
   if (!area) return null;
   const object = pick.specRef?.startsWith('object:') ? (area.objects ?? []).findIndex((o) => o.placeId === pick.specRef!.split(':')[1]) : -1;
   if (object >= 0) return { kind: 'object', index: object };
+  // F-272: a placed piece, by its outline on the ground; the smallest where two stand together.
+  const item = (area.items ?? [])
+    .map((i, index) => ({ index, size: areaOf(outlineOf(i)), hit: inside(pick.at, outlineOf(i)) }))
+    .filter((i) => i.hit)
+    .sort((a, b) => a.size - b.size)[0];
+  if (item && pick.height < area.items![item.index]!.size[1] * area.items![item.index]!.scale[1] + 1) return { kind: 'item', index: item.index };
   const designed = data.buildings.find((b) => b.outline && inside(pick.at, b.outline));
   if (designed) return { kind: 'building', index: designed.index };
   if (pick.height > 0.4) {
@@ -665,11 +841,11 @@ export function PickPanel({
     };
   }, [project.id, version]);
   const selected = data ? resolvePick(data, pick) : null;
-  const send = async (patch: unknown[], note: string) => {
+  const send = async (change: { patch: unknown[] } | { item: ItemEdit }, note: string) => {
     setBusy(true);
     setMessage('');
     try {
-      const result = await api<{ notes: string[] }>(`/projects/${project.id}/area`, { patch });
+      const result = await api<{ notes: string[] }>(`/projects/${project.id}/area`, change);
       setMessage([note, 'The 3D view is being rebuilt with it.', ...result.notes].join(' '));
       onChanged();
     } catch (error) {
@@ -687,7 +863,7 @@ export function PickPanel({
       </button>
       {extra}
       {selected ? (
-        <AreaPanel area={data.area} buildings={data.buildings} selected={selected} busy={busy} onChange={(patch, note) => void send(patch, note)} onRemove={() => void send(removeOps(selected), 'Removed.')} />
+        <AreaPanel area={data.area} buildings={data.buildings} selected={selected} busy={busy} onChange={(patch, note) => void send({ patch }, note)} onItem={(item, note) => void send({ item }, note)} onRemove={() => void send(selected.kind === 'item' ? { item: { type: 'removeItem', itemId: data.area!.items![selected.index]!.itemId } } : { patch: removeOps(selected) }, 'Removed.')} />
       ) : (
         <p className="small">Nothing to change there. Click a building, road, rail line, plot or object.</p>
       )}

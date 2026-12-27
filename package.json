@@ -23,7 +23,6 @@
     "litellm": "tsx --env-file-if-exists=.env --conditions=workspace-source scripts/litellm.ts",
     "litellm:install": "tsx scripts/litellm.ts install",
     "e2e:studio": "tsx --conditions=workspace-source scripts/e2e-studio.ts",
-    "e2e:media": "tsx --conditions=workspace-source scripts/e2e-media.ts",
     "e2e:scene": "tsx --conditions=workspace-source scripts/e2e-scene.ts",
     "cli": "tsx --env-file-if-exists=.env --conditions=workspace-source packages/cli/src/main.ts"
   },

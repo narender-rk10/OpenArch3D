@@ -85,6 +85,26 @@ export function buildingSpec(project: ProjectSpec, buildingId?: string): Buildin
   };
 }
 
+/**
+ * F-283: a building of an area as it stands on its own plot, for checks against the plot's boundary: the site is the
+ * plot's rectangle and the origin is measured from its corner. With no plot of its own, the spec is returned as given.
+ * For reading only: written back, it would shrink the whole area to one plot.
+ * @deterministic
+ */
+export function onOwnPlot(project: ProjectSpec, spec: BuildingSpec): BuildingSpec {
+  const parcel = project.district?.parcels.find((p) => p.buildingId !== undefined && p.buildingId === spec.building?.buildingId);
+  if (!parcel || !spec.building) return spec;
+  const xs = parcel.polygon.map((p) => p[0]);
+  const ys = parcel.polygon.map((p) => p[1]);
+  const [x0, y0] = [Math.min(...xs), Math.min(...ys)];
+  const back = parcel.setback;
+  return {
+    ...spec,
+    site: { ...spec.site, width: Math.max(...xs) - x0, depth: Math.max(...ys) - y0, ...(back !== undefined ? { setbacks: { n: back, s: back, e: back, w: back } } : {}) },
+    building: { ...spec.building, origin: [spec.building.origin[0] - x0, spec.building.origin[1] - y0] },
+  };
+}
+
 /** Every building of a project as a `BuildingSpec`, in order. @deterministic */
 export function buildingSpecs(project: ProjectSpec): BuildingSpec[] {
   return project.buildings.map((building) => buildingSpec(project, building.buildingId));

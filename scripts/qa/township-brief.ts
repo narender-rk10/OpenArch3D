@@ -36,7 +36,7 @@ const llm: Llm = {
   },
 };
 const bundle = buildBundle();
-const media = createMediaEngine({ chromePath: process.env.CHROME_PATH, recorderBundle: async () => '', software: true })!;
+const media = createMediaEngine({ chromePath: process.env.CHROME_PATH, software: true })!;
 const jobs = new JobQueue();
 const specs = new FileSpecStore(join(shots, 'specs'));
 const ctx = { orgId: 'qa', traceId: 'qa', llm, specs, jobs, signingKey: 'k', artifacts: new ArtifactStore(join(shots, 'files'), 'http://127.0.0.1:9', 'k'), media, tourBundle: () => bundle, now: () => new Date(), log: () => undefined } as unknown as ToolContext;

@@ -39,6 +39,12 @@
 .eng-values dd {
   margin: 0;
 }
+.eng-layout p {
+  margin: 0 0 10px;
+}
+.eng-layout {
+  margin-bottom: 14px;
+}
 .eng-actions {
   display: flex;
   flex-wrap: wrap;

@@ -11,6 +11,8 @@ import { armGeometry, hairGeometry, headGeometry, legGeometry, torsoGeometry } f
 import { random as seededRandom } from '../traffic.js';
 import { createFinishes } from './finish.js';
 import { createFurnish, FURNISH_MATERIALS } from './furnish.js';
+import { createOutdoors } from './outdoors.js';
+import { createPieces } from './pieces.js';
 import { createShapes } from './shapes.js';
 import { createStreets } from './street.js';
 
@@ -521,7 +523,9 @@ export function createKit(seed: number) {
   // F-258: materials in any colour made by code, soft shapes, and finishes on the room itself.
   const finish = createFinishes();
   const shapes = createShapes(mesh, random);
-  const kit = { finish, ...shapes, material, mesh, box, cylinder, sphere, extrude, walls, building, road, ground, instances, tree, trees, car, person, lamp, random, noise, canvasTexture, offset, ...furnish };
+  // F-286: pieces with more making in them, and rides that move, each adjustable in size, finish and colour.
+  const deps = { mesh, box, cylinder, roundedBox: furnish.roundedBox, soft: shapes.soft, instances, material, finish, canvasTexture, random };
+  const kit = { ...createPieces(deps), ...createOutdoors(deps), finish, ...shapes, material, mesh, box, cylinder, sphere, extrude, walls, building, road, ground, instances, tree, trees, car, person, lamp, random, noise, canvasTexture, offset, ...furnish };
   // F-260: a real place's buildings, each made by the place's own code.
   return { ...kit, streets: createStreets(kit) };
 }

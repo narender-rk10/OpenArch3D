@@ -21,7 +21,7 @@ console.log('code:', codeProblems(code));
 const dir = mkdtempSync(join(tmpdir(), 'qa-room-show-'));
 const began = Date.now();
 const bundle = buildBundle();
-const ctx = { orgId: 'qa', artifacts: new ArtifactStore(join(dir, 'files'), 'http://127.0.0.1:9', 'k'), media: createMediaEngine({ chromePath: process.env.CHROME_PATH, recorderBundle: async () => '' }), tourBundle: () => bundle, log: () => undefined } as never;
+const ctx = { orgId: 'qa', artifacts: new ArtifactStore(join(dir, 'files'), 'http://127.0.0.1:9', 'k'), media: createMediaEngine({ chromePath: process.env.CHROME_PATH }), tourBundle: () => bundle, log: () => undefined } as never;
 try {
   // Only ever run in the browser's sandbox, as the studio does.
   const { errors, report } = await checkScene(ctx, spec.specId, { prompt: 'a room', code, animated: false, seed: 1 });

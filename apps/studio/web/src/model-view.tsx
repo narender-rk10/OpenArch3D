@@ -12,8 +12,11 @@ import { alongWall, drawnSize, slabGeometry, snapDraw, toScene, wallAxes, wallFr
 
 import { reportScene, type PlacedMarks } from './report-scene.js';
 import { servicesLayer, type ServicesEditing } from './model-services.js';
+import { fitAt, planOf, sizeOf, type HomeFurniture, type PlacedPiece, type Placing, type Spot } from './furniture-fit.js';
+import { furnitureModel } from './furniture-models.js';
+import { coatMaterial, keyOf, wallAt, wallSheet, type Coat, type PaintTarget } from './paint-areas.js';
 
-export type Tool = 'select' | 'door' | 'window' | 'wall' | 'measure';
+export type Tool = 'select' | 'door' | 'window' | 'wall' | 'measure' | 'paint';
 export type Look = 'shaded' | 'white' | 'xray' | 'lines';
 export type Section = { axis: 'height' | 'east' | 'north'; at: number } | null;
 
@@ -34,6 +37,14 @@ export interface ModelViewProps {
   editing?: ServicesEditing;
   /** F-245: a report's devices, to look at; the building is then not picked or changed. */
   placed?: PlacedMarks;
+  /** F-269: what stands in the rooms, and the piece in hand, which goes where the model is next clicked or let go over. */
+  furniture?: HomeFurniture | null;
+  placing?: Placing | null;
+  onPlace?: (spot: Spot) => void;
+  onMoveObject?: (objectId: string, spot: Spot) => Promise<unknown>;
+  /** F-274: what walls, floors, doors and windows are painted with, and what a click with the brush covers. */
+  coat?: Coat;
+  brush?: { areas: (levelIndex: number, at: PaintTarget) => PaintTarget[]; onPaint: (levelIndex: number, at: PaintTarget) => void };
   onSelect: (selection: Selection, levelIndex: number) => void;
   onAddOpening: (wallId: string, kind: 'door' | 'window', offset: number) => void;
   onDraw: (point: DrawPoint) => void;
@@ -67,11 +78,13 @@ export default function ModelView(props: ModelViewProps) {
   live.current = props;
   const [failed, setFailed] = useState(false);
   const [ortho, setOrtho] = useState(false);
-  const { levels, levelIndex, alone, selection, tool, draft, look, section, labels, services, editing, placed } = props;
+  const { levels, levelIndex, alone, selection, tool, draft, look, section, labels, services, editing, placed, furniture, placing, coat } = props;
 
   // The renderer, camera and pointer live as long as the view; the plan is drawn again when it changes.
   const rebuild = useRef<(() => void) | null>(null);
   const restyle = useRef<(() => void) | null>(null);
+  const refurnish = useRef<(() => void) | null>(null);
+  const recoat = useRef<(() => void) | null>(null);
   useEffect(() => {
     const el = host.current!;
     let renderer: THREE.WebGLRenderer;
@@ -150,7 +163,7 @@ export default function ModelView(props: ModelViewProps) {
     const invisible = new THREE.MeshBasicMaterial({ visible: false });
 
     interface Part {
-      kind: 'wall' | 'opening' | 'room';
+      kind: 'wall' | 'opening' | 'room' | 'object';
       id: string;
       level: number;
       object: THREE.Object3D;
@@ -172,6 +185,14 @@ export default function ModelView(props: ModelViewProps) {
     measureLine.renderOrder = 30;
     measureLine.visible = false;
     const sketched = new THREE.Group();
+    // F-269: the furniture, a group to a floor. Kept out of the building's own group: moving a chair redraws no walls.
+    let rooms: THREE.Group[] = [];
+    const held = new THREE.Group();
+    let heldSpot: Spot | null = null;
+    let heldSrc = '';
+    const plainMat = standard('#ffffff');
+    const fixedMat = standard('#e9e5dc');
+    scene.add(held);
     scene.add(built, overlay, ghost, measureLine, sketched);
 
     const clear = (group: THREE.Object3D) => {
@@ -308,12 +329,201 @@ export default function ModelView(props: ModelViewProps) {
     });
     scene.add(mep.overlay);
 
+    /** A model stood in a frame of its own. Until it arrives, or if it cannot, its box stands for it. */
+    const stand = (frame: THREE.Object3D, piece: Pick<PlacedPiece, 'src' | 'model'>, size: readonly [number, number, number]) => {
+      const outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(...size).translate(0, size[1] / 2, 0)), edgeMat);
+      outline.raycast = () => undefined;
+      outline.userData.outline = true;
+      frame.add(outline);
+      void furnitureModel(piece.src).then((model) => {
+        if (!model || !frame.parent) return;
+        const inner = model.clone();
+        const holder = new THREE.Group();
+        holder.position.set(...piece.model.offset);
+        holder.rotation.set(...piece.model.rotation);
+        holder.scale.set(...piece.model.scale);
+        holder.add(inner);
+        holder.userData.model = true;
+        inner.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (mesh.isMesh) mesh.userData.own = mesh.material;
+        });
+        frame.add(holder);
+        dress(frame);
+        renderer.shadowMap.needsUpdate = true;
+        redraw();
+      });
+    };
+    /** How a piece looks in the chosen style. */
+    const dress = (frame: THREE.Object3D) => {
+      const how = live.current.look;
+      const arrived = frame.children.some((c) => c.userData.model);
+      for (const child of frame.children) {
+        if (child.userData.outline) child.visible = how === 'lines' || !arrived;
+        if (!child.userData.model) continue;
+        child.visible = how !== 'lines';
+        child.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (mesh.isMesh) mesh.material = how === 'white' ? plainMat : (mesh.userData.own as THREE.Material);
+        });
+      }
+    };
+    const drop = (group: THREE.Object3D) => {
+      // The models' own shapes are shared and stay loaded; only the outlines and boxes made here go.
+      group.traverse((o) => {
+        if (o.userData.outline || o.userData.box) (o as THREE.Mesh).geometry.dispose();
+      });
+      group.removeFromParent();
+    };
+    const furnish = () => {
+      const p = live.current;
+      for (const group of rooms) drop(group);
+      parts = parts.filter((part) => part.kind !== 'object');
+      if (hovered?.kind === 'object') hovered = null;
+      rooms = p.levels.map((level, index) => {
+        const group = new THREE.Group();
+        group.position.y = level.elevation;
+        scene.add(group);
+        for (const f of p.furniture?.fixed ?? []) {
+          if (f.levelId !== level.levelId) continue;
+          const [w, h, d] = f.size;
+          const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d).translate(0, h / 2, 0), fixedMat);
+          mesh.position.set(f.at[0], f.at[2], -f.at[1]);
+          mesh.rotation.y = f.turn;
+          mesh.castShadow = mesh.receiveShadow = true;
+          mesh.userData.box = true;
+          mesh.raycast = () => undefined;
+          const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), edgeMat);
+          edges.userData.outline = true;
+          mesh.add(edges);
+          group.add(mesh);
+        }
+        for (const o of p.furniture?.objects ?? []) {
+          if (o.levelId !== level.levelId) continue;
+          const size = o.size ?? [0.5, 0.5, 0.5];
+          const frame = new THREE.Group();
+          frame.position.set(...o.position);
+          frame.rotation.set(...o.rotation);
+          frame.scale.set(...o.scale);
+          group.add(frame);
+          const body = new THREE.Mesh(new THREE.BoxGeometry(size[0], Math.max(size[1], 0.03), size[2]).translate(0, Math.max(size[1], 0.03) / 2, 0), invisible);
+          body.userData.box = true;
+          frame.add(body);
+          stand(frame, o, size as [number, number, number]);
+          parts.push({ kind: 'object', id: o.objectId, level: index, object: frame, body });
+        }
+        return group;
+      });
+      style();
+    };
+    refurnish.current = furnish;
+
+    // F-274: paint lies over the walls and floors as thin sheets, so a click repaints one and builds nothing again.
+    const coats = new Map<string, THREE.MeshStandardMaterial>();
+    const coatOf = (finish: string) => {
+      let m = coats.get(finish);
+      if (!m) coats.set(finish, (m = coatMaterial(finish, redraw)));
+      return m;
+    };
+    let sheets: THREE.Mesh[] = [];
+    const sheetFor = (index: number, t: PaintTarget, material: THREE.Material, off?: number): THREE.Mesh | null => {
+      const level = live.current.levels[index];
+      const part = parts.find((x) => x.level === index && x.id === (t.kind === 'wall' ? t.wallId : t.kind === 'opening' ? t.openingId : t.roomId) && x.kind === (t.kind === 'wall' ? 'wall' : t.kind === 'opening' ? 'opening' : 'room'));
+      if (!level || !part) return null;
+      const wall = t.kind === 'wall' ? level.walls.find((w) => w.wallId === t.wallId) : undefined;
+      const geometry = t.kind === 'wall' ? wall && wallSheet(level, wall, level.openings.filter((o) => o.wallId === t.wallId), t, off) : part.body.geometry.clone();
+      if (!geometry) return null;
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.receiveShadow = true;
+      mesh.raycast = () => undefined;
+      // Under the wall or floor it lies on, so it moves and hides with it.
+      (t.kind === 'wall' ? part.object : part.body).add(mesh);
+      return mesh;
+    };
+    const paint = () => {
+      const p = live.current;
+      for (const mesh of sheets) {
+        mesh.geometry.dispose();
+        mesh.removeFromParent();
+      }
+      sheets = [];
+      const shows = p.look === 'shaded' ? (p.coat ?? {}) : {};
+      for (const part of parts) {
+        if (part.kind === 'room') {
+          const finish = shows[keyOf({ kind: 'floor', roomId: part.id })];
+          part.body.material = finish ? coatOf(finish) : part.body.userData.own;
+        } else if (part.kind === 'opening') {
+          const finish = shows[keyOf({ kind: 'opening', openingId: part.id })];
+          part.object.traverse((o) => {
+            const mesh = o as THREE.Mesh;
+            if (!mesh.isMesh) return;
+            const own = (mesh.userData.own ??= mesh.material) as THREE.Material;
+            if (own === mats.door || own === mats.frame) mesh.material = finish ? coatOf(finish) : own;
+          });
+        } else if (part.kind === 'wall') {
+          // A whole side first, then what each room has of its own over it.
+          const own = Object.keys(shows).filter((k) => k.startsWith(`wall|${part.id}|`)).sort((a, b) => Number(!a.endsWith('|')) - Number(!b.endsWith('|')));
+          for (const key of own) {
+            const [, wallId, face, roomId] = key.split('|') as [string, string, 'a' | 'b', string];
+            const mesh = sheetFor(part.level, { kind: 'wall', wallId, face, ...(roomId ? { roomId } : {}) }, coatOf(shows[key]!), roomId ? 0.003 : 0.002);
+            if (mesh) sheets.push(mesh);
+          }
+        }
+      }
+      redraw();
+    };
+    recoat.current = paint;
+    let aimed: THREE.Mesh[] = [];
+    let aimedAt = '';
+    /** What the brush would paint, tinted under the pointer. */
+    const aimBrush = (index: number, areas: PaintTarget[]) => {
+      const now = areas.map(keyOf).join();
+      if (now === aimedAt) return;
+      aimedAt = now;
+      for (const mesh of aimed) {
+        mesh.geometry.dispose();
+        mesh.removeFromParent();
+      }
+      // A ceiling is not drawn here, so its floor stands for it.
+      aimed = areas.flatMap((t) => sheetFor(index, t.kind === 'ceiling' ? { kind: 'floor', roomId: t.roomId } : t, pickedMat, 0.006) ?? []);
+      for (const mesh of aimed) mesh.renderOrder = 22;
+      redraw();
+    };
+    const brushAt = (e: PointerEvent): { index: number; at: PaintTarget } | null => {
+      const hit = under(e, ['wall', 'opening', 'room']);
+      if (!hit) return null;
+      const { part } = hit;
+      const level = live.current.levels[part.level]!;
+      const wall = part.kind === 'wall' ? level.walls.find((w) => w.wallId === part.id) : undefined;
+      return { index: part.level, at: wall ? wallAt(level, wall, planPoint(hit.at)) : part.kind === 'opening' ? { kind: 'opening', openingId: part.id } : { kind: 'floor', roomId: part.id } };
+    };
+    /** The top of whatever a small thing, such as a lamp, would be set down on. */
+    const topAt = (x: number, z: number, size: readonly [number, number, number], not?: Part): number => {
+      const p = live.current;
+      const level = p.levels[p.levelIndex]!;
+      if (Math.max(size[0], size[2]) > 0.6 || size[1] > 0.8) return 0;
+      for (const part of parts) {
+        if (part.kind !== 'object' || part === not || part.level !== p.levelIndex) continue;
+        const o = p.furniture?.objects.find((f) => f.objectId === part.id);
+        if (!o || o.on !== 'floor' || o.position[1] > 0.05) continue;
+        const [w, h, d] = sizeOf(o);
+        // Tables, desks, chests and the like. A sofa's or a bed's box is as high as its back, so nothing is stood on that.
+        if (h < 0.3 || h > 1.2 || /sofa|bed$|chair|stool|bench|toilet|bath|couch/i.test(o.name)) continue;
+        const local = new THREE.Vector3(x, level.elevation, z).sub(new THREE.Vector3(o.position[0], level.elevation, o.position[2])).applyAxisAngle(new THREE.Vector3(0, 1, 0), -o.rotation[1]);
+        if (Math.abs(local.x) < w / 2 && Math.abs(local.z) < d / 2) return h;
+      }
+      return 0;
+    };
+
     let first = true;
     let hovered: Part | null = null;
     let shownFloor = '';
     const build = () => {
       const { levels: all, services: wanted } = live.current;
       hovered = null;
+      sheets = [];
+      aimed = [];
+      aimedAt = '';
       clear(built);
       drawnServices?.dispose();
       drawnServices = null;
@@ -333,6 +543,7 @@ export default function ModelView(props: ModelViewProps) {
         for (const r of level.rooms) {
           const mesh = new THREE.Mesh(slabGeometry(r.polygon, level.elevation - 0.012, level.elevation), floorMat(r.type));
           mesh.receiveShadow = true;
+          mesh.userData.own = mesh.material;
           story.add(mesh);
           parts.push({ kind: 'room', id: r.roomId, level: index, object: mesh, body: mesh });
         }
@@ -378,8 +589,12 @@ export default function ModelView(props: ModelViewProps) {
         aim(HOME.clone(), false);
       }
       style();
+      paint();
     };
-    rebuild.current = build;
+    rebuild.current = () => {
+      build();
+      furnish();
+    };
 
     /** Colours, what is shown, what is picked: everything that changes without the plan changing. */
     const style = () => {
@@ -427,6 +642,13 @@ export default function ModelView(props: ModelViewProps) {
       ground.visible = p.look === 'shaded' || p.look === 'white';
 
       stories.forEach((story, i) => (story.visible = p.alone ? i === p.levelIndex : i <= p.levelIndex));
+      rooms.forEach((group, i) => {
+        group.visible = stories[i]?.visible ?? false;
+        for (const frame of group.children) dress(frame);
+      });
+      fixedMat.color.set(plain ? '#ffffff' : '#e9e5dc');
+      fixedMat.visible = p.look !== 'lines';
+      hold(null);
       // Another floor: the camera keeps its angle and moves up or down with it.
       const floorKey = `${p.levelIndex}|${p.alone}`;
       if (floorKey !== shownFloor) {
@@ -464,7 +686,8 @@ export default function ModelView(props: ModelViewProps) {
         measureLine.visible = false;
       }
       if (p.tool !== 'door' && p.tool !== 'window') ghost.visible = false;
-      canvas.style.cursor = p.tool === 'select' ? '' : 'crosshair';
+      if (p.tool !== 'paint') aimBrush(0, []);
+      canvas.style.cursor = p.tool === 'select' && !p.placing ? '' : 'crosshair';
       tag();
       sketch(null);
       mep.style();
@@ -532,6 +755,13 @@ export default function ModelView(props: ModelViewProps) {
           say(`${o.width.toFixed(2)} × ${o.height.toFixed(2)} m`, toScene(wall.start[0] + u[0] * mid, wall.start[1] + u[1] * mid, level.elevation + o.sill + o.height + 0.2), 'size');
         }
       }
+      else if (p.selection?.kind === 'object') {
+        const o = p.furniture?.objects.find((x) => x.objectId === p.selection!.id && x.levelId === level.levelId);
+        if (o) {
+          const [w, h, d] = sizeOf(o);
+          say(`${w.toFixed(2)} × ${d.toFixed(2)} m`, new THREE.Vector3(o.position[0], level.elevation + o.position[1] + h + 0.2, o.position[2]), 'size');
+        }
+      }
       if (measured.length === 2) say(`${measured[0]!.distanceTo(measured[1]!).toFixed(2)} m`, measured[0]!.clone().lerp(measured[1]!, 0.5), 'size');
     };
 
@@ -556,6 +786,36 @@ export default function ModelView(props: ModelViewProps) {
       if (hover?.on) block(hover.at, hover.at, 0.24);
       const last = p.draft.at(-1);
       if (hover && last) tag({ text: drawnSize(last, hover.at), at: toScene((last[0] + hover.at[0]) / 2, (last[1] + hover.at[1]) / 2, level.elevation + height + 0.2) });
+      redraw();
+    };
+
+    /** F-269: the piece in hand, shown where it would go. */
+    const hold = (e: PointerEvent | null) => {
+      const p = live.current;
+      const piece = p.placing;
+      const level = p.levels[p.levelIndex];
+      if ((piece?.src ?? '') !== heldSrc) {
+        for (const child of [...held.children]) drop(child);
+        heldSrc = piece?.src ?? '';
+        if (piece) {
+          const frame = new THREE.Group();
+          held.add(frame);
+          stand(frame, piece, piece.size);
+        }
+      }
+      heldSpot = null;
+      held.visible = false;
+      if (!piece || !level || !e) return;
+      const hit = under(e, ['room', 'wall'], true);
+      if (!hit) return void redraw();
+      const at = planPoint(hit.at);
+      const spot = fitAt(level, piece, at);
+      if (piece.on === 'floor') spot.position[1] = topAt(spot.position[0], spot.position[2], piece.size);
+      heldSpot = spot;
+      held.visible = true;
+      held.position.set(spot.position[0], level.elevation + spot.position[1], spot.position[2]);
+      held.rotation.y = spot.turn;
+      tag({ text: piece.name, at: held.position.clone().setY(held.position.y + piece.size[1] + 0.25) });
       redraw();
     };
 
@@ -588,6 +848,7 @@ export default function ModelView(props: ModelViewProps) {
     const offsetAt = (wall: ModelWall, at: THREE.Vector3, width: number) => snap(Math.max(0, Math.min(wallLength(wall) - width, alongWall(wall, planPoint(at)) - width / 2)));
 
     let press: { x: number; y: number } | null = null;
+    let carried: { part: Part; piece: PlacedPiece; plane: THREE.Plane; grip: Point; spot: Spot | null } | null = null;
     let drag: { part: Part; wall: ModelWall; opening?: ModelOpening; plane: THREE.Plane; from: Point; by: number; home: THREE.Vector3 } | null = null;
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
@@ -595,10 +856,18 @@ export default function ModelView(props: ModelViewProps) {
       press = { x: e.clientX, y: e.clientY };
       const p = live.current;
       if (p.editing) return void mep.down(e);
-      if (p.tool !== 'select' || !p.selection || p.selection.kind === 'room') return;
+      if (p.placing || p.tool !== 'select' || !p.selection || p.selection.kind === 'room') return;
       // Only what is already picked is dragged, so turning the model never moves a wall by accident.
-      const hit = under(e, ['wall', 'opening', 'room']);
+      const hit = under(e, ['wall', 'opening', 'room', 'object']);
       if (!hit || hit.part.id !== p.selection.id) return;
+      const piece = hit.part.kind === 'object' ? p.furniture?.objects.find((o) => o.objectId === hit.part.id) : undefined;
+      if (piece) {
+        controls.enabled = false;
+        canvas.setPointerCapture(e.pointerId);
+        const at = planPoint(hit.at);
+        carried = { part: hit.part, piece, plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), -hit.at.y), grip: [planOf(piece)[0] - at[0], planOf(piece)[1] - at[1]], spot: null };
+        return;
+      }
       const level = p.levels[hit.part.level]!;
       const opening = hit.part.kind === 'opening' ? level.openings.find((o) => o.openingId === hit.part.id) : undefined;
       const wall = level.walls.find((w) => w.wallId === (opening?.wallId ?? hit.part.id));
@@ -619,6 +888,31 @@ export default function ModelView(props: ModelViewProps) {
       const p = live.current;
       if (p.editing) return mep.move(e);
       if (p.placed) return;
+      if (carried) {
+        if (press && !carried.spot && Math.hypot(e.clientX - press.x, e.clientY - press.y) <= 5) return;
+        aimRay(e);
+        const at = ray.ray.intersectPlane(carried.plane, new THREE.Vector3());
+        const level = p.levels[carried.part.level]!;
+        if (!at) return;
+        const [x, y] = planPoint(at);
+        const { piece, part, grip } = carried;
+        const size = sizeOf(piece);
+        const on = piece.on ?? 'floor';
+        const spot = fitAt(level, { size, on }, [x + grip[0], y + grip[1]], piece.rotation[1], on === 'wall' ? piece.position[1] : 0);
+        if (on === 'floor') spot.position[1] = topAt(spot.position[0], spot.position[2], size, part);
+        carried.spot = spot;
+        part.object.position.set(...spot.position);
+        part.object.rotation.y = spot.turn;
+        renderer.shadowMap.needsUpdate = true;
+        mark();
+        tag({ text: piece.name, at: new THREE.Vector3(spot.position[0], level.elevation + spot.position[1] + size[1] + 0.25, spot.position[2]) });
+        return;
+      }
+      if (p.placing) {
+        // Held while a button is down: carried in from the list. A drag that began here turns the model instead.
+        if (!press) hold(e);
+        return;
+      }
       if (drag) {
         aimRay(e);
         const at = ray.ray.intersectPlane(drag.plane, new THREE.Vector3());
@@ -635,8 +929,13 @@ export default function ModelView(props: ModelViewProps) {
         return;
       }
       if (e.buttons) return;
+      if (p.tool === 'paint') {
+        const found = p.brush && brushAt(e);
+        aimBrush(found?.index ?? 0, found ? p.brush!.areas(found.index, found.at) : []);
+        return;
+      }
       if (p.tool === 'select') {
-        const hit = under(e, ['wall', 'opening', 'room'])?.part ?? null;
+        const hit = under(e, ['wall', 'opening', 'room', 'object'])?.part ?? null;
         if (hit !== hovered) {
           hovered = hit;
           canvas.style.cursor = !hit ? '' : hit.id === p.selection?.id && hit.kind !== 'room' ? 'grab' : 'pointer';
@@ -662,13 +961,35 @@ export default function ModelView(props: ModelViewProps) {
     };
     const onUp = (e: PointerEvent) => {
       const moved = drag;
+      const put = carried;
+      const pressed = press !== null;
       drag = null;
+      carried = null;
       controls.enabled = true;
       const click = press && Math.hypot(e.clientX - press.x, e.clientY - press.y) <= 5;
       press = null;
       const p = live.current;
       if (p.editing) return mep.up(e, !!click && e.button === 0);
       if (p.placed) return;
+      if (put) {
+        if (!put.spot) return;
+        const cancelled = e.type === 'pointercancel';
+        const settle = () => {
+          if (!parts.includes(put.part)) return;
+          put.part.object.position.set(...put.piece.position);
+          put.part.object.rotation.set(...put.piece.rotation);
+          style();
+        };
+        if (cancelled) return settle();
+        void Promise.resolve(p.onMoveObject?.(put.part.id, put.spot)).then(settle, settle);
+        return;
+      }
+      if (p.placing) {
+        if (e.type === 'pointercancel' || (pressed && !click) || e.button !== 0) return;
+        hold(e);
+        if (heldSpot) p.onPlace?.(heldSpot);
+        return;
+      }
       if (moved && Math.abs(moved.by) >= SNAP / 2) {
         // Refused: it goes back. Saved: the new plan is drawn over it.
         const settle = () => {
@@ -680,8 +1001,15 @@ export default function ModelView(props: ModelViewProps) {
         return;
       }
       if (!click || e.button !== 0) return;
+      if (p.tool === 'paint') {
+        const found = brushAt(e);
+        if (found) p.brush?.onPaint(found.index, found.at);
+        // The tint goes, so the new paint is seen; it is back at the next surface.
+        for (const mesh of aimed) mesh.visible = false;
+        return;
+      }
       if (p.tool === 'select') {
-        const hit = under(e, ['wall', 'opening', 'room'])?.part;
+        const hit = under(e, ['wall', 'opening', 'room', 'object'])?.part;
         return p.onSelect(hit ? { kind: hit.kind, id: hit.id } : null, hit?.level ?? p.levelIndex);
       }
       if (p.tool === 'door' || p.tool === 'window') {
@@ -712,7 +1040,12 @@ export default function ModelView(props: ModelViewProps) {
         mark();
       }
       ghost.visible = false;
+      aimBrush(0, []);
       sketch(null);
+      if (live.current.placing) {
+        hold(null);
+        tag();
+      }
       redraw();
     };
     // Before the orbit controls, so a drag of a picked part does not also turn the model.
@@ -751,10 +1084,12 @@ export default function ModelView(props: ModelViewProps) {
     let last = performance.now();
     const loop = (now: number) => {
       frame = requestAnimationFrame(loop);
-      const dt = Math.min(0.1, (now - last) / 1000);
+      const real = (now - last) / 1000;
+      const dt = Math.min(0.1, real);
       last = now;
       if (glide) {
-        glide.t = Math.min(1, glide.t + dt / 0.35);
+        // By the clock: on a slow machine it takes fewer steps, not longer.
+        glide.t = Math.min(1, glide.t + real / 0.35);
         const k = glide.t * glide.t * (3 - 2 * glide.t);
         camera.position.lerpVectors(glide.from, glide.to, k);
         controls.target.lerpVectors(glide.start, glide.target, k);
@@ -803,6 +1138,7 @@ export default function ModelView(props: ModelViewProps) {
       zoom: () => void (live.current.editing && bring(mep.box(), live.current.editing.zoom.to === 'pick' ? 1.5 : 2.4)),
     };
     build();
+    furnish();
 
     return () => {
       cancelAnimationFrame(frame);
@@ -814,25 +1150,37 @@ export default function ModelView(props: ModelViewProps) {
       report?.dispose();
       mep.dispose();
       scene.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
-      for (const m of [...Object.values(mats), ...floors.values(), edgeMat, cutMat, pickedMat, hoverMat, pickedEdge, ghostMat, measureMat, invisible, groundMat]) m.dispose();
+      for (const m of [...Object.values(mats), ...floors.values(), edgeMat, cutMat, pickedMat, hoverMat, pickedEdge, ghostMat, measureMat, invisible, groundMat, plainMat, fixedMat]) m.dispose();
       environment.dispose();
       room.dispose();
       pmrem.dispose();
+      for (const m of coats.values()) {
+        m.map?.dispose();
+        m.dispose();
+      }
       renderer.dispose();
       canvas.remove();
       tags.current?.replaceChildren();
       engine.current = null;
       rebuild.current = null;
       restyle.current = null;
+      refurnish.current = null;
+      recoat.current = null;
     };
   }, []);
 
+  const furnished = useRef(false);
   const mounted = useRef(false);
   useEffect(() => {
     if (mounted.current) rebuild.current?.();
     mounted.current = true;
   }, [levels, services?.view, editing?.view, placed?.marks]);
-  useEffect(() => restyle.current?.(), [levelIndex, alone, selection, tool, draft, look, section, labels, services?.show, editing, placed]);
+  useEffect(() => {
+    if (furnished.current) refurnish.current?.();
+    furnished.current = true;
+  }, [furniture]);
+  useEffect(() => recoat.current?.(), [coat, look]);
+  useEffect(() => restyle.current?.(), [placing, levelIndex, alone, selection, tool, draft, look, section, labels, services?.show, editing, placed]);
   useEffect(() => engine.current?.ortho(ortho), [ortho]);
   const zoomed = editing?.zoom.n ?? 0;
   useEffect(() => void (zoomed && engine.current?.zoom()), [zoomed]);

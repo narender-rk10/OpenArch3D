@@ -94,7 +94,7 @@ export const TYPES: ProjectType[] = [
   { id: 'cost', category: 'study', label: 'Cost & quantities', hint: 'A priced bill of quantities, from rates you can change.', status: 'ready', shows: B, opens: 'cost' },
   { id: 'approvals', category: 'study', label: 'Approvals & codes', hint: 'The plan checked, rule by rule, against typical building rules.', status: 'ready', shows: B, opens: 'codes' },
   // Media
-  { id: 'marketing', category: 'media', label: 'Marketing & video', hint: 'Words, pictures, a film and an infographic for buyers.', status: 'ready', shows: {}, opens: 'marketing' },
+  { id: 'marketing', category: 'media', label: 'Walkthrough film', hint: 'A tour or an advert of the design, with titles and music.', status: 'ready', shows: B, opens: 'film' },
 ];
 
 export const typeOf = (id: string) => TYPES.find((t) => t.id === id);

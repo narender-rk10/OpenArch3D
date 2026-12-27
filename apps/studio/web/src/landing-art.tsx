@@ -4,6 +4,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { Stage } from './landing-3d.js';
+import { useMotion } from './landing-motion.js';
 import { SCENES, type Part, type SceneData } from './landing-scenes.js';
 import type { Scope } from './start.js';
 
@@ -12,9 +13,9 @@ export const SCALES: { id: Scope; label: string; brief: string; gets: string[] }
   { id: 'room', label: 'Room', brief: 'A reading room of 12 m² with a window seat', gets: ['Furnished plan', '3D room', 'Walkthrough'] },
   { id: 'flat', label: 'Flat', brief: 'A flat of about 125 m² with two bedrooms and an open kitchen', gets: ['Checked plan', 'Other layouts', 'Walkthrough'] },
   { id: 'house', label: 'House', brief: 'A duplex on a 9 × 18 m plot, with parking', gets: ['Drawing set', 'Wiring and plumbing', 'Link for buyers'] },
-  { id: 'building', label: 'Building', brief: 'A 12-storey residential tower, four flats per floor', gets: ['Lift and stairs', 'IFC for BIM', 'Brochure and video'] },
+  { id: 'building', label: 'Building', brief: 'A 12-storey residential tower, four flats per floor', gets: ['Lift and stairs', 'IFC for BIM', 'Tour and advert films'] },
   { id: 'township', label: 'Township', brief: 'A gated community of 60 villas round a central park', gets: ['Roads and plots', 'Water, sewers and power', 'Streets to walk'] },
-  { id: 'city', label: 'City', brief: 'A city centre with a river front and a station', gets: ['Places from the map', 'Roads and rail', 'A drive through it'] },
+  { id: 'city', label: 'City', brief: 'A city centre with a river front and a station', gets: ['Districts and plots', 'Roads and rail', 'Streets to walk'] },
 ];
 
 /** Isometric view: x runs down to the right, y down to the left, z up. */
@@ -67,23 +68,13 @@ function Still({ data }: { data: SceneData }) {
   );
 }
 
-const MOTION = 'homepage-motion';
-
 /** The model of the chosen scale. One 3D view is made for the page and the models are swapped in it. */
 export function Model({ id }: { id: Scope }) {
   const data = SCENES[id];
   const host = useRef<HTMLDivElement>(null);
   const stage = useRef<Stage | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'still'>('loading');
-  // What was chosen here before wins; otherwise a device asking for less motion starts still.
-  const [playing, setPlaying] = useState(() => {
-    const chosen = localStorage.getItem(MOTION);
-    return chosen ? chosen === 'on' : !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  });
-  const toggle = () => {
-    localStorage.setItem(MOTION, playing ? 'off' : 'on');
-    setPlaying(!playing);
-  };
+  const [playing, toggle] = useMotion();
 
   useEffect(() => {
     let gone = false;

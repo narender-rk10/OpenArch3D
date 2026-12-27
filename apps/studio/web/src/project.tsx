@@ -11,15 +11,13 @@ import type { Mood } from '@openarch3d/tour/realism';
 import type { Layout2D } from '@openarch3d/compiler-2d';
 import type { ServicesView } from '@openarch3d/services/three';
 import { Brand } from './main.js';
-import { MarketingTab } from './marketing.js';
-import { PhotosTab } from './photos.js';
 import { BuyerLinkCard, ShareCard } from './share.js';
 import { ThemeSwitch } from './theme-switch.js';
 import { VersionsMenu } from './versions.js';
 import { ModelPicker, modelsChanged } from './models.js';
 import { shrinkPicture } from './pictures.js';
 import { ASK_EVENT, askAssistant, takeAsk, withAsk } from './ask.js';
-import { followPhotos, MARKETING_JOBS, startMaking } from './making.js';
+import { FilmTab, followFilm } from './film.js';
 import { BriefTab, DesignTab } from './design.js';
 import { MapTab } from './map-tab.js';
 import { formatMoney as money } from './money.js';
@@ -37,9 +35,9 @@ type DetailTile = import('./viewer.js').DetailTile;
 const SQFT_PER_M2 = 10.7639;
 /** F-197: one flow across the top, from what was asked to what is handed over. */
 /** After these succeed, what the tabs show is out of date. */
-const CHANGES_PLAN = new Set(['parse_brief', 'compile_plan', 'fix_plan', 'update_spec', 'furnish_room', 'edit_district', 'add_building', 'make_object', 'versions', 'plan_options', 'design_services', 'edit_services', 'design_utilities', 'edit_utilities']);
+const CHANGES_PLAN = new Set(['parse_brief', 'compile_plan', 'fix_plan', 'update_spec', 'furnish_room', 'arrange_furniture', 'paint', 'edit_district', 'add_building', 'make_object', 'versions', 'plan_options', 'design_services', 'edit_services', 'design_utilities', 'edit_utilities']);
 /** F-233: after these, only the pages that show what was made look again; the model and walkthrough stay as they are. */
-const MAKES_FILES = new Set(['engineering_report', 'make_photos', 'create_marketing', 'compose_video', 'create_pictures', 'selling_details']);
+const MAKES_FILES = new Set(['engineering_report', 'make_film', 'selling_details']);
 /** The steps that are worth opening before anything is built. */
 const BEFORE_BUILD = new Set(['map', 'brief', 'design', 'scene']);
 
@@ -176,17 +174,14 @@ function Chat({ project, onPlanChanged, onMade, onProject, onWalkthrough, onBuil
             });
             if (data.ok && CHANGES_PLAN.has(data.name)) onPlanChanged();
             if (data.ok && MAKES_FILES.has(data.name)) {
-              if (typeof data.jobId === 'string') {
-                if (data.name === 'make_photos') followPhotos(project.id, data.jobId);
-                else if (MARKETING_JOBS[data.name]) startMaking(project.id, { jobId: data.jobId, name: MARKETING_JOBS[data.name]! });
-              }
+              if (typeof data.jobId === 'string' && data.name === 'make_film') followFilm(project.id, data.jobId);
               onMade();
             }
             // F-259: any of these can be a project's first design, such as a map, and the page looks at it at once.
             if (data.name === 'parse_brief' || (data.ok && (CHANGES_PLAN.has(data.name) || data.name === 'write_scene'))) onProject();
             if (data.ok && typeof data.show === 'string') onWalkthrough(data.show);
             // F-194: a build the chat started is followed on the Design step.
-            if (data.ok && (data.name === 'run_plan' || data.name === 'redo_part')) onBuild();
+            if (data.ok && ['run_plan', 'redo_part', 'check_project'].includes(data.name)) onBuild();
           } else if (event === 'reply') {
             setSteps([]);
             setMessages((list) => [...(list ?? []), data]);
@@ -650,7 +645,7 @@ function TourTab({ project, version, into, services = false }: { project: Projec
         setSaved('Saving the photo…');
         const label = `Photo · ${String(event.data.label ?? 'View').slice(0, 60)}`;
         api(`/projects/${project.id}/pictures/upload`, { dataUrl: event.data.dataUrl, label, source: 'photo' })
-          .then(() => setSaved('Photo saved with your pictures, in the Marketing tab.'))
+          .then(() => setSaved('Photo saved. It is on the Export page.'))
           .catch((error: Error) => setSaved(error.message));
         return;
       }
@@ -741,133 +736,90 @@ const EXPORTS = [
   ['spec', 'Spec book', 'Door, window, finish and service schedules.'],
 ] as const;
 
-function ExportCard({ project, type, title, text }: { project: Project; type: string; title: string; text: string }) {
-  const [state, setState] = useState<{ busy?: boolean; url?: string; error?: string }>({});
-  const run = async () => {
-    setState({ busy: true });
-    try {
-      const started = await api<any>(`/projects/${project.id}/export`, { type });
-      const { jobId } = started;
-      let { job } = started;
-      for (let i = 0; i < 120 && job.status !== 'succeeded' && job.status !== 'failed'; i++) {
-        await new Promise((done) => setTimeout(done, 500));
-        ({ job } = await api<any>(`/jobs/${jobId}`));
-      }
-      setState(job.status === 'succeeded' ? { url: job.result.url } : { error: job.error?.message ?? 'The export did not finish.' });
-    } catch (error) {
-      setState({ error: (error as Error).message });
-    }
-  };
-  return (
-    <div className="card">
-      <h2>{title}</h2>
-      <p className="muted small">{text}</p>
-      {state.url ? (
-        <a className="button primary" href={state.url} target="_blank" rel="noreferrer">
-          Open PDF
-        </a>
-      ) : (
-        <button className="button" disabled={state.busy} onClick={run}>
-          {state.busy ? 'Preparing…' : 'Create PDF'}
-        </button>
-      )}
-      {state.error && (
-        <p className="notice bad" role="alert">
-          {state.error}
-        </p>
-      )}
-    </div>
-  );
+interface SavedFile {
+  url: string;
+  at: string;
+  /** Made from the design as it is now. */
+  current: boolean;
+}
+type SavedFiles = Record<string, SavedFile | undefined>;
+interface Kept {
+  files: SavedFiles;
+  earlier: { id: string; label: string; url: string; at: string }[];
 }
 
-/** The plan as a BIM model, which opens in Revit, ArchiCAD and BlenderBIM. */
-function IfcCard({ project }: { project: Project }) {
-  const [state, setState] = useState<{ busy?: boolean; url?: string; note?: string; error?: string }>({});
-  const run = async () => {
-    setState({ busy: true });
-    try {
-      const made = await api<any>(`/projects/${project.id}/ifc`, {});
-      setState({ url: made.ifcUrl, note: `${made.counts.storeys} storeys, ${made.counts.walls} walls, ${made.counts.doors + made.counts.windows} doors and windows, ${made.counts.spaces} rooms.` });
-    } catch (error) {
-      setState({ error: (error as Error).message });
-    }
-  };
-  return (
-    <div className="card">
-      <h2>BIM model</h2>
-      <p className="muted small">An IFC file for Revit, ArchiCAD and BlenderBIM: storeys, walls, doors, windows, floors and rooms with their areas.</p>
-      {state.url ? (
-        <a className="button primary" href={state.url} download>
-          Download IFC
-        </a>
-      ) : (
-        <button className="button" disabled={state.busy} onClick={run}>
-          {state.busy ? 'Preparing…' : 'Create IFC'}
-        </button>
-      )}
-      {state.note && <p className="muted small">{state.note}</p>}
-      {state.error && (
-        <p className="notice bad" role="alert">
-          {state.error}
-        </p>
-      )}
-    </div>
-  );
+const FORMATS: { title: string; text: string; make: string; files: { type: string; label: string }[]; run: (project: Project) => Promise<void> }[] = [
+  ...EXPORTS.map(([type, title, text]) => ({ title, text, make: 'Create PDF', files: [{ type, label: 'Open PDF' }], run: (project: Project) => makePdf(project, type) })),
+  {
+    title: 'BIM model',
+    text: 'An IFC file for Revit, ArchiCAD and BlenderBIM: storeys, walls, doors, windows, floors and rooms with their areas.',
+    make: 'Create IFC',
+    files: [{ type: 'ifc', label: 'Download IFC' }],
+    run: async (project: Project) => void (await api(`/projects/${project.id}/ifc`, {})),
+  },
+  {
+    title: 'CAD drawings',
+    text: 'One DWG or DXF for AutoCAD and similar programs, with every plan, the elevations and the sections. Walls, doors, windows, dimensions and services are on layers of their own.',
+    make: 'Create CAD drawings',
+    files: [{ type: 'dwg', label: 'Download DWG' }, { type: 'dxf', label: 'Download DXF' }],
+    run: async (project: Project) => void (await api(`/projects/${project.id}/cad`, {})),
+  },
+];
+
+async function makePdf(project: Project, type: string): Promise<void> {
+  const { jobId, ...started } = await api<any>(`/projects/${project.id}/export`, { type });
+  let { job } = started;
+  for (let i = 0; i < 240 && job.status !== 'succeeded' && job.status !== 'failed'; i++) {
+    await new Promise((done) => setTimeout(done, 500));
+    ({ job } = await api<any>(`/jobs/${jobId}`));
+  }
+  if (job.status !== 'succeeded') throw new Error(job.error?.message ?? 'The export did not finish.');
 }
 
-/** F-231: the drawing set as one DWG and one DXF: plans, elevations and sections, for AutoCAD and similar programs. */
-function CadCard({ project, levels }: { project: Project; levels: { levelId: string; dxfUrl: string }[] }) {
-  const [state, setState] = useState<{ busy?: boolean; dwg?: string; dxf?: string; note?: string; error?: string }>({});
+/** F-276: a kind of file. Once made it stays here, and is made again only when the design has changed. */
+function ExportCard({ project, format, saved, onMade, children }: { project: Project; format: (typeof FORMATS)[number]; saved: SavedFiles; onMade: () => Promise<void>; children?: ReactNode }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const found = format.files.map((f) => ({ ...f, file: saved[f.type] })).filter((f) => f.file);
+  const current = found.length > 0 && found.every((f) => f.file!.current);
   const run = async () => {
-    setState({ busy: true });
+    setBusy(true);
+    setError('');
     try {
-      const made = await api<any>(`/projects/${project.id}/cad`, {});
-      const c = made.counts;
-      setState({
-        dwg: made.dwgUrl,
-        dxf: made.dxfUrl,
-        note: `${c.plans} ${c.plans === 1 ? 'plan' : 'plans'}, ${c.elevations} elevations, ${c.sections} sections and ${c.dimensions} dimensions, in metres, with text sized for 1:100.`,
-      });
-    } catch (error) {
-      setState({ error: (error as Error).message });
+      await format.run(project);
+      await onMade();
+    } catch (problem) {
+      setError((problem as Error).message);
     }
+    setBusy(false);
   };
   return (
     <div className="card">
-      <h2>CAD drawings</h2>
-      <p className="muted small">One DWG or DXF for AutoCAD and similar programs, with every plan, the elevations and the sections. Walls, doors, windows, dimensions and services are on layers of their own.</p>
-      {state.dwg ? (
-        <div className="export-row">
-          <a className="button primary" href={state.dwg} download>
-            Download DWG
+      <h2>{format.title}</h2>
+      <p className="muted small">{format.text}</p>
+      <div className="export-row">
+        {!current && (
+          <button className="button" disabled={busy} onClick={run}>
+            {busy ? 'Preparing…' : found.length ? 'Update it' : format.make}
+          </button>
+        )}
+        {found.map((f) => (
+          <a key={f.type} className={current ? 'button primary' : 'button quiet'} href={f.file!.url} {...(f.label.startsWith('Open') ? { target: '_blank', rel: 'noreferrer' } : { download: true })}>
+            {f.label}
           </a>
-          <a className="button" href={state.dxf} download>
-            Download DXF
-          </a>
-        </div>
-      ) : (
-        <button className="button" disabled={state.busy} onClick={run}>
-          {state.busy ? 'Preparing…' : 'Create CAD drawings'}
-        </button>
-      )}
-      {state.note && <p className="muted small">{state.note}</p>}
-      {state.error && (
-        <p className="notice bad" role="alert">
-          {state.error}
+        ))}
+      </div>
+      {found.length > 0 && (
+        <p className="muted small" role="status">
+          {current ? `Saved ${new Date(found[0]!.file!.at).toLocaleString()}.` : 'The design has changed since this was made.'}
         </p>
       )}
-      {levels.length > 0 && (
-        <details className="small">
-          <summary>One plan per file (older DXF)</summary>
-          <div className="export-row">
-            {levels.map((level) => (
-              <a key={level.levelId} className="button quiet" href={level.dxfUrl}>
-                {levelName(level.levelId)}
-              </a>
-            ))}
-          </div>
-        </details>
+      {error && (
+        <p className="notice bad" role="alert">
+          {error}
+        </p>
       )}
+      {children}
     </div>
   );
 }
@@ -875,8 +827,11 @@ function CadCard({ project, levels }: { project: Project; levels: { levelId: str
 function ExportsTab({ project, version }: { project: Project; version: number }) {
   const [plan, setPlan] = useState<any>(null);
   const [cost, setCost] = useState<any>(null);
+  const [kept, setKept] = useState<Kept>({ files: {}, earlier: [] });
+  const load = () => api<Kept>(`/projects/${project.id}/files`).then(setKept).catch(() => undefined);
   useEffect(() => {
     if (!project.specId) return;
+    void load();
     api(`/projects/${project.id}/plan`).then(setPlan).catch(() => setPlan(null));
     api(`/projects/${project.id}/cost`).then(setCost).catch(() => setCost(null));
   }, [project.id, project.specId, version]);
@@ -887,12 +842,40 @@ function ExportsTab({ project, version }: { project: Project; version: number })
     <div className="stack">
       <ShareCard project={project} />
       <div className="export-grid">
-        {EXPORTS.map(([type, title, text]) => (
-          <ExportCard key={type} project={project} type={type} title={title} text={text} />
+        {FORMATS.map((format) => (
+          <ExportCard key={format.title} project={project} format={format} saved={kept.files} onMade={load}>
+            {format.title === 'CAD drawings' && (plan?.plan?.levels ?? []).length > 0 && (
+              <details className="small">
+                <summary>One plan per file (older DXF)</summary>
+                <div className="export-row">
+                  {plan.plan.levels.map((level: { levelId: string; dxfUrl: string }) => (
+                    <a key={level.levelId} className="button quiet" href={level.dxfUrl}>
+                      {levelName(level.levelId)}
+                    </a>
+                  ))}
+                </div>
+              </details>
+            )}
+          </ExportCard>
         ))}
-        <IfcCard project={project} />
-        <CadCard project={project} levels={plan?.plan?.levels ?? []} />
       </div>
+      {kept.earlier.length > 0 && (
+        <div className="card">
+          <h2>Films and photos</h2>
+          <ul className="kept-files">
+            {kept.earlier.map((file) => (
+              <li key={file.id}>
+                <span>
+                  {file.label} <span className="muted small">{new Date(file.at).toLocaleString()}</span>
+                </span>
+                <a className="button quiet" href={file.url} download>
+                  Download
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {cost?.cost && (
         <div className="card">
           <h2>Rough cost estimate</h2>
@@ -953,7 +936,7 @@ export function ProjectPage({ id, tab: asked, go, status, email, onSignOut }: { 
   // F-208: what the project has, so the ribbon offers only the tools that apply to it.
   const [kinds, setKinds] = useState<ProjectKinds | null>(null);
   // F-242: the Brief step is only for starting; once something is built, its links open what was built: a township's map (F-261), else the plan.
-  const tab = wanted === 'brief' && project?.specId ? (kinds?.area ? 'map' : kinds?.scene && !kinds.building ? 'scene' : 'plan') : wanted === 'check' || wanted === 'services' ? 'electrical' : wanted === 'plan' && project && kinds?.area && !kinds.building ? 'map' : wanted;
+  const tab = wanted === 'brief' && project?.specId ? (kinds?.area ? 'map' : kinds?.scene && !kinds.building ? 'scene' : 'plan') : wanted === 'check' || wanted === 'services' ? 'electrical' : wanted === 'photos' ? 'film' : wanted === 'plan' && project && kinds?.area && !kinds.building ? 'map' : wanted;
   /** F-259: the building to walk into, chosen on the Map page. */
   const [walkInto, setWalkInto] = useState<{ buildingId: string; name: string } | null>(null);
   /** F-259: the assistant is at work, so an empty page says so. */
@@ -1200,9 +1183,8 @@ export function ProjectPage({ id, tab: asked, go, status, email, onSignOut }: { 
                     <EngineeringTab project={project} version={version + made} kind={tab} currency={status.regions.find((r) => r.id === project.region)?.currency ?? ''} regions={status.regions} />
                   </Suspense>
                 )}
-                {tab === 'plan' && <EditTab project={project} version={version} onChanged={onPlanChanged} sheet={(drawn) => <PlanSheet project={project} version={version} go={go} onDrawn={drawn} />} />}
-                {tab === 'marketing' && <MarketingTab project={project} version={version + made} />}
-                {tab === 'photos' && <PhotosTab project={project} version={version + made} />}
+                {(tab === 'plan' || tab === 'furniture' || tab === 'paint') && <EditTab project={project} version={version} opened={tab === 'plan' ? null : tab} onOpened={(tool) => go(`/s/${project.id}/${tool ?? 'plan'}`)} onChanged={onPlanChanged} sheet={(drawn) => <PlanSheet project={project} version={version} go={go} onDrawn={drawn} />} />}
+                {tab === 'film' && <FilmTab project={project} version={version + made} />}
                 {tab === '3d' && <ThreeTab project={project} version={version} onChanged={onPlanChanged} />}
                 {tab === 'tour' && <TourTab key="tour" project={project} version={version} into={walkInto} />}
                 {tab === 'services-walk' && <ServicesWalk project={project} version={version} />}

@@ -25,7 +25,7 @@ const downloads = () => (cache ??= new AssetCache({ dir: process.env[`${ENV_PREF
  * own folder. An older project's upstream library address is read from here when the same model is kept,
  * and downloaded only when it is not.
  */
-async function readObject(src: string, orgId: string, artifacts: ArtifactStore): Promise<Uint8Array | null> {
+export async function readObject(src: string, orgId: string, artifacts: ArtifactStore): Promise<Uint8Array | null> {
   const real = readReal(src);
   if (real) return real;
   const library = /^\/items\/([a-z0-9-]+)\/model\.glb$/.exec(src)?.[1];
@@ -40,10 +40,12 @@ async function readObject(src: string, orgId: string, artifacts: ArtifactStore):
 }
 
 /** Each distinct object's file, ready for a page with no decoder. One that cannot be read is left out and logged. */
-export async function gatherObjects(spec: BuildingSpec, orgId: string, artifacts: ArtifactStore, log: (fields: Record<string, unknown>) => void): Promise<Record<string, Uint8Array>> {
+export const gatherObjects = (spec: BuildingSpec, orgId: string, artifacts: ArtifactStore, log: (fields: Record<string, unknown>) => void) => gatherFiles((spec.decor?.objects ?? []).map((object) => object.src), orgId, artifacts, log);
+
+export async function gatherFiles(sources: readonly string[], orgId: string, artifacts: ArtifactStore, log: (fields: Record<string, unknown>) => void): Promise<Record<string, Uint8Array>> {
   const out: Record<string, Uint8Array> = {};
   let total = 0;
-  for (const src of [...new Set((spec.decor?.objects ?? []).map((object) => object.src))].sort()) {
+  for (const src of [...new Set(sources)].sort()) {
     try {
       const raw = await readObject(src, orgId, artifacts);
       if (!raw) throw new Error('not found');

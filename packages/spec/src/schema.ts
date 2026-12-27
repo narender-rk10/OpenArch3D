@@ -123,10 +123,10 @@ const HexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'must be a colour s
 const Vector3Schema = z.tuple([finite, finite, finite]);
 /**
  * An object file is a model in the 3D editor's own furniture library (`/items/<name>/model.glb`, served by
- * this site), or one uploaded to this site. Projects saved before the library moved here still name the
+ * this site), one of the walkthrough's scanned pieces (`/real/<piece>.glb`), or one uploaded here. Projects saved before the library moved here still name the
  * upstream library's storage address, and stay valid.
  */
-const OBJECT_SRC = /^(\/items\/[a-z0-9-]+\/model\.glb$|https:\/\/byrpxoiotywskoojsrzd\.supabase\.co\/storage\/v1\/object\/public\/items\/|https?:\/\/[^/]+\/api\/objects\/)/;
+const OBJECT_SRC = /^(\/items\/[a-z0-9-]+\/model\.glb$|\/real\/[a-z-]+\.glb$|\/api\/objects\/[a-z0-9-]+\.glb$|https:\/\/byrpxoiotywskoojsrzd\.supabase\.co\/storage\/v1\/object\/public\/items\/|https?:\/\/[^/]+\/api\/objects\/)/;
 const MAX_EDITOR_LAYER_CHARS = 2_000_000;
 
 /** One thing standing in the home, such as a sofa, a person or a pet. Coordinates: +x east, +y up, +z south, from the level's floor. */
@@ -140,13 +140,32 @@ export const DecorObjectSchema = z.strictObject({
   scale: Vector3Schema,
   /** Corrections that seat the model on the floor at its real size. */
   model: z.strictObject({ offset: Vector3Schema, rotation: Vector3Schema, scale: Vector3Schema }),
+  /** F-269: its width, height and depth in metres, before `scale`; it stands with its foot at `position` and faces +z. */
+  size: Vector3Schema.optional(),
+  /** F-269: what it stands on or hangs from, so that moving it keeps it there. */
+  on: z.enum(['floor', 'wall', 'ceiling']).optional(),
 });
 
 /** How the home looks. It changes nothing about the building, its checks or its drawings. */
 export const DecorSchema = z.strictObject({
   /** Paint per wall, by face as the 3D editor names them. For a wall running east, face a looks south and face b north. */
   wallColors: z.record(z.string(), z.strictObject({ a: HexColorSchema.optional(), b: HexColorSchema.optional() })).optional(),
-  objects: z.array(DecorObjectSchema).optional(),
+  /**
+   * F-274: what a wall, door or window is painted or covered with: a colour, or a surface of the catalogue. A wall's is
+   * for one side of it, and for the part one room sees when roomId is given. Floors and ceilings keep theirs with their room.
+   */
+  paint: z
+    .array(
+      z.union([
+        z.strictObject({ wallId: SlugSchema, face: z.enum(['a', 'b']), roomId: SlugSchema.optional(), finish: z.string().min(1).max(80) }),
+        z.strictObject({ openingId: SlugSchema, finish: z.string().min(1).max(80) }),
+      ]),
+    )
+    .max(5000)
+    .optional(),
+  objects: z.array(DecorObjectSchema).max(1000).optional(),
+  /** F-269: rooms arranged by hand. Their loose furniture is all in `objects`; none is put there automatically. */
+  arranged: z.array(SlugSchema).max(500).optional(),
   /** Everything else the 3D editor needs to reopen as it was left. Only the editor reads it. */
   editor: z
     .strictObject({
@@ -550,6 +569,22 @@ export const UtilitiesSchema = z.strictObject({
   notes: z.array(z.string().max(400)).max(30).optional(),
 });
 
+/** F-272: a catalogue piece or an uploaded model standing outdoors in the area, such as a tree or a car. */
+export const OutdoorItemSchema = z.strictObject({
+  itemId: SlugSchema,
+  name: z.string().min(1).max(200),
+  src: z.string().regex(OBJECT_SRC, 'must be a model from the library or uploaded to this site'),
+  /** The middle of its foot, metres east and north. */
+  at: PointSchema,
+  /** Radians anticlockwise, seen from above; at 0 its front looks south. */
+  turn: finite,
+  /** Times its own width, height and depth. */
+  scale: Vector3Schema,
+  /** Width, height and depth in metres, before `scale`. */
+  size: Vector3Schema,
+  model: z.strictObject({ offset: Vector3Schema, rotation: Vector3Schema, scale: Vector3Schema }),
+});
+
 /** F-173: how big the outer area is, from a single site to a whole country. Only names and defaults depend on it. */
 export const AreaScaleSchema = z.enum(['site', 'campus', 'neighbourhood', 'city', 'region', 'country']);
 
@@ -567,6 +602,8 @@ export const DistrictSchema = z.strictObject({
   parcels: z.array(ParcelSchema),
   /** F-170: objects placed in the district, such as trains, vehicles and street furniture. */
   objects: z.array(PlacementSchema).optional(),
+  /** F-272: catalogue pieces and uploaded models placed outdoors. */
+  items: z.array(OutdoorItemSchema).max(1000).optional(),
   /** F-172: real surroundings imported from a map. */
   context: ContextSchema.optional(),
   /** F-200: water, sewers, drains, power, lights, gas, telecom and waste for the whole area. */
@@ -699,6 +736,7 @@ export type Level = z.infer<typeof LevelSchema>;
 export type Balcony = z.infer<typeof BalconySchema>;
 export type Decor = z.infer<typeof DecorSchema>;
 export type DecorObject = z.infer<typeof DecorObjectSchema>;
+export type OutdoorItem = z.infer<typeof OutdoorItemSchema>;
 export type BuildingSpec = z.infer<typeof BuildingSpecSchema>;
 export type BuildingUse = z.infer<typeof BuildingUseSchema>;
 export type Unit = z.infer<typeof UnitSchema>;

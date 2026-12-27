@@ -28,6 +28,7 @@ import {
   moveTo,
   PDFDocument,
   PDFFont,
+  type PDFImage,
   PDFPage,
   popGraphicsState,
   pushGraphicsState,
@@ -38,6 +39,8 @@ import {
   stroke,
   StandardFonts,
 } from 'pdf-lib';
+
+import type { PlanColours } from './colours.js';
 
 export const MM_TO_PT = 72 / 25.4;
 
@@ -52,9 +55,12 @@ export const PAPER: Color = [1, 1, 1];
 const c = (color: Color) => rgb(color[0], color[1], color[2]);
 const num = (value: number) => Math.round(value * 10000) / 10000;
 
+/** Dashes and curly quotes, as the plain ones the fonts have. */
+const plainMarks = (text: string) => text.replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"');
+
 /** Keep only characters the built-in PDF font can draw. Other scripts become "?". */
 export function winAnsi(text: string): string {
-  return text.replace(/\s+/g, ' ').replace(/[^\x20-\x7E\xA0-\xFF]/g, '?');
+  return plainMarks(text).replace(/\s+/g, ' ').replace(/[^\x20-\x7E\xA0-\xFF]/g, '?');
 }
 
 const DEVANAGARI = /[\u0900-\u097F\u200C\u200D]/;
@@ -140,6 +146,11 @@ export class Sheet {
     this.polygon([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], color, tag);
   }
 
+  /** A picture with its top left corner at (x, y). */
+  image(image: PDFImage, x: number, y: number, w: number, h: number): void {
+    this.page.drawImage(image, { x: this.x(x), y: this.y(y + h), width: num(w * MM_TO_PT), height: num(h * MM_TO_PT) });
+  }
+
   frame(x: number, y: number, w: number, h: number, color: Color = RULE, width = 0.25): void {
     this.polyline([[x, y], [x + w, y], [x + w, y + h], [x, y + h], [x, y]], color, width);
   }
@@ -147,7 +158,7 @@ export class Sheet {
   /** What can be drawn: the built-in font's characters, plus Devanagari if this document has the font. */
   private clean(text: string): string {
     if (!this.fonts.devanagari) return winAnsi(text);
-    return text.replace(/\s+/g, ' ').replace(/[^\x20-\x7E\xA0-\xFF\u0900-\u097F\u200C\u200D]/g, '?');
+    return plainMarks(text).replace(/\s+/g, ' ').replace(/[^\x20-\x7E\xA0-\xFF\u0900-\u097F\u200C\u200D]/g, '?');
   }
 
   /** Split text into pieces, each with the font that can draw it. */
@@ -247,6 +258,10 @@ export class Doc {
     return new Sheet(this.pdf.addPage([w * MM_TO_PT, h * MM_TO_PT]), this.fonts, w, h);
   }
 
+  png(bytes: Uint8Array): Promise<PDFImage> {
+    return this.pdf.embedPng(bytes);
+  }
+
   save(): Promise<Uint8Array> {
     return this.pdf.save({ useObjectStreams: false });
   }
@@ -260,6 +275,8 @@ export interface DrawPlanOptions {
   labels?: boolean;
   /** Tag walls with marked content for measurement tests. */
   tagWalls?: boolean;
+  /** F-275: the floors' and the painted walls' own colours. Without them every room is paper-coloured. */
+  colours?: PlanColours;
 }
 
 const MIN_LABEL_TEXT_MM = 1.8;
@@ -292,7 +309,7 @@ export function drawPlan(sheet: Sheet, layout: Layout2D, opts: DrawPlanOptions):
   const walls = new Map(layout.level.walls.map((w) => [w.wallId, w]));
   const wallColor = { exterior: INK, interior: MUTED, party: [0.48, 0.53, 0.59] as Color };
 
-  for (const room of layout.rooms) sheet.polygon(room.polygon.map(P), ROOM_FILL);
+  for (const room of layout.rooms) sheet.polygon(room.polygon.map(P), opts.colours?.floors.get(room.roomId) ?? ROOM_FILL);
   for (const { polygon } of layout.balconies ?? []) {
     sheet.polygon(polygon.map(P), ROOM_FILL);
     const [a, b, c, d] = polygon.map(P);
@@ -301,6 +318,7 @@ export function drawPlan(sheet: Sheet, layout: Layout2D, opts: DrawPlanOptions):
   for (const { wallId, polygon } of layout.wallPolys) {
     sheet.polygon(polygon.map(P), wallColor[walls.get(wallId)!.type], opts.tagWalls ? wallId : undefined);
   }
+  for (const { polygon, color } of opts.colours?.bands ?? []) sheet.polygon(polygon.map(P), color);
 
   for (const opening of layout.openings) {
     const wall = walls.get(opening.wallId);

@@ -46,7 +46,7 @@ export function trimHistory<T extends { text: string }>(history: T[], maxMessage
 /** Filled in by the server, so a model cannot aim a tool at another project or pricing table. */
 const HIDDEN_INPUTS = new Set(['at', 'images', 'spec', 'specId', 'issues', 'draco', 'pricingTableId', 'units', 'constraints', 'logoDataUrl', 'callToAction', 'furnish', 'targetBuyer', 'goal', 'buildingId', 'board', 'budget', 'outputs']);
 /** These tools start from what the user has saved for the project's marketing. */
-const USES_MARKETING_DEFAULTS = new Set(['create_marketing', 'compose_video', 'create_pictures', 'create_tour']);
+const USES_MARKETING_DEFAULTS = new Set(['create_tour', 'make_film']);
 /**
  * F-190: one tool only the studio's chat has, because only there is a walkthrough open beside it: it
  * plays a showing, or changes how the walkthrough is seen. Outside clients have the tour link instead.
@@ -72,13 +72,12 @@ const aiModelTool: ChatTool = {
   function: {
     name: AI_MODEL,
     description:
-      'The AI models that answer this chat and make realistic pictures. "list" gives every chat and picture model the provider offers, newest first, and which are in use. "choose" sets chat (a chat model id) and/or image (a picture model id), used from the next message on; "default" as the id goes back to the server\'s default. Use the exact id from the list.',
+      'The AI models that answer this chat and design. "list" gives every chat model the provider offers, newest first, and which is in use. "choose" sets chat (a chat model id), used from the next message on; "default" as the id goes back to the server\'s default. Use the exact id from the list.',
     parameters: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['list', 'choose'] },
         chat: { type: 'string', description: 'A chat model id, or "default".' },
-        image: { type: 'string', description: 'A picture model id, or "default".' },
       },
       required: ['action'],
     },
@@ -92,7 +91,7 @@ export interface ModelControl {
 }
 
 /**
- * F-233: one more studio-only tool. It keeps the words and facts adverts and the buyers' welcome screen
+ * F-233: one more studio-only tool. It keeps the words and facts an advert film and the buyers' welcome screen
  * use, which were once typed in a form of their own.
  */
 export const SELLING_DETAILS = 'selling_details';
@@ -102,7 +101,7 @@ const sellingDetailsTool: ChatTool = {
   function: {
     name: SELLING_DETAILS,
     description:
-      'Save what adverts, videos and the buyers\' welcome screen say: send only the fields that change, "" to clear one. With no fields it reads what is saved. price, contactName, phone, email, website and registrationNo only as the user gave them.',
+      'Save what the buyers\' welcome screen and an advert film say: send only the fields that change, "" to clear one. With no fields it reads what is saved. price, contactName, phone, email, website and registrationNo only as the user gave them.',
     parameters: {
       type: 'object',
       properties: {
@@ -283,12 +282,10 @@ export function summarizeForModel(name: string, value: any): string {
     summary = { status: value.job.status, shownToUser: 'The file is under Export, the button at the top right.' };
   } else if (name === 'create_tour') {
     summary = { shownToUser: 'The walkthrough is now in the Tour tab.' };
-  } else if (name === 'create_pictures') {
-    summary = { status: value.job.status, ...(value.job.error ? { error: value.job.error.message } : {}), shownToUser: 'The pictures are being made, and will appear in the Marketing tab next to the 3D view each came from. Tell the user to check them, because AI can add things that are not in the plan, and that they can remove any or upload their own instead.' };
-  } else if (name === 'compose_video' || name === 'create_marketing') {
-    summary = { status: value.job.status, ...(value.job.error ? { error: value.job.error.message } : {}), shownToUser: 'It is being made now, and will appear in the Marketing tab by itself. Do not check on it. Tell the user it is on its way, not that it is finished.' };
   } else if (name === 'run_plan' || name === 'redo_part') {
     summary = { status: value.job.status, shownToUser: 'It is being built now, part by part, on the Design step, which shows every part as it arrives. Do not check on it. Tell the user it has started and roughly what it will make.' };
+  } else if (name === 'check_project') {
+    summary = { status: value.job.status, shownToUser: 'The whole project is being pictured by day and by night. The pictures, what is wrong in them and the score appear under Final check on the Design step. Do not check on it.' };
   } else if (name === 'design_utilities' || name === 'edit_utilities') {
     summary = {
       summary: value.summary,
@@ -301,6 +298,8 @@ export function summarizeForModel(name: string, value: any): string {
     summary = {
       title: value.title,
       summary: value.summary,
+      ...(value.chosen ? { layoutChosenByAi: value.chosen, rooms: value.sections?.find((s: any) => s.title.startsWith('Chosen'))?.rows?.slice(0, 40) } : {}),
+      ...(value.layoutProblem ? { layoutProblem: value.layoutProblem } : {}),
       findings: (value.findings ?? []).filter((f: any) => f.status !== 'pass').slice(0, 12).map((f: any) => `${f.status}: ${f.message}`),
       assumptions: value.assumptions?.slice(0, 6),
       ...(value.settings ? { settingsKept: value.settings, settingNames: value.settingNames } : {}),
@@ -352,7 +351,7 @@ export interface AgentContext {
   buildOutputs?: string[];
   /** F-232: the model calls a build may use now, set aside by the caller; 0 when today's are used up. */
   buildBudget?: () => number;
-  /** What the user saved in the Marketing tab, including a logo the model never sees. */
+  /** The price, contact and words the user gave, and a logo from earlier versions, which the model never sees. */
   marketingDefaults?: Record<string, unknown>;
 }
 
@@ -572,7 +571,7 @@ export async function runAgent(opts: {
             else {
               // What is made next in this same turn uses the new details; the logo stays as it was.
               marketing = { ...(marketing?.logoDataUrl ? { logoDataUrl: marketing.logoDataUrl } : {}), ...done.saved };
-              await answer(true, { ...done, shownToUser: 'The details are on the Marketing tab, and new files use them.' });
+              await answer(true, { ...done, shownToUser: 'The details are kept with the project. The buyers\' link and new films use them.' });
             }
           }
         } catch (error) {
@@ -629,7 +628,7 @@ export async function runAgent(opts: {
       if (call.name === 'engineering_report' && opts.reports && typeof args.kind === 'string' && isKind(args.kind)) {
         const given = (args.options && typeof args.options === 'object' ? args.options : {}) as Record<string, unknown>;
         const names = settingKeys(args.kind);
-        const strange = Object.keys(given).filter((key) => key !== 'reset' && !names.includes(key));
+        const strange = Object.keys(given).filter((key) => key !== 'reset' && !(key === 'layout' && given[key] === null) && !names.includes(key));
         if (strange.length > 0) {
           await answer(false, { error: { code: 'SPEC_INVALID', message: `The ${args.kind} report has no setting ${strange.join(', ')}.`, hint: `Its settings: ${names.join(', ')}. reset:true goes back to the defaults.` } });
           continue;
@@ -651,8 +650,14 @@ export async function runAgent(opts: {
           await answer(false, { error: { code: 'SPEC_INVALID', message: `There is no ${keep.kind === 'cost' ? 'rate' : 'limit'} called ${strange.join(', ')}. Nothing was changed.`, hint: `Use one of: ${taken.join(', ')}.` } });
           continue;
         }
+        // F-271: a layout the AI has just chosen is kept too.
+        if (value.layout) {
+          keep.options = { ...keep.options, layout: value.layout };
+          keep.changed = true;
+        }
         if (keep.changed) await opts.reports!.save(keep.kind, keep.options);
-        value.settings = keep.options;
+        const { layout: _layout, ...settings } = keep.options;
+        value.settings = settings;
         value.settingNames = settingKeys(keep.kind);
       }
       if (ok && call.name === 'edit_district') hasMap = true;

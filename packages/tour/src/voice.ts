@@ -14,6 +14,7 @@ export type VoiceCommand =
   | { kind: 'level'; step: 1 | -1 }
   | { kind: 'speed'; step: 1 | -1 }
   | { kind: 'drive' }
+  | { kind: 'ride'; text: string }
   | { kind: 'leave-car' }
   | { kind: 'photo' }
   | { kind: 'sound'; on: boolean }
@@ -99,6 +100,9 @@ export function parseVoice(said: string, rooms: readonly VoiceRoom[]): VoiceComm
   if (has(text, 'top view', 'dollhouse', 'doll house', 'plan view', 'from above', 'birds eye', 'bird s eye', 'roof off', 'overhead', 'aerial view')) return { kind: 'view', view: 'top' };
   if (has(text, 'fly', 'fly mode', 'fly around', 'fly over', 'drone')) return { kind: 'view', view: 'fly' };
   if (has(text, 'walk mode', 'first person', 'on foot', 'land', 'walk view')) return { kind: 'view', view: 'walk' };
+  // F-280: on and off what turns. "Ride the big wheel", "take the train".
+  if (has(text, 'get off', 'leave the ride', 'off the ride')) return { kind: 'leave-car' };
+  if (has(text, 'ride', 'rides', 'carousel', 'merry go round', 'roller coaster', 'coaster', 'giant wheel', 'big wheel', 'ferris wheel', 'monorail') || /(^| )(take|board|get on|catch) (the |a )?(train|metro|wheel|swing|swings)( |$)/.test(text)) return { kind: 'ride', text };
   if (has(text, 'get out', 'leave the car', 'exit the car', 'park', 'park here', 'stop driving')) return { kind: 'leave-car' };
   if (has(text, 'drive', 'get in', 'take a car', 'take the car', 'car')) return { kind: 'drive' };
   if (has(text, 'stop', 'halt', 'wait', 'stand still')) return { kind: 'stop' };

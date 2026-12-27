@@ -37,6 +37,8 @@ export interface DrawnView extends ViewRequest {
   trace?: [Point, Point];
   /** A section's rooms, named where the cut crosses them. */
   rooms?: { name: string; u: number; z: number }[];
+  /** F-275: what is seen in the materials' own colours, top row first, over these bounds. Asked for with `colours`. */
+  picture?: { width: number; height: number; rgba: Uint8Array; u0: number; z0: number; u1: number; z1: number };
 }
 
 /** Where a line on the plan, through `at` along `r`, crosses a polygon: intervals of u (u measured along r). */
@@ -98,12 +100,14 @@ function clipBeyond(poly: [number, number, number][], w0: number): [number, numb
 
 class DepthBuffer {
   readonly data: Float32Array;
+  /** F-275: the colour of the nearest face at each pixel, as 0xrrggbb plus one; 0 where nothing is seen. */
+  colour: Uint32Array | undefined;
   constructor(readonly u0: number, readonly z0: number, readonly res: number, readonly w: number, readonly h: number) {
     this.data = new Float32Array(w * h).fill(Infinity);
   }
   /** Draws a triangle, keeping the nearest depth at each pixel centre. */
-  triangle(a: [number, number, number], b: [number, number, number], c: [number, number, number]): void {
-    const { u0, z0, res, w, h, data } = this;
+  triangle(a: [number, number, number], b: [number, number, number], c: [number, number, number], paint = 0): void {
+    const { u0, z0, res, w, h, data, colour } = this;
     const ax = (a[0] - u0) / res, ay = (a[1] - z0) / res;
     const bx = (b[0] - u0) / res, by = (b[1] - z0) / res;
     const cx = (c[0] - u0) / res, cy = (c[1] - z0) / res;
@@ -121,7 +125,10 @@ class DepthBuffer {
         if (l1 < -1e-6 || l2 < -1e-6 || l3 < -1e-6) continue;
         const depth = l1 * a[2] + l2 * b[2] + l3 * c[2];
         const k = y * w + x;
-        if (depth < data[k]!) data[k] = depth;
+        if (depth < data[k]!) {
+          data[k] = depth;
+          if (colour) colour[k] = paint;
+        }
       }
     }
   }
@@ -130,6 +137,40 @@ class DepthBuffer {
     if (x < 0 || y < 0 || x >= this.w || y >= this.h) return Infinity;
     return this.data[y * this.w + x]!;
   }
+}
+
+/** F-275: a face's colour, a little darker the more it turns from the viewer, as 0xrrggbb plus one. */
+function shaded(linear: readonly number[], poly: [number, number, number][]): number {
+  const [p, q, s] = poly as [[number, number, number], [number, number, number], [number, number, number]];
+  const e1 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]] as const, e2 = [s[0] - p[0], s[1] - p[1], s[2] - p[2]] as const;
+  const nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0];
+  const facing = Math.abs(nz) / (Math.hypot(nx, ny, nz) || 1);
+  let out = 0;
+  for (let i = 0; i < 3; i++) {
+    const v = linear[i] ?? 0;
+    const c = (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055) * (0.78 + 0.22 * facing);
+    out = out * 256 + Math.max(0, Math.min(255, Math.round(c * 255)));
+  }
+  return out + 1;
+}
+
+/** A picture of at most about 700,000 pixels, enough for 150 dots an inch on the sheet. */
+function pictureOf(buffer: DepthBuffer): NonNullable<DrawnView['picture']> {
+  const step = Math.max(1, Math.ceil(Math.sqrt((buffer.w * buffer.h) / 700_000)));
+  const width = Math.floor(buffer.w / step), height = Math.floor(buffer.h / step);
+  const rgba = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const c = buffer.colour![(height - 1 - y) * step * buffer.w + x * step]!;
+      if (c === 0) continue;
+      const v = c - 1, k = (y * width + x) * 4;
+      rgba[k] = (v >> 16) & 255;
+      rgba[k + 1] = (v >> 8) & 255;
+      rgba[k + 2] = v & 255;
+      rgba[k + 3] = 255;
+    }
+  }
+  return { width, height, rgba, u0: buffer.u0, z0: buffer.z0, u1: buffer.u0 + width * step * buffer.res, z1: buffer.z0 + height * step * buffer.res };
 }
 
 /** Joins cut segments end to end into loops; what does not close is kept as an open line. */
@@ -178,7 +219,7 @@ const cutKey = (node: SceneNode) => node.id.replace(/:b(?=@|$)/, '');
  * Draws one section or elevation of a building's 3D model.
  * @deterministic
  */
-export function drawView(scene: SceneGraph, request: ViewRequest, options: { maxPixels?: number } = {}): DrawnView {
+export function drawView(scene: SceneGraph, request: ViewRequest, options: { maxPixels?: number; colours?: boolean } = {}): DrawnView {
   const len = Math.hypot(request.look[0], request.look[1]) || 1;
   const d: Point = [request.look[0] / len, request.look[1] / len];
   const r: Point = [d[1], -d[0]];
@@ -244,9 +285,11 @@ export function drawView(scene: SceneGraph, request: ViewRequest, options: { max
   const res = Math.max(0.01, Math.sqrt((width * height) / maxPixels));
   const pad = res * 2;
   const buffer = new DepthBuffer(u0 - pad, z0 - pad, res, Math.ceil((width + 2 * pad) / res), Math.ceil((height + 2 * pad) / res));
+  if (options.colours) buffer.colour = new Uint32Array(buffer.w * buffer.h);
   nodes.forEach((node, n) => {
     const v = verts[n]!;
     const { indices } = node.mesh;
+    const base = options.colours ? (scene.materials[node.material]?.color ?? [0.8, 0.8, 0.8]) : undefined;
     for (let t = 0; t < indices.length; t += 3) {
       let poly: [number, number, number][] = [0, 1, 2].map((k) => {
         const i = indices[t + k]! * 3;
@@ -257,7 +300,8 @@ export function drawView(scene: SceneGraph, request: ViewRequest, options: { max
         poly = clipBeyond(poly, w0);
         if (poly.length < 3) continue;
       }
-      for (let k = 1; k < poly.length - 1; k++) buffer.triangle(poly[0]!, poly[k]!, poly[k + 1]!);
+      const paint = base ? shaded(base, poly) : 0;
+      for (let k = 1; k < poly.length - 1; k++) buffer.triangle(poly[0]!, poly[k]!, poly[k + 1]!, paint);
     }
   });
 
@@ -354,6 +398,7 @@ export function drawView(scene: SceneGraph, request: ViewRequest, options: { max
     levels,
     ground: z0,
   };
+  if (buffer.colour) view.picture = pictureOf(buffer);
   if (section) {
     const at = request.at!;
     const along = at[0] * r[0] + at[1] * r[1];

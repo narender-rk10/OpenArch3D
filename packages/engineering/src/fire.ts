@@ -4,12 +4,13 @@
  * lines between doors, so a real walk round furniture is a little longer. Values are typical of national
  * codes; the fire authority's own rules decide.
  */
-import { area, centroid } from '@openarch3d/compiler-2d';
+import { area, centroid, pointInPolygon } from '@openarch3d/compiler-2d';
 import { z } from 'zod';
 import { gridInside, num, spread, type Finding, type Mark, type Point, type Report } from './common.js';
 import { drawPlan } from './draw.js';
 import { ruleSetFor } from './codes.js';
 import { doorLinks, escapeRoutes } from './graph.js';
+import { choicesTable, FireLayout, picks } from './layout.js';
 import type { Model } from './model.js';
 
 export const FireOptions = z.object({
@@ -21,6 +22,8 @@ export const FireOptions = z.object({
   travelLimit: z.number().min(5).max(120).optional(),
   /** Floor area one smoke detector covers, m². */
   detectorCoverage: z.number().min(20).max(100).default(60),
+  /** F-271: what goes in which room, as the AI chose it. */
+  layout: FireLayout.optional(),
 });
 export type FireOptions = z.infer<typeof FireOptions>;
 
@@ -33,11 +36,24 @@ const TRAVEL: Record<string, Record<string, number>> = {
 /** Floor area per person, m², for the occupant load. */
 const PER_PERSON: Record<string, number> = { residential: 18.6, office: 9.3, retail: 5.6, hospitality: 18.6, clinic: 9.3, school: 4.6, warehouse: 46, mixed: 9.3 };
 const NO_DETECTOR = new Set(['bathroom', 'shaft', 'lift']);
+/** Rooms where steam, dust or fumes set a smoke detector off, so heat may stand in for it. */
+const HEAT_WILL_DO = new Set(['kitchen', 'utility', 'storage', 'parking']);
+type Detector = 'smoke' | 'heat';
+
+/** The detectors of a room: the AI may add to what the rules ask for, and never take away. @deterministic */
+function detectorsOf(type: string, chosen: 'smoke' | 'heat' | 'both' | 'none' | undefined): Detector[] {
+  const wanted: Detector[] = chosen === 'both' ? ['smoke', 'heat'] : chosen === 'smoke' || chosen === 'heat' ? [chosen] : [];
+  if (NO_DETECTOR.has(type)) return type === 'bathroom' ? wanted.filter((k) => k === 'heat') : [];
+  const rule: Detector = type === 'kitchen' ? 'heat' : 'smoke';
+  if (wanted.length === 0) return [rule];
+  return wanted.includes(rule) || (wanted[0] === 'heat' && HEAT_WILL_DO.has(type)) ? wanted : [rule, ...wanted];
+}
 
 /** @deterministic */
 export function fire(model: Model, raw: Partial<FireOptions> = {}): Report {
   const o = FireOptions.parse(raw);
   const setId = o.ruleSet ?? ruleSetFor(o.country ?? model.regionId);
+  const chosen = picks(o.layout);
   const limit = o.travelLimit ?? TRAVEL[setId]![model.use] ?? 30;
   const marks: Mark[] = [];
   const findings: Finding[] = [];
@@ -94,12 +110,16 @@ export function fire(model: Model, raw: Partial<FireOptions> = {}): Report {
     // Devices.
     let lvSmoke = 0, lvHeat = 0, lvHeads = 0;
     for (const room of layout.rooms) {
-      if (NO_DETECTOR.has(room.type)) continue;
-      const a = area(room.polygon);
-      const n = Math.max(1, Math.ceil(a / o.detectorCoverage));
-      const kind = room.type === 'kitchen' ? 'heat' : 'smoke';
-      for (const at of spread(room.polygon, n)) marks.push({ levelId: level.levelId, kind, at });
-      if (kind === 'heat') lvHeat += n; else lvSmoke += n;
+      const kinds = detectorsOf(room.type, chosen.get(room.roomId)?.detector);
+      const n = Math.max(1, Math.ceil(area(room.polygon) / o.detectorCoverage));
+      kinds.forEach((kind, i) => {
+        for (const at of spread(room.polygon, n)) {
+          // Two kinds in one room stand side by side.
+          const beside: Point = [at[0] + 0.5, at[1]];
+          marks.push({ levelId: level.levelId, kind, at: i > 0 && pointInPolygon(beside, room.polygon) ? beside : at });
+        }
+        if (kind === 'heat') lvHeat += n; else lvSmoke += n;
+      });
     }
     if (sprinklered) {
       for (const room of layout.rooms) {
@@ -110,8 +130,9 @@ export function fire(model: Model, raw: Partial<FireOptions> = {}): Report {
         lvHeads += placed.length;
       }
     }
-    const extinguishers = Math.max(1, Math.ceil(gross / 200)) + (layout.rooms.some((r) => r.type === 'kitchen') ? 1 : 0);
-    const spots: Point[] = exits.map((d) => d.center);
+    const picked = layout.rooms.filter((r) => chosen.get(r.roomId)?.extinguisher);
+    const extinguishers = Math.max(picked.length, Math.max(1, Math.ceil(gross / 200)) + (layout.rooms.some((r) => r.type === 'kitchen') ? 1 : 0));
+    const spots: Point[] = [...picked.map((r) => centroid(r.polygon) as Point), ...exits.map((d) => d.center)];
     for (const r of [...layout.rooms].sort((a, b) => area(b.polygon) - area(a.polygon))) spots.push(centroid(r.polygon) as Point);
     for (let i = 0; i < extinguishers; i++) marks.push({ levelId: level.levelId, kind: 'extinguisher', at: spots[i % spots.length]! });
     for (const d of exits) {
@@ -142,7 +163,13 @@ export function fire(model: Model, raw: Partial<FireOptions> = {}): Report {
       { label: 'Detectors', value: String(smoke + heat) },
       { label: 'Sprinkler heads', value: sprinklered ? String(sprinklerHeads) : 'not required' },
     ],
+    ...(o.layout ? { chosen: o.layout.reason } : {}),
     sections: [
+      ...choicesTable(model, o.layout?.rooms, (id) => {
+        const type = model.levels.flatMap((l) => l.layout.rooms).find((r) => r.roomId === id)!.type;
+        const kinds = detectorsOf(type, chosen.get(id)?.detector);
+        return [...kinds.map((k) => `${k} detector`), ...(chosen.get(id)?.extinguisher ? ['extinguisher'] : [])].join(', ') || 'nothing';
+      }),
       { title: 'By floor', columns: ['Level', 'Storeys', 'Occupants', 'Exits', 'Longest walk', 'Detectors', 'Sprinklers', 'Extinguishers'], rows: perLevel },
       { title: 'Walk to an exit, by room', columns: ['Room', 'Walk', 'Limit', 'Result'], rows: rooms },
       {
@@ -154,7 +181,7 @@ export function fire(model: Model, raw: Partial<FireOptions> = {}): Report {
     findings,
     assumptions: [
       `Rule set: ${setId === 'in' ? 'India, typical' : setId === 'us' ? 'United States, typical' : 'international, general'}. Longest walk ${num(limit)} m for ${model.use} use.`,
-      `One smoke detector per ${o.detectorCoverage} m² of a room; heat detectors in kitchens; none in bathrooms.`,
+      `One smoke detector per ${o.detectorCoverage} m² of a room; heat detectors in kitchens; none in bathrooms${o.layout ? ', and what the AI added to that' : ''}.`,
       'A sprinkler head covers about 12 m², at 3.4 m spacing.',
       'One extinguisher per 200 m² of a floor, and one more for a kitchen. A call point and a lit sign at every exit.',
       'Occupants from floor area per person by use. Exit width 5 mm a person, or 7.5 mm over several storeys.',

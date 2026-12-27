@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Document, NodeIO, type Node as GltfNode } from '@gltf-transform/core';
+import { Document, getBounds, NodeIO, type Node as GltfNode } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, KHRDracoMeshCompression } from '@gltf-transform/extensions';
 import draco3d from 'draco3dgltf';
 import { sceneStats, type MeshData, type SceneGraph, type SceneGroup } from './scene.js';
@@ -96,6 +96,23 @@ export async function unpackGlb(bytes: Uint8Array): Promise<Uint8Array> {
   const document = await io.readBinary(bytes);
   document.getRoot().listExtensionsUsed().find((extension) => extension.extensionName === 'KHR_draco_mesh_compression')?.dispose();
   return io.writeBinary(document);
+}
+
+/** F-269: the box a model fills once turned (radians) and sized, in metres, y up. */
+export async function modelBox(bytes: Uint8Array, by: { rotation: readonly [number, number, number]; scale: readonly [number, number, number] }): Promise<{ min: number[]; max: number[] }> {
+  const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'draco3d.decoder': await draco3d.createDecoderModule() });
+  const document = await io.readBinary(bytes);
+  const root = document.getRoot();
+  const scene = root.getDefaultScene() ?? root.listScenes()[0];
+  if (!scene) return { min: [0, 0, 0], max: [0, 0, 0] };
+  const [a, b, c] = by.rotation.map((r) => r / 2) as [number, number, number];
+  const [c1, c2, c3, s1, s2, s3] = [Math.cos(a), Math.cos(b), Math.cos(c), Math.sin(a), Math.sin(b), Math.sin(c)];
+  // As three.js reads its Euler angles, in x, y, z order.
+  const turn: [number, number, number, number] = [s1 * c2 * c3 + c1 * s2 * s3, c1 * s2 * c3 - s1 * c2 * s3, c1 * c2 * s3 + s1 * s2 * c3, c1 * c2 * c3 - s1 * s2 * s3];
+  const holder = document.createNode('turned').setRotation(turn).setScale([...by.scale]);
+  for (const child of scene.listChildren()) holder.addChild(child);
+  scene.addChild(holder);
+  return getBounds(scene);
 }
 
 /**

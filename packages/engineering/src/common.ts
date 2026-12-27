@@ -60,6 +60,8 @@ export interface Report {
   legend: { kind: string; label: string; color?: string }[];
   drawings: Drawing[];
   disclaimer: string;
+  /** F-271: the AI chose what goes in which room, and its idea in a sentence. Absent when the rules alone did. */
+  chosen?: string;
 }
 
 export const round = (value: number, digits = 2): number => {

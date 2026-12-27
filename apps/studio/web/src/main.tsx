@@ -231,7 +231,7 @@ function Home({ go, email, status, onSignOut }: { go: (to: string) => void; emai
       <main className="home">
         <p className="eyebrow">From one room to a whole city</p>
         <h1>What would you like to build?</h1>
-        <p className="lede">Describe it in your words, add pictures you like, and it is laid out, designed part by part in that style, and ready as a plan, a 3D model, a walkthrough, a video and marketing.</p>
+        <p className="lede">Describe it in your words, add pictures you like, and it is laid out, designed part by part in that style, and ready as a plan, a 3D model, a walkthrough and a film.</p>
         {!status.llmConfigured && (
           <p className="notice" role="status" style={{ marginTop: 16 }}>
             The AI assistant is not connected, so new requirements cannot be read yet. <a href="/settings">Add an AI provider’s key in Settings</a>.
@@ -304,7 +304,7 @@ function Home({ go, email, status, onSignOut }: { go: (to: string) => void; emai
 }
 
 /** Steps that were taken out, and what an old link to one opens. */
-const MOVED: Record<string, string> = { interiors: '3d', prompts: 'map' };
+const MOVED: Record<string, string> = { interiors: '3d', prompts: 'map', marketing: 'film' };
 
 function App() {
   const [path, go] = usePath();

@@ -54,7 +54,7 @@ export const modelLevels = (layouts: readonly Layout2D[]): ModelLevel[] =>
     openings: l.openings.map((o) => ({ openingId: o.openingId, kind: o.kind, wallId: o.wallId, offset: o.offset, width: o.width, height: o.height, sill: o.sillHeight ?? 0, swing: o.swing ?? null })),
     rooms: l.rooms.map((r) => ({ roomId: r.roomId, label: r.label, type: r.type, area: Math.abs(r.polygon.reduce((s, p, i, all) => s + p[0] * all[(i + 1) % all.length]![1] - all[(i + 1) % all.length]![0] * p[1], 0)) / 2, polygon: r.polygon as Point[] })),
   }));
-export type Selection = { kind: 'wall' | 'opening' | 'room'; id: string } | null;
+export type Selection = { kind: 'wall' | 'opening' | 'room' | 'object'; id: string } | null;
 
 /** Plan metres (east, north, up) to the scene, where y is up and north is -z. */
 export const toScene = (x: number, y: number, z: number) => new THREE.Vector3(x, z, -y);

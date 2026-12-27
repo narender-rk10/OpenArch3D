@@ -48,6 +48,9 @@ function standIn(itemId: string): string | null {
   return null;
 }
 
+/** F-269: whether a catalogue item is loose furniture, which people move by hand, and not a fixture such as a bath. */
+export const isLoose = (itemId: string): boolean => standIn(itemId) !== null;
+
 class RoomDresser {
   readonly pieces: DressPiece[] = [];
   readonly boxes: FurnitureBox[] = [];

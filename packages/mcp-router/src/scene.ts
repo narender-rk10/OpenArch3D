@@ -2,29 +2,30 @@
  * F-188: scenes the assistant writes in three.js. The model writes the code against the kit; the code
  * is checked as text, then run in a walkthrough in an isolated headless Chrome with no network, which
  * measures it against the budget and takes pictures; problems and the pictures go back to the model,
- * which mends it, twice at most, and an art director's review asks for one more pass if it does not
- * yet look right. Only a scene that passes is saved, into the project, so every change is a version.
+ * which mends it, twice at most. An art director's review then asks for changes, looks at the result
+ * beside the version before, and the better one is kept (F-287). Only a scene that passes is saved, into the project, so every change is a version.
  */
 import { createHash } from 'node:crypto';
 import { SCAN_MATERIALS, loadScanPack } from '@openarch3d/assets/scans';
 import type { SceneCheck } from '@openarch3d/media';
+import { beforeAndAfter, CriticSchema, refine, type Critique } from '@openarch3d/orchestrator';
 import { canonicalJson, newId, SpecError, SPEC_VERSION, validateSpec, type ProjectSpec, type SceneCode } from '@openarch3d/spec';
 import type { TourData } from '@openarch3d/tour/core';
 import { codeProblems, extractCode, movesItself, repairPrompt } from '@openarch3d/tour/scene-code';
 import { prompt as promptText } from './prompts/index.js';
 import { standaloneHtml } from '@openarch3d/tour/standalone';
-import { z } from 'zod';
 import { completeJson } from './llm.js';
 import type { StoredProject } from './store.js';
 import type { ToolContext } from './tools.js';
 
-/** Attempts in all: the first, and up to three mends (after errors, or after the review). */
-const MOST_ROUNDS = 4;
+/** Mends of code that does not run, for each version. */
+const MENDS = 2;
+/** Good enough to show as it is. */
+const GOOD = 8;
 /** The most a Gemini model can write in one answer; thinking counts towards it. */
 const SCENE_MAX_TOKENS = 65536;
-const ReviewSchema = z.object({ score: z.number().min(0).max(10), fixes: z.array(z.string().max(400)).max(8).default([]) });
 /** Kept with the scene's files, so a change to how scenes are checked makes them again. */
-const CHECK_VERSION = 'scene-check-1';
+const CHECK_VERSION = 'scene-check-2';
 const WEEK = 7 * 24 * 3600;
 
 export interface SceneResult {
@@ -52,7 +53,7 @@ function sceneProject(): ProjectSpec {
 }
 
 /** The walkthrough page of a scene: its code, and where a walker may go once that is known. */
-async function scenePage(ctx: ToolContext, title: string, scene: SceneCode, report: SceneCheck['report'] | null, mood?: string): Promise<string> {
+export async function scenePage(ctx: ToolContext, title: string, scene: SceneCode, report: SceneCheck['report'] | null, mood?: string): Promise<string> {
   const data: TourData = {
     specId: 'scene',
     start: { levelId: 'ground', x: report?.spawn.x ?? 0, y: report?.spawn.y ?? 0, yaw: report?.spawn.yaw ?? 0 },
@@ -110,46 +111,46 @@ export async function writeScene(input: { specId?: string; prompt: string; code?
   const spec = stored?.spec ?? sceneProject();
   const seed = existing?.seed ?? Number.parseInt(createHash('sha256').update(spec.specId).digest('hex').slice(0, 7), 16);
   const ask = (user: string) => ctx.llm.complete({ system: promptText('scene'), user, maxTokens: SCENE_MAX_TOKENS, json: false });
-  const notes: string[] = [];
-  let code =
-    input.code ??
-    extractCode(
-      await ask(existing ? `Change this scene: ${input.prompt}\n\nKeep everything else as it is. Its code now:\n\`\`\`js\n${existing.code}\n\`\`\`` : input.prompt),
-    );
-  let best: { code: string; check: Awaited<ReturnType<typeof checkScene>> } | null = null;
-  let review: SceneResult['review'];
-  let problems: string[] = [];
+  const first = () =>
+    ask(existing ? `Change this scene: ${input.prompt}\n\nKeep everything else as it is. Its code now:\n\`\`\`js\n${existing.code}\n\`\`\`` : input.prompt);
+  type Made = { code: string; check: Awaited<ReturnType<typeof checkScene>> };
   let rounds = 0;
-  for (; rounds < MOST_ROUNDS; ) {
-    rounds++;
-    problems = codeProblems(code);
-    let check: Awaited<ReturnType<typeof checkScene>> | null = null;
-    if (problems.length === 0) {
-      check = await checkScene(ctx, spec.specId, { prompt: input.prompt, code, animated: movesItself(code), seed });
-      problems = check.errors.length > 0 ? check.errors : (check.report?.problems ?? ['The scene did not report what it made.']);
-    }
-    if (problems.length === 0 && check) {
-      best = { code, check };
-      // Code from the person's own editor is theirs: it is checked and kept, not rewritten.
-      if (input.code || review || !check.shots?.length) break;
-      try {
-        review = await completeJson(ctx.llm, ReviewSchema, { system: promptText('review'), user: `The request: ${input.prompt}`, images: check.shots, maxTokens: 1200 });
-      } catch {
-        // A model that cannot look at pictures still makes the scene; it is not reviewed.
-        break;
+  let review: Critique | undefined;
+  /** Runs it, and has it mended while it does not work. Code from the person's own editor is theirs: checked, not rewritten. */
+  const working = async (written: string, mends: number): Promise<Made> => {
+    for (let code = written, left = mends; ; left--) {
+      rounds++;
+      let problems = codeProblems(code);
+      if (problems.length === 0) {
+        const check = await checkScene(ctx, spec.specId, { prompt: input.prompt, code, animated: movesItself(code), seed });
+        problems = check.errors.length > 0 ? check.errors : (check.report?.problems ?? ['The scene did not report what it made.']);
+        if (problems.length === 0) return { code, check };
       }
-      if (review.score >= 8 || review.fixes.length === 0) break;
-      notes.push(`The first try scored ${review.score}/10 against the request, so it was improved: ${review.fixes.slice(0, 3).join('; ')}.`);
-      problems = review.fixes.map((fix) => `It does not look right yet: ${fix}`);
+      if (left <= 0) throw new SpecError('SPEC_INVALID', `The scene could not be made: ${problems[0] ?? 'it did not build.'}`, {
+        hint: input.code ? 'Fix the code and run it again.' : 'Ask again with fewer things in it, or describe it differently.',
+      });
+      code = extractCode(await ask(repairPrompt(input.prompt, code, problems)));
     }
-    if (input.code && !best) break;
-    if (rounds >= MOST_ROUNDS) break;
-    code = extractCode(await ask(repairPrompt(input.prompt, code, problems)));
-  }
-  if (!best) {
-    throw new SpecError('SPEC_INVALID', `The scene could not be made: ${problems[0] ?? 'it did not build.'}`, {
-      hint: input.code ? 'Fix the code and run it again.' : 'Ask again with fewer things in it, or describe it differently.',
+  };
+  let best: Made;
+  let notes: string[] = [];
+  if (input.code) best = await working(input.code, 0);
+  else {
+    const start = await working(extractCode(await first()), MENDS);
+    const made = await refine<Made>({
+      threshold: GOOD,
+      make: async (fixes, previous) => (previous ? working(extractCode(await ask(repairPrompt(input.prompt, previous.code, fixes.map((fix) => `It does not look right yet: ${fix}`)))), 1) : start),
+      // A model that cannot look at pictures still makes the scene; it is not reviewed.
+      judge: async ({ check }, before) => {
+        const shots = check.shots ?? [];
+        if (shots.length === 0) return null;
+        const earlier = before?.value.check.shots?.[0];
+        return completeJson(ctx.llm, CriticSchema, { system: promptText('review'), user: `The request: ${input.prompt}${earlier ? `\n${beforeAndAfter(`The first ${shots.length} pictures are the scene now.`, before!.critique.fixes, shots.length)}` : ''}`, images: [...shots, ...(earlier ? [earlier] : [])], maxTokens: 1200 });
+      },
     });
+    best = made.value;
+    notes = made.notes;
+    review = made.critique;
   }
   const scene: SceneCode = { prompt: input.prompt.slice(0, 4000), code: best.code, animated: Boolean(best.check.report?.stats.animated), seed };
   const next = validateSpec({ ...spec, scene });
@@ -161,7 +162,7 @@ export async function writeScene(input: { specId?: string; prompt: string; code?
     glbUrl: best.check.glbUrl ?? '',
     stats: best.check.report!.stats,
     rounds,
-    ...(review ? { review } : {}),
+    ...(review ? { review: { score: review.score, fixes: review.fixes } } : {}),
     notes,
   };
 }

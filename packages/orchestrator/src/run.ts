@@ -60,6 +60,8 @@ export interface RunContext {
   budget: Budget;
   /** Take a model call or throw OutOfBudget. */
   call(): void;
+  /** F-287: whether a part already made may be improved once more, a version and a look at it, and still leave every part not begun its first. */
+  spare(): boolean;
   signal?: AbortSignal | undefined;
 }
 
@@ -116,6 +118,10 @@ export async function runTasks(tasks: readonly Task[], execute: (task: Task, ctx
         if (!budget.take()) throw new OutOfBudget();
         calls++;
         update(task.taskId, { calls });
+      },
+      spare() {
+        const ahead = list.filter((t) => status.get(t.taskId)!.state === 'waiting').reduce((sum, t) => sum + Math.min(2, t.budget), 0);
+        return budget.left - ahead >= 2;
       },
     };
     for (let attempt = 0; ; attempt++) {

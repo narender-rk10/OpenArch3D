@@ -9,7 +9,7 @@ describe('F-226: every prompt in one list', () => {
       expect(p.guidance.trim().length).toBeGreaterThan(20);
       expect(prompt(p.id)).toBe([p.guidance, p.rules].filter(Boolean).join('\n\n'));
     }
-    expect(ids).toEqual(expect.arrayContaining(['chat', 'brief', 'district', 'route', 'interior', 'room', 'scene', 'services', 'utilities', 'dress', 'country']));
+    expect(ids).toEqual(expect.arrayContaining(['chat', 'brief', 'district', 'route', 'interior', 'room', 'scene', 'services', 'utilities', 'film', 'country']));
     expect(() => prompt('nothing')).toThrow();
   });
 
@@ -17,6 +17,6 @@ describe('F-226: every prompt in one list', () => {
     const rulesOf = (id: string) => PROMPTS.find((p) => p.id === id)!.rules ?? '';
     for (const id of ['brief', 'fix', 'district', 'object', 'furnish', 'route', 'services', 'utilities']) expect(rulesOf(id)).toMatch(/data/);
     expect(rulesOf('room')).toContain('kit.sofa');
-    expect(rulesOf('dress')).toContain('Not allowed: files');
+    expect(rulesOf('film')).toContain('never invent a price');
   });
 });

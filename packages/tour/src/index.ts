@@ -1,5 +1,7 @@
 import { gltfNameOf } from './names.js';
 import * as THREE from 'three';
+import type { P3 } from './film.js';
+import { boardingAt, findRides, nearestRide, rideNamed, seatToTake, sitIn, type Ride } from './rides.js';
 import { addRealism, clock, DAY, DAY_TIMES, hourOf, isDark, MOODS, partOfDay, type Mood, type ScanTextures, type Realism } from './realism.js';
 import { takePhoto, type PhotoOptions } from './photo.js';
 import { createServicesLook, type ServicesLook } from './services-look.js';
@@ -103,6 +105,8 @@ export interface TourOptions {
   onSpecPatch?: (op: JsonPatchOp) => void;
   /** For making videos and pictures: no HUD and no labels, and frames advance only when asked. */
   capture?: boolean;
+  /** F-279: with `capture`, for a film: traffic, people and rides move. */
+  film?: boolean;
   /**
    * F-182: the recorded sounds, by name, each with one or more takes, or a promise of them that the
    * walkthrough need not wait for. With none, or a promise of null, the walkthrough is silent.
@@ -139,6 +143,10 @@ export interface TourCapture {
   step(dt: number): { roomLabel: string | null; levelName: string; time: number; duration: number };
   /** A wide view across one room, from whichever corner is clear of furniture. */
   room(roomId: string): void;
+  /** F-287: the same room from the other side, looking back at where `room` stands. */
+  back(roomId: string): void;
+  /** F-288: the pictures after this are taken at this hour, 0 to 24, with the lamps that burn then. */
+  hour(at: number): void;
   /** The level from above with its ceiling off, like a doll's house. */
   aerial(levelId: string): void;
   /** F-260: from one point to another, each metres east, north and up in the plan: a street, or a neighbourhood from its rooftops. */
@@ -149,6 +157,14 @@ export interface TourCapture {
    */
   shot(shot: TourShot, t: number, dt: number): void;
   rooms(): { roomId: string; type: string; levelId: string; label: string }[];
+  /** F-279: the clearest place to stand in a room for a picture, and what to look at from there. */
+  stand(roomId: string): { eye: P3; target: P3 };
+  /** F-279: one frame of a film from any place, with everything that moves moved on by `dt` seconds. */
+  film(eye: P3, target: P3, dt: number, outside: boolean): void;
+  /** F-279: the view's height in degrees. */
+  lens(fov: number): void;
+  /** F-279: wait until the detail near the camera has loaded. */
+  settle(): Promise<void>;
   /** A path-traced photo of the view as it stands, as a data URL: JPEG unless PNG is asked for. */
   photo(opts?: Pick<PhotoOptions, 'samples' | 'maxSeconds' | 'type'>): Promise<string>;
   canvas: HTMLCanvasElement;
@@ -171,6 +187,9 @@ export interface TourState {
   guided: { playing: boolean; time: number; duration: number } | null;
   /** F-182: `playing` once the browser lets sound start after a click or key; `none` with no sounds. */
   sound: 'playing' | 'waiting' | 'off' | 'none';
+  /** F-280: what can be ridden here, and what the visitor sits on now. */
+  rides: string[];
+  riding: string | null;
   /** F-185: the life on the streets round the building, and whether the walker is driving. */
   city: { cars: number; people: number; trains: number; moving: number; signals: number; driving: boolean; nearestCar: Point | null } | null;
   /** Looking at a building from outside (O, or a click on one). */
@@ -205,6 +224,8 @@ export interface Tour {
   showVoice(message: string): void;
   /** F-185: get into the nearest car, or out of the one being driven. Returns whether driving now. */
   toggleDrive(): boolean;
+  /** F-280: take a seat on the ride named, or the nearest; on one, get off. Returns whether riding now. */
+  toggleRide(name?: string): boolean;
   /** F-184: what is at a point of the screen (-1 to 1 each way, the middle by default), as a click there. */
   pick(x?: number, y?: number): TourPick | null;
   /** F-184: walk round a building from outside: its middle in district metres, and its size. */
@@ -255,6 +276,8 @@ const ROOM_PUSH = 0.6;
 const ROOM_PAN = 0.18;
 /** Where the view from above stands, as an angle and a share of the level's size, and how far an orbit turns. */
 const AERIAL_ANGLE = Math.atan2(-0.75, 0.35);
+/** F-282: how far a designed roof may reach past the rooms and still belong to the home, m. */
+const EAVES = 5;
 const AERIAL_REACH = Math.hypot(0.35, 0.75);
 const ORBIT_TURN = 0.7;
 const LOOK_SPEED = 1.6;
@@ -293,6 +316,7 @@ const HUD_CSS = `
 .tour-menu{position:absolute;right:16px;top:12px;min-height:40px;padding:4px 16px;background:#000a;color:#fff;border:1px solid #fff6;border-radius:10px;font:14px system-ui,sans-serif;cursor:pointer;pointer-events:auto}
 .tour-menu:hover,.tour-menu[aria-expanded=true]{background:#000d;border-color:#fff}
 .tour-drive{position:absolute;right:16px;bottom:16px;pointer-events:auto}
+.tour-ride{position:absolute;right:16px;bottom:68px;pointer-events:auto}
 .tour-legend{position:absolute;left:16px;top:56px;width:max-content;max-width:min(260px,60vw);max-height:calc(100% - 210px);overflow-y:auto;padding:8px 10px;background:#101418e0;border-radius:10px;display:none;pointer-events:auto;color:#fff;font:12px/1.3 system-ui,sans-serif}
 .tour-legend ul{list-style:none;margin:4px 0;padding:0;display:grid;gap:2px}
 .tour-legend li{display:flex;align-items:center;gap:8px}
@@ -462,6 +486,10 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   let sceneRun: SceneRun | null = null;
   /** F-196: the designed parts round the buildings, when the tour has them. */
   let dressRun: SceneRun | null = null;
+  /** F-280: what in the designed parts can be ridden, the seat taken, and its button. */
+  let rides: Ride[] = [];
+  let riding: { ride: Ride; seat: THREE.Object3D } | null = null;
+  let rideButton: HTMLButtonElement | null = null;
   let sceneTime = 0;
   const driveButtons: HTMLButtonElement[] = [];
   // F-186: walking on by voice until told to stop.
@@ -1050,6 +1078,14 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       });
       drive.style.display = 'none';
       driveButtons.push(drive);
+      // F-280: the ride nearest by, offered out of doors.
+      rideButton = make('tour-tool tour-ride', hud, 'button') as HTMLButtonElement;
+      rideButton.title = 'Take a seat on it and look round. R again gets off.';
+      rideButton.addEventListener('click', (event) => {
+        toggleRide();
+        (event.currentTarget as HTMLButtonElement).blur();
+      });
+      rideButton.style.display = 'none';
     }
   }
   setSpeed(speedIndex);
@@ -1195,6 +1231,15 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       box.setFromObject(object);
       if (object.name.startsWith(gltfNameOf('ceiling:')) || box.min.y >= ceiling) hidden.push(object);
     });
+    // F-282: so does what was designed for this home: its outer roof, and the furniture of the storeys above.
+    const points = lvl.rooms.flatMap((room) => room.polygon);
+    const over = new THREE.Box2().setFromPoints(points.map(([x, y]) => new THREE.Vector2(x, -y))).expandByScalar(EAVES);
+    // Whole things only: the leaves of a garden's palms can be one mesh spread round the home.
+    dressRun?.root.traverse((object) => {
+      if (!(object as THREE.Mesh).isMesh || !object.visible) return;
+      box.setFromObject(object);
+      if (box.min.y >= ceiling - 0.2 && over.containsBox(new THREE.Box2(new THREE.Vector2(box.min.x, box.min.z), new THREE.Vector2(box.max.x, box.max.z)))) hidden.push(object);
+    });
     return hidden;
   }
 
@@ -1267,7 +1312,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     if (opts.mode !== 'free') return 'Choose Walk first: the guided route keeps its own camera.';
     if (showing) stopShowing(false);
     closeWelcome();
-    if (life?.driving()) toggleDrive();
+    getOut();
     if (outside) toggleOutside();
     if (next === view && next !== 'top') return '';
     landOnFoot();
@@ -1453,7 +1498,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     if (plan.length === 0) return 'There are no rooms here to show.';
     closeWelcome();
     if (showing) stopShowing(false);
-    if (life?.driving()) toggleDrive();
+    getOut();
     landOnFoot();
     move = null;
     autoWalk = false;
@@ -1708,6 +1753,12 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       if (event.code === 'Enter' && !(event.target instanceof HTMLButtonElement)) showReply(startShowing());
     }
     if (event.code === 'KeyC' && !event.ctrlKey && !event.metaKey) showReply(setClay(!clay));
+    // F-280: on a ride, only looking round and getting off.
+    if (riding) {
+      if (['KeyR', 'Escape', 'KeyO'].includes(event.code)) toggleRide();
+      if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
+      return;
+    }
     if (event.code === 'KeyY') showReply(nextStyle());
     if (view !== 'walk') {
       // Flying and looking from above keep only what makes sense there.
@@ -1720,6 +1771,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     if (event.code === 'KeyX' && opts.services) showVoice(toggleServices(), 3);
     if (event.code === 'KeyO' && opts.mode === 'free') toggleOutside();
     if (event.code === 'KeyF' && life) toggleDrive();
+    if (event.code === 'KeyR' && rides.length > 0) toggleRide();
     // Walking by hand ends a walk asked for by voice.
     if (['KeyW', 'KeyS', 'KeyA', 'KeyD'].includes(event.code)) autoWalk = false;
     if (event.code === 'Minus' || event.code === 'NumpadSubtract') setSpeed(speedIndex - 1);
@@ -1881,6 +1933,20 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
         button.addEventListener('click', () => applySwatch(room.roomId, surface, id));
         row.append(button);
       }
+      // F-274: any other colour, painted as it is chosen.
+      const any = document.createElement('input');
+      any.type = 'color';
+      any.className = 'tour-swatch';
+      any.title = `Any colour for the ${surface}`;
+      any.setAttribute('aria-label', any.title);
+      const now = /^paint-(#[0-9a-f]{6})$/.exec(room[surface]);
+      any.value = now ? now[1]! : '#d9c7a8';
+      any.addEventListener('change', () => {
+        const id = `paint-${any.value}`;
+        data!.materials[id] = { name: `Paint ${any.value}`, color: [1, 3, 5].map((i) => parseInt(any.value.slice(i, i + 2), 16) / 255) as [number, number, number], roughness: 0.9, metalness: 0 };
+        applySwatch(room.roomId, surface, id);
+      });
+      row.append(any);
       sheet.append(label, row);
     }
   }
@@ -2083,7 +2149,8 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     return blocked / cast;
   }
 
-  function viewpoint(room: TourRoom, lvl: TourLevel, d: TourData, look = false): Point {
+  /** `across`: only places that look back at that one, for the side of the room it cannot show. */
+  function viewpoint(room: TourRoom, lvl: TourLevel, d: TourData, look = false, across?: Point): Point {
     const blocks = d.colliders.furniture?.filter((item) => item.levelId === lvl.levelId) ?? [];
     // For a picture, places along the walls too: a home full of plants can have one in every corner.
     const along = look ? room.polygon.flatMap((a, i) => [0.25, 0.5, 0.75].map((t): Point => {
@@ -2111,14 +2178,18 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       }
       return { spot, score: (inside ? (seen / inside) * 4 : 0) + reach - inTheWay(spot, room.center, lvl.elevation) * 6 };
     });
-    return spots.reduce((best, next) => (next.score > best.score + 1e-9 ? next : best)).spot;
+    const facing = across ? spots.filter(({ spot }) => {
+      const [a, b] = [spot, across].map((p) => Math.atan2(p[1] - room.center[1], p[0] - room.center[0])) as [number, number];
+      return Math.cos(a - b) < -0.3;
+    }) : spots;
+    return (facing.length > 0 ? facing : spots).reduce((best, next) => (next.score > best.score + 1e-9 ? next : best)).spot;
   }
 
   /**
    * A view across a room from its clearest corner. `push` (0 to 1) moves toward the middle of the room
    * and `pan` (-0.5 to 0.5) turns the view a little, for a moving shot. Both 0 is the still picture.
    */
-  function roomView(roomId: string, push: number, pan: number, dt = 0): void {
+  function roomView(roomId: string, push: number, pan: number, dt = 0, back = false): void {
     const lvl = data?.levels.find((candidate) => candidate.rooms.some((room) => room.roomId === roomId));
     const room = lvl?.rooms.find((candidate) => candidate.roomId === roomId);
     if (!data || !lvl || !room) throw new Error(`No room "${roomId}".`);
@@ -2129,6 +2200,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     // Chosen once: a moving shot asks for every frame.
     let spot = clearSpots.get(roomId);
     if (!spot) clearSpots.set(roomId, (spot = viewpoint(room, lvl, data, true)));
+    if (back) spot = viewpoint(room, lvl, data, true, spot);
     const across = Math.hypot(room.center[0] - spot[0], room.center[1] - spot[1]) || 1;
     // Never further than a third of the way, so the far wall stays in view.
     const step = Math.min(ROOM_PUSH, across / 3) * push;
@@ -2145,6 +2217,39 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     present();
   }
 
+  /** The clearest corner of a room, chosen once, and the view across it. */
+  function standIn(roomId: string): { lvl: TourLevel; eye: P3; target: P3 } {
+    const lvl = data?.levels.find((candidate) => candidate.rooms.some((room) => room.roomId === roomId));
+    const room = lvl?.rooms.find((candidate) => candidate.roomId === roomId);
+    if (!data || !lvl || !room) throw new Error(`No room "${roomId}".`);
+    let spot = clearSpots.get(roomId);
+    if (!spot) clearSpots.set(roomId, (spot = viewpoint(room, lvl, data, true)));
+    const heading = Math.atan2(room.center[1] - spot[1], room.center[0] - spot[0]);
+    const ahead = Math.max(Math.hypot(room.center[0] - spot[0], room.center[1] - spot[1]), LEAST_LOOK);
+    return { lvl, eye: [spot[0], spot[1], lvl.elevation + 1.35], target: [spot[0] + Math.cos(heading) * ahead, spot[1] + Math.sin(heading) * ahead, lvl.elevation + 0.95] };
+  }
+
+  /** F-279: one frame of a film. */
+  function filmView(eye: P3, target: P3, dt: number, outside: boolean): void {
+    for (const mixer of mixers) mixer.update(dt);
+    moveScenes(dt);
+    if (life) life.update(dt, undefined);
+    // Closed doors, because an open leaf near the camera can fill the whole picture.
+    for (const door of doors.doors) doors.set(door.openingId, false);
+    applyDoors();
+    camera.position.copy(toWorld(...eye));
+    const at = toWorld(...target);
+    camera.lookAt(at);
+    // A tree between the camera and the home is left out while it is in the way.
+    if (outside) realism!.clearView(camera, at);
+    lens = outside ? 1 : INDOORS;
+    realism!.touchShadows();
+    streamDetail(dt);
+    realism!.update(dt, camera);
+    present();
+    if (outside) realism!.clearView();
+  }
+
   /** The level from above with its ceiling off, turned `turn` radians around it and raised by `rise`. */
   function aerialView(levelId: string, turn: number, rise: number, dt: number): void {
     const lvl = data?.levels.find((candidate) => candidate.levelId === levelId);
@@ -2154,17 +2259,9 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     const ys = points.map((p) => p[1]);
     const [cx, cy] = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
     const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
-    const hidden: THREE.Object3D[] = [];
-    // Anything starting in the top few centimetres belongs to the level above, such as its floor slab.
     const top = lvl.elevation + lvl.height - 0.1;
-    root.traverse((object) => {
-      if (!(object as THREE.Mesh).isMesh || !object.visible) return;
-      const box = new THREE.Box3().setFromObject(object);
-      if (object.name.startsWith(gltfNameOf('ceiling:')) || box.min.y >= top) {
-        object.visible = false;
-        hidden.push(object);
-      }
-    });
+    const hidden = aboveLevel(lvl);
+    for (const object of hidden) object.visible = false;
     for (const door of doors.doors) doors.set(door.openingId, true);
     applyDoors();
     const angle = AERIAL_ANGLE + turn;
@@ -2232,11 +2329,21 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
   // The quality budget: what the last frame cost, over all the realism layer's passes.
   renderer.info.autoReset = false;
   let drawn = { calls: 0, triangles: 0 };
-  function present(): void {
+  /** F-279: a film opens the lens indoors, as a photographer would. */
+  const INDOORS = 1.35;
+  let lens = 1;
+  let stop = 1;
+  /** `dt`: seconds since the last frame, for a lens that follows the viewer as an eye does; a still is set at once. */
+  function present(dt = Infinity): void {
     renderer.info.reset();
+    const wanted = realism?.stop(camera) ?? 1;
+    stop += (wanted - stop) * Math.min(1, dt * 2.5);
     const plain = seeingServices();
+    const exposure = renderer.toneMappingExposure;
+    renderer.toneMappingExposure = exposure * lens * stop;
     if (plain) plain.render(camera);
     else realism!.render(camera);
+    renderer.toneMappingExposure = exposure;
     drawn = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
   }
 
@@ -2286,8 +2393,29 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     realism!.clearView(camera, target);
     streamDetail(dt);
     realism!.update(dt, camera);
-    present();
+    present(dt);
     frames++;
+  }
+
+  /** What a written scene, or the written parts of a home or an area, move by themselves: rides, water, fans. */
+  function moveScenes(dt: number): void {
+    if (sceneRun?.update) {
+      sceneTime += dt;
+      try {
+        sceneRun.update(dt, sceneTime);
+      } catch (error) {
+        // A scene that fails while moving stands still; the walk goes on.
+        sceneRun.update = null;
+        emit('error', new Error(`The scene stopped moving: ${(error as Error)?.message ?? String(error)}`));
+      }
+    }
+    if (dressRun?.update) {
+      try {
+        dressRun.update(dt, (sceneTime += dt));
+      } catch {
+        dressRun.update = null;
+      }
+    }
   }
 
   function advance(dt: number, d: TourData): void {
@@ -2309,23 +2437,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       servicesLook?.level(one ? d.levels.findIndex((l) => l.levelId === one.levelId) : null);
       servicesView.update(dt);
     }
-    if (sceneRun?.update) {
-      sceneTime += dt;
-      try {
-        sceneRun.update(dt, sceneTime);
-      } catch (error) {
-        // A scene that fails while moving stands still; the walk goes on.
-        sceneRun.update = null;
-        emit('error', new Error(`The scene stopped moving: ${(error as Error)?.message ?? String(error)}`));
-      }
-    }
-    if (dressRun?.update) {
-      try {
-        dressRun.update(dt, (sceneTime += dt));
-      } catch {
-        dressRun.update = null;
-      }
-    }
+    moveScenes(dt);
     // F-185: the streets live on whether the walker is out on them, driving, or looking from outside.
     if (life) life.update(dt, !move && !outside && view === 'walk' && level === groundLevel(d) && !roomAt(level, position) ? position : undefined);
     // F-190: new things, such as detail loaded near the walker, turn to clay as they come.
@@ -2347,6 +2459,10 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     }
     if (life?.driving() && !outside) {
       driveFrame(dt, d);
+      return;
+    }
+    if (riding) {
+      rideFrame(dt, d);
       return;
     }
     if (outside) {
@@ -2388,8 +2504,9 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     prompt.style.display = prompt.textContent ? 'block' : 'none';
     const here = move ? undefined : roomAt(level, position);
     const street = !here && d.site && level === groundLevel(d) ? (placeAt(d.site, position) ?? d.site.name) : undefined;
-    const riding = move ? (move.kind === 'lift' ? 'In the lift' : 'On the stairs') : onStairs() ? 'On the stairs' : undefined;
-    roomTag.textContent = riding ?? (here ? `${level.name}: ${here.unit ? `${here.unit} · ` : ''}${here.label}` : (street ?? level.name));
+    const going = move ? (move.kind === 'lift' ? 'In the lift' : 'On the stairs') : onStairs() ? 'On the stairs' : undefined;
+    offerRide(Boolean(street) && !move);
+    roomTag.textContent = going ?? (here ? `${level.name}: ${here.unit ? `${here.unit} · ` : ''}${here.label}` : (street ?? level.name));
 
     for (const lvl of d.levels) {
       const visible = lvl === level;
@@ -2405,7 +2522,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     hear(dt, d, true);
     streamDetail(dt);
     realism!.update(dt, camera);
-    present();
+    present(dt);
     frames++;
   }
 
@@ -2440,7 +2557,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     hear(dt, d, false);
     streamDetail(dt);
     realism!.update(dt, camera);
-    present();
+    present(dt);
     frames++;
   }
 
@@ -2486,7 +2603,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     hear(dt, d, false);
     streamDetail(dt);
     realism!.update(dt, camera);
-    present();
+    present(dt);
     frames++;
   }
 
@@ -2601,7 +2718,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     hear(dt, d, true);
     streamDetail(dt);
     realism!.update(dt, camera);
-    present();
+    present(dt);
     frames++;
   }
 
@@ -2638,6 +2755,91 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     autoWalk = false;
     showVoice(car.kind === 'bus' ? 'You are driving a bus. F gets out.' : 'You are driving. F gets out.', 3);
     return true;
+  }
+
+  /** F-280: out of a car, or off a ride: whatever carries the visitor. */
+  function getOut(): void {
+    if (life?.driving()) toggleDrive();
+    if (riding) toggleRide();
+  }
+
+  /** The button for the ride nearest by, shown out of doors. */
+  function offerRide(outdoors: boolean): void {
+    if (!rideButton) return;
+    const near = outdoors ? nearestRide(rides, { x: position[0], z: -position[1] }) : null;
+    const words = near ? `Ride ${near.ride.name}` : '';
+    if (rideButton.dataset.words !== words) {
+      rideButton.dataset.words = words;
+      const hint = document.createElement('kbd');
+      hint.textContent = 'R';
+      rideButton.replaceChildren(words, hint);
+    }
+    rideButton.style.display = near ? '' : 'none';
+    for (const button of driveButtons) button.hidden = false;
+  }
+
+  /** Takes a seat on the ride named, or the nearest one; on a ride, gets off where it was boarded. */
+  function toggleRide(wanted?: Ride): boolean {
+    if (!data || opts.mode !== 'free' || rides.length === 0) return false;
+    if (riding) {
+      const at = boardingAt(riding.ride);
+      riding = null;
+      level = groundLevel(data);
+      position[0] = at.x;
+      position[1] = -at.z;
+      pitch = 0;
+      eyeFloor = feetNow();
+      showVoice('You got off.', 3);
+      if (!wanted) return false;
+    }
+    const near = nearestRide(rides, { x: position[0], z: -position[1] });
+    const ride = wanted ?? near?.ride;
+    if (!ride) return false;
+    if (life?.driving()) toggleDrive();
+    if (outside) toggleOutside();
+    if (view !== 'walk') landOnFoot();
+    autoWalk = false;
+    move = null;
+    riding = { ride, seat: seatToTake(ride) };
+    yaw = 0;
+    pitch = 0;
+    showVoice(`You are on ${ride.name}. ${isTouch ? 'Tap Get off to leave.' : 'Look round freely; R gets off.'}`, 4);
+    return true;
+  }
+
+  /** One frame on a ride: the seat carries the visitor, who looks where they like. */
+  function rideFrame(dt: number, d: TourData): void {
+    yaw -= lookX * MOUSE_SENSITIVITY;
+    pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, pitch - lookY * MOUSE_SENSITIVITY));
+    lookX = lookY = 0;
+    if (keys.has('ArrowLeft') || keys.has('KeyA')) yaw += LOOK_SPEED * dt;
+    if (keys.has('ArrowRight') || keys.has('KeyD')) yaw -= LOOK_SPEED * dt;
+    if (keys.has('ArrowUp') || keys.has('KeyW')) pitch = Math.min(MAX_PITCH, pitch + LOOK_SPEED * dt);
+    if (keys.has('ArrowDown') || keys.has('KeyS')) pitch = Math.max(-MAX_PITCH, pitch - LOOK_SPEED * dt);
+    sitIn(riding!.seat, camera, { yaw, pitch });
+    position[0] = camera.position.x;
+    position[1] = -camera.position.z;
+    doors.update(dt);
+    applyDoors();
+    for (const lvl of d.levels) {
+      dimGroups.get(lvl.levelId)!.visible = false;
+      for (const room of lvl.rooms) labels.get(room.roomId)!.visible = false;
+    }
+    if (rideButton && rideButton.dataset.words !== 'Get off') {
+      rideButton.dataset.words = 'Get off';
+      const hint = document.createElement('kbd');
+      hint.textContent = 'R';
+      rideButton.replaceChildren('Get off', hint);
+      rideButton.style.display = '';
+      for (const button of driveButtons) button.hidden = true;
+    }
+    roomTag.textContent = `On ${riding!.ride.name} · ${Math.max(0, Math.round(camera.position.y))} m up`;
+    prompt.style.display = 'none';
+    hear(dt, d, true);
+    streamDetail(dt);
+    realism!.update(dt, camera);
+    present(dt);
+    frames++;
   }
 
   /** F-184: what is at a point of the screen, and what a click there does. */
@@ -2729,7 +2931,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       case 'go': {
         const lvl = d.levels.find((candidate) => candidate.rooms.some((room) => room.roomId === command.roomId))!;
         const room = lvl.rooms.find((candidate) => candidate.roomId === command.roomId)!;
-        if (life?.driving()) toggleDrive();
+        getOut();
         if (outside) toggleOutside();
         move = null;
         level = lvl;
@@ -2763,11 +2965,12 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
         return open ? 'Opening the door.' : 'Closing the door.';
       }
       case 'outside':
+        getOut();
         if (!outside) toggleOutside();
         return 'Outside. Say "go inside" to come back.';
       case 'inside':
         if (outside) toggleOutside();
-        if (life?.driving()) toggleDrive();
+        getOut();
         return 'Back inside.';
       case 'level': {
         const ordered = [...d.levels].sort((a, b) => a.elevation - b.elevation);
@@ -2791,7 +2994,18 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
         return `${setSpeed(speedIndex + command.step)}.`;
       case 'drive':
         return toggleDrive() || life?.driving() ? 'Driving.' : life ? 'Walk up to a car on the street first.' : 'There are no cars here: this walkthrough has no streets round it.';
+      case 'ride': {
+        if (rides.length === 0) return 'There is nothing to ride here.';
+        const asked = rideNamed(rides, command.text);
+        if (riding && !asked) return `You are on ${riding.ride.name} already.`;
+        toggleRide(asked ?? undefined);
+        return riding ? `You are on ${(riding as { ride: Ride }).ride.name}. Say "get off" to leave.` : 'You are on your feet.';
+      }
       case 'leave-car':
+        if (riding) {
+          toggleRide();
+          return 'You got off.';
+        }
         if (!life?.driving()) return 'You are not driving.';
         toggleDrive();
         return 'Out of the car.';
@@ -3023,6 +3237,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
           }
         });
         scene.add(dressRun.root);
+        rides = findRides(dressRun.root);
         void showScans(loader, dressRun.root);
         // F-206: furnished rooms take the place of the catalogue furniture, and stop a walker where they stand.
         if (d.dressing.rich) {
@@ -3066,7 +3281,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     }
     passed = furnitureInTheWay(d);
     // F-185: cars, people and trains on the streets round the building. A recording keeps them out.
-    if (d.site?.streets && !opts.capture && opts.mode === 'free') {
+    if (d.site?.streets && (!opts.capture || opts.film) && opts.mode === 'free') {
       life = createCityLife(scene, d.site.streets, { mobile: quality === 'mobile', seed: opts.seed });
       if (life.city.cars.length > 0) {
         for (const button of driveButtons) button.style.display = isTouch ? 'block' : '';
@@ -3091,6 +3306,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       ...(opts.scans ? { scans: opts.scans } : {}),
       ...(opts.skyUrl ? { skyUrl: opts.skyUrl } : {}),
       ...(opts.viewUrl && !d.site ? { viewUrl: opts.viewUrl } : {}),
+      ...(d.site ? { inArea: true } : {}),
     });
     if (siteRoot) realism.dress(siteRoot);
     // F-258: what was written for this home takes light and materials like the rest of it.
@@ -3183,6 +3399,8 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
         guided: segments.length > 0 ? { playing, time: guidedTime, duration: guidedDuration } : null,
         sound: !sound ? 'none' : !sound.on() ? 'off' : sound.running() ? 'playing' : 'waiting',
         city: life ? { ...life.counts(), driving: Boolean(life.driving()), nearestCar: nearestCarAt() } : null,
+        rides: rides.map((ride) => ride.name),
+        riding: riding?.ride.name ?? null,
         outside: Boolean(outside),
         autoWalk,
         drawn,
@@ -3200,6 +3418,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     say,
     showVoice: (message) => showVoice(message, 4),
     toggleDrive,
+    toggleRide: (name) => toggleRide(name === undefined ? undefined : (rideNamed(rides, name) ?? undefined)),
     pick,
     sceneReport() {
       if (!sceneRun) return null;
@@ -3266,7 +3485,7 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
     },
     lookRound(at, size) {
       const origin = data?.site?.origin ?? [0, 0];
-      if (life?.driving()) toggleDrive();
+      getOut();
       viewRound(toWorld(at[0] - origin[0], at[1] - origin[1], 0), size);
     },
     play() {
@@ -3320,8 +3539,36 @@ export function initTour(canvas: HTMLCanvasElement, opts: TourOptions): Tour {
       room(roomId) {
         roomView(roomId, 0, 0);
       },
+      hour(at) {
+        if (hour === at) return;
+        setHour(at);
+        realism?.relight();
+      },
+      back(roomId) {
+        roomView(roomId, 0, 0, 0, true);
+      },
       aerial(levelId) {
         aerialView(levelId, 0, 1, 0);
+      },
+      stand(roomId) {
+        const { eye, target } = standIn(roomId);
+        return { eye, target };
+      },
+      film(eye, target, dt, outside) {
+        filmView(eye, target, dt, outside);
+      },
+      lens(fov) {
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+      },
+      async settle() {
+        // Two rounds with nothing new to load, or ten seconds.
+        for (let i = 0, quiet = 0; i < 100 && quiet < 2; i++) {
+          const before = detailShown.size;
+          streamDetail(1);
+          quiet = detailShown.size === before && [...detailShown.values()].every((entry) => entry.object) ? quiet + 1 : 0;
+          await new Promise((done) => setTimeout(done, 100));
+        }
       },
       from(eye, target) {
         camera.position.copy(toWorld(...eye));

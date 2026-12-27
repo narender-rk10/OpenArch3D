@@ -5,10 +5,10 @@
  */
 import { prompts as design } from '@openarch3d/orchestrator';
 import { SERVICES_GUIDANCE, SERVICES_RULES, UTILITIES_GUIDANCE, UTILITIES_RULES } from '@openarch3d/services';
-import { REVIEW_GUIDANCE, REVIEW_RULES, ROOM_GUIDANCE, ROOM_REVIEW_GUIDANCE, ROOM_REVIEW_RULES, ROOM_RULES, STREET_GUIDANCE, STREET_REVIEW_GUIDANCE, STREET_REVIEW_RULES, STREET_RULES, SCENE_GUIDANCE, SCENE_RULES, TOWNSHIP_GUIDANCE, TOWNSHIP_REVIEW_GUIDANCE } from '@openarch3d/tour/scene-code';
+import { PROJECT_REVIEW_GUIDANCE, PROJECT_REVIEW_RULES, REVIEW_GUIDANCE, REVIEW_RULES, ROOM_GUIDANCE, ROOM_REVIEW_GUIDANCE, ROOM_REVIEW_RULES, ROOM_RULES, STREET_GUIDANCE, STREET_REVIEW_GUIDANCE, STREET_REVIEW_RULES, STREET_RULES, SCENE_GUIDANCE, SCENE_RULES, TOWNSHIP_GUIDANCE, TOWNSHIP_REVIEW_GUIDANCE } from '@openarch3d/tour/scene-code';
 import { CHAT_GUIDANCE, CHAT_RULES } from './chat.js';
-import { SERVICE_RULES_GUIDANCE, SERVICE_RULES_RULES } from './engineering.js';
-import { DRESS_CHECK_GUIDANCE, DRESS_CHECK_RULES, DRESS_GUIDANCE, DRESS_RULES } from './photoreal.js';
+import { LAYOUT_GUIDANCE, LAYOUT_RULES, SERVICE_RULES_GUIDANCE, SERVICE_RULES_RULES } from './engineering.js';
+import { FILM_GUIDANCE, FILM_RULES } from './film.js';
 import * as plan from './plan.js';
 
 export interface PromptEntry {
@@ -41,10 +41,11 @@ export const PROMPTS: readonly PromptEntry[] = [
   { id: 'township', about: 'When the AI writes the buildings of a planned township, to match your pictures, in three.js.', guidance: TOWNSHIP_GUIDANCE, rules: STREET_RULES },
   { id: 'township-review', about: 'The AI looks at the township it wrote beside your pictures, and says what to improve.', guidance: TOWNSHIP_REVIEW_GUIDANCE, rules: STREET_REVIEW_RULES },
   { id: 'review', about: 'Judges pictures of a written scene against the request.', guidance: REVIEW_GUIDANCE, rules: REVIEW_RULES },
+  { id: 'project-review', about: 'The last look at a finished project: the whole of it, by day and by night, and which parts to change.', guidance: PROJECT_REVIEW_GUIDANCE, rules: PROJECT_REVIEW_RULES },
   { id: 'services', about: 'Where switches, sockets, lights and fixtures go, from your words.', guidance: SERVICES_GUIDANCE, rules: SERVICES_RULES },
+  { id: 'layout', about: 'What goes in which room for fire, lighting, solar, and data and security.', guidance: LAYOUT_GUIDANCE, rules: LAYOUT_RULES },
   { id: 'utilities', about: 'Where water, sewage, power and the other plants go.', guidance: UTILITIES_GUIDANCE, rules: UTILITIES_RULES },
-  { id: 'dress', about: 'The script that adds objects, materials and lamps before photo-real pictures, a 360° tour or a film.', guidance: DRESS_GUIDANCE, rules: DRESS_RULES },
-  { id: 'dress-check', about: 'The AI looks at small renders of its dressing and corrects its script. Sent after the dressing prompt.', guidance: DRESS_CHECK_GUIDANCE, rules: DRESS_CHECK_RULES },
+  { id: 'film', about: 'Turns what you ask for into the plan of a film: a tour or an advert, its shots, words, light and music.', guidance: FILM_GUIDANCE, rules: FILM_RULES },
   { id: 'country', about: 'Rules and prices of a country, asked once per country and then kept for every project.', guidance: plan.COUNTRY_GUIDANCE, rules: plan.COUNTRY_RULES },
   {
     id: 'service-rules',

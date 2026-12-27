@@ -1,8 +1,8 @@
 import { finishesFor, materialFor, type Material } from '@openarch3d/assets';
 import type { Layout2D } from '@openarch3d/compiler-2d';
-import { SpecError, segmentLength, storeyCount, type BuildingSpec, type Opening, type Point, type Wall } from '@openarch3d/spec';
+import { SpecError, segmentLength, storeyCount, wallSpans, type BuildingSpec, type Opening, type Point, type Wall } from '@openarch3d/spec';
 import Module from 'manifold-3d';
-import { doorGeometry, openingSides, pointInPolygon, storeyLayouts } from '@openarch3d/compiler-2d';
+import { doorGeometry, openingSides, pointInPolygon, specIdOf, storeyLayouts } from '@openarch3d/compiler-2d';
 import { balconyModel, doorFrame, openedSlab, opensInto, outsideFace, stairGuard, stairModel, windowFrame } from './details.js';
 import { stairClimbs, type StairClimb, type StairStorey } from './stair.js';
 
@@ -133,6 +133,53 @@ function splitWallFaces(mesh: MeshData, wall: Wall): { a: MeshData; b: MeshData 
   return { a: { positions: mesh.positions, indices: a }, b: { positions: mesh.positions, indices: b } };
 }
 
+/** F-274: the part of one side of a wall between some distances along it, and all that is left of the wall. */
+function cutWallFace(mesh: MeshData, wall: Wall, face: 'a' | 'b', spans: readonly { from: number; to: number }[]): { part: MeshData; rest: MeshData } {
+  const length = segmentLength(wall.start, wall.end);
+  const [ux, uy] = [(wall.end[0] - wall.start[0]) / length, (wall.end[1] - wall.start[1]) / length];
+  const sign = face === 'a' ? 1 : -1;
+  type V = [number, number, number];
+  const along = (v: V) => (v[0] - wall.start[0]) * ux + (-v[2] - wall.start[1]) * uy;
+  const part: MeshData = { positions: [], indices: [] };
+  const rest: MeshData = { positions: [], indices: [] };
+  const put = (to: MeshData, polygon: V[]) => {
+    const first = to.positions.length / 3;
+    to.positions.push(...polygon.flat());
+    for (let i = 1; i + 1 < polygon.length; i++) to.indices.push(first, first + i, first + i + 1);
+  };
+  /** The side of a cut across the wall that is kept: `way` 1 beyond it, -1 before it. */
+  const clip = (polygon: V[], at: number, way: 1 | -1): V[] =>
+    polygon.flatMap((p, i) => {
+      const q = polygon[(i + 1) % polygon.length]!;
+      const [dp, dq] = [(along(p) - at) * way, (along(q) - at) * way];
+      const crossing: V[] = dp * dq < -1e-14 ? [[0, 1, 2].map((k) => p[k]! + ((q[k]! - p[k]!) * dp) / (dp - dq)) as V] : [];
+      return [...(dp >= -1e-9 ? [p] : []), ...crossing];
+    });
+  const cuts = [...spans].sort((x, y) => x.from - y.from);
+  for (let t = 0; t < mesh.indices.length; t += 3) {
+    const triangle = [0, 1, 2].map((k) => mesh.positions.slice(mesh.indices[t + k]! * 3, mesh.indices[t + k]! * 3 + 3) as V);
+    const [p, q, r] = triangle as [V, V, V];
+    const [u, v] = [[q[0] - p[0], q[1] - p[1], q[2] - p[2]], [r[0] - p[0], r[1] - p[1], r[2] - p[2]]] as [V, V];
+    const [nx, ny, nz] = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    // Face a looks along (uy, 0, ux) in glTF axes, where plan y runs along -z.
+    if ((sign * (nx * uy + nz * ux)) / (Math.hypot(nx, ny, nz) || 1) < 0.5) {
+      put(rest, triangle);
+      continue;
+    }
+    let left = triangle;
+    for (const { from, to } of cuts) {
+      if (left.length < 3) break;
+      const before = clip(left, from, -1);
+      if (before.length > 2) put(rest, before);
+      const inside = clip(clip(left, from, 1), to, -1);
+      if (inside.length > 2) put(part, inside);
+      left = clip(left, to, 1);
+    }
+    if (left.length > 2) put(rest, left);
+  }
+  return { part, rest };
+}
+
 /** Every edge must border exactly two triangles, traversed once in each direction. */
 export function validateManifold(mesh: MeshData): { ok: boolean; badEdges: number } {
   const directed = new Map<string, number>();
@@ -237,12 +284,25 @@ export function buildScene(spec: BuildingSpec, layout: Layout2D): SceneGraph {
     const colors = spec.decor?.wallColors?.[wallId];
     // The outside face of an exterior wall is rendered, unless someone has painted it.
     const outside = outsideFace(wall, layout.footprint);
-    const finishOf = (color: string | undefined, face: 'a' | 'b') => (color ? `paint-${color.toLowerCase()}` : outside === face ? 'plaster-facade' : 'paint-white');
+    const painted = (spec.decor?.paint ?? []).flatMap((p) => ('wallId' in p && p.wallId === specIdOf(wallId) ? [p] : []));
+    const whole = (face: 'a' | 'b') => painted.find((p) => p.face === face && !p.roomId)?.finish;
+    const finishOf = (color: string | undefined, face: 'a' | 'b') => whole(face) ?? (color ? `paint-${color.toLowerCase()}` : outside === face ? 'plaster-facade' : 'paint-white');
     const [faceA, faceB] = [finishOf(colors?.a, 'a'), finishOf(colors?.b, 'b')];
+    // F-274: what one room's side was painted with, cut out of the wall and given its own finish.
+    let left = mesh;
+    const spans = painted.some((p) => p.roomId) ? wallSpans(wall, layout.rooms) : [];
+    for (const { face, roomId, finish } of painted) {
+      const own = roomId ? spans.filter((s) => s.face === face && specIdOf(s.roomId) === roomId) : [];
+      if (own.length === 0) continue;
+      const { part, rest } = cutWallFace(left, wall, face, own);
+      if (part.indices.length === 0) continue;
+      left = rest;
+      add({ id: `wall:${wallId}:${face}:${roomId}`, group: 'walls', material: finish, mesh: part, specRef: `wall:${wallId}` });
+    }
     if (faceA === faceB) {
-      add({ id: `wall:${wallId}`, group: 'walls', material: faceA, mesh, specRef: `wall:${wallId}`, stats });
+      add({ id: `wall:${wallId}`, group: 'walls', material: faceA, mesh: left, specRef: `wall:${wallId}`, stats });
     } else {
-      const parts = splitWallFaces(mesh, wall);
+      const parts = splitWallFaces(left, wall);
       add({ id: `wall:${wallId}`, group: 'walls', material: faceA, mesh: parts.a, specRef: `wall:${wallId}`, stats });
       add({ id: `wall:${wallId}:b`, group: 'walls', material: faceB, mesh: parts.b, specRef: `wall:${wallId}` });
     }
@@ -252,6 +312,7 @@ export function buildScene(spec: BuildingSpec, layout: Layout2D): SceneGraph {
     const wall = walls.get(opening.wallId);
     if (!wall) continue;
     const specRef = `opening:${opening.openingId}`;
+    const joinery = spec.decor?.paint?.find((p) => 'openingId' in p && p.openingId === specIdOf(opening.openingId))?.finish;
     if (opening.kind === 'door') {
       // The mesh's origin is its hinge, so a tour can swing it by rotating the node alone.
       const door = doorGeometry(opening, wall);
@@ -273,7 +334,7 @@ export function buildScene(spec: BuildingSpec, layout: Layout2D): SceneGraph {
       add({
         id: `door:${opening.openingId}`,
         group: 'openings',
-        material: lift ? 'steel-lift' : 'door-timber',
+        material: joinery ?? (lift ? 'steel-lift' : 'door-timber'),
         mesh: boxMesh([0, 0, -DOOR_THICKNESS / 2], [opening.width, opening.height, DOOR_THICKNESS / 2]),
         translation: toWorld(door.hinge[0], door.hinge[1], elevation),
         rotationY: Math.atan2(closed[1], closed[0]),
@@ -293,7 +354,7 @@ export function buildScene(spec: BuildingSpec, layout: Layout2D): SceneGraph {
         mesh: boxMesh([0, 0, -GLASS_THICKNESS / 2], [opening.width, opening.height, GLASS_THICKNESS / 2]),
         ...place,
       });
-      add({ id: `frame:${opening.openingId}`, group: 'openings', material: 'aluminium-frame', mesh: windowFrame(opening), ...place });
+      add({ id: `frame:${opening.openingId}`, group: 'openings', material: joinery ?? 'aluminium-frame', mesh: windowFrame(opening), ...place });
     }
   }
 
