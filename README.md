@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/logo.svg" width="128" height="128" alt="OpenArch3D logo" />
+<img src="docs/github-preview.jpg" width="100%" alt="OpenArch3D: a lagoon town that starts as a line drawing and becomes a finished 3D place" />
 
 # OpenArch3D - AI-Native Building Design Studio
 
@@ -465,8 +465,6 @@ OpenArch3D/
 ├── scripts/                 # studio, gateway, fixtures and browser checks
 └── docs/                    # user journey, decisions, screenshots
 ```
-
-[CHANGELOG.md](CHANGELOG.md) has one line for every feature, and [docs/decisions.md](docs/decisions.md) explains the choices made.
 
 ---
 

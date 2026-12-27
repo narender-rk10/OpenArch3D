@@ -390,10 +390,11 @@ try {
     const before = s.position;
     await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: stick.x, y: stick.y, id: 1 }] });
     await page.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: stick.x, y: stick.y - 40, id: 1 }] });
-    await sleep(700);
+    // Held until it has walked: a slow machine draws about one frame a second, and each is one short step.
+    const walked = await page.waitFor(`(() => { const [x, y] = window.tour.state().position; return Math.hypot(x - ${before[0]}, y - ${before[1]}) > 0.2; })()`, 30000);
     await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     s = await state(page);
-    check('the left stick walks', Math.hypot(s.position[0] - before[0], s.position[1] - before[1]) > 0.2, s.position);
+    check('the left stick walks', walked, s.position);
     const yawBefore = s.yaw;
     await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 300, y: 300, id: 2 }] });
     await page.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 240, y: 300, id: 2 }] });
@@ -516,11 +517,17 @@ try {
     await page.eval('window.tour.moveTo(135 - 287, 136.8 - 190, -Math.PI / 2, -0.02)');
     await sleep(2500);
     await page.shot('district-night');
-    const lit = await page.eval<number>(`(() => {
+    // Looked at until it shows: a slow machine can take longer than a moment to draw the new view.
+    const glowing = () => page.eval<number>(`(() => {
       const c = document.querySelector('canvas'); const g = document.createElement('canvas'); g.width = c.width; g.height = c.height;
       const x = g.getContext('2d'); x.drawImage(c, 0, 0); const d = x.getImageData(0, 0, g.width, g.height).data;
       let bright = 0; for (let i = 0; i < d.length; i += 16) if (d[i] > 235 && d[i + 1] > 200) bright++; return bright;
     })()`);
+    let lit = await glowing();
+    for (let i = 0; i < 30 && lit <= 20; i++) {
+      await sleep(1000);
+      lit = await glowing();
+    }
     check('lights glow in the dark', lit > 20, lit);
     const exceptions = page.problems.filter((p) => p.startsWith('exception'));
     check('no exceptions', exceptions.length === 0, exceptions);
