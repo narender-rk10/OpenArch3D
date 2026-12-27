@@ -5,7 +5,7 @@ import { compilePlan } from '@openarch3d/compiler-2d';
 import { dressHome, skirtingNodes, type DressedHome, type SceneGraph } from '@openarch3d/compiler-3d';
 import type { TourObject } from '@openarch3d/tour/core';
 import { realPiecesIn } from '@openarch3d/tour/scene-code';
-import { withDefaultFurniture } from './marketing.js';
+import { withDefaultFurniture } from './furnishing.js';
 import { placedBoxes } from './placed.js';
 import type { SpecRecord } from './store.js';
 

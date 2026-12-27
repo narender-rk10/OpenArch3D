@@ -9,12 +9,17 @@ export { sceneModel, sceneSummary, sceneTourFile, writeScene, type SceneResult }
 export * from './tools.js';
 export { writeStreets, type WrittenStreets } from './streets.js';
 export * from './objects.js';
-export * from './marketing.js';
+export * from './furnishing.js';
+export { areaSubject, directFilm, FilmPlanSchema, homeSubject, honest, plainFilm, type FilmPlan } from './film-plan.js';
+export { filmMusic, FILM_MUSIC } from './film-music.js';
 export { automaticFurniture, codedRooms, editFurniture, FurnitureEditSchema, homeFurniture, ownModels, uploadedItem, type FurnitureEdit, type HomeFurniture, type PlacedPiece } from './placed.js';
+export { applyPaint, PaintEditSchema, type PaintEdit, type PaintTarget } from './paint.js';
+export { arrangeOutdoors, editOutdoors, OutdoorEditSchema, withOutdoors, type OutdoorEdit } from './outdoor.js';
 export * from './metrics.js';
+export { finalCheck, lastCheck, type CheckReport } from './final-check.js';
 export { AREA_BUDGET, boardOf, budgetFor, DEFAULT_BUDGET, type Board, type BuildInput } from './orchestrate.js';
 export { aiUnavailable, servicesAsked, servicesWithoutAi, designServices, editServices, restoreServices, servicesData, reportOf as servicesReport, type ServicesData, type ServicesReport } from './services.js';
 export { designUtilities, editUtilities, utilitiesData, utilitiesReport, type UtilitiesData, type UtilitiesReport } from './utilities.js';
 export * from './country.js';
-export { BLENDER_FILM } from './photoreal.js';
+export { FILM_PREFIX, isFilm } from './film.js';
 

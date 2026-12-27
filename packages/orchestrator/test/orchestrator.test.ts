@@ -118,6 +118,9 @@ describe('F-194 planner', () => {
     const living = roomBrief(spec, spec.buildings[0]!.buildingId, 'living')!;
     expect(living.ceilingY - living.floorY).toBeGreaterThan(2.4);
     expect(living.openings.some((o) => o.kind === 'window')).toBe(true);
+    // F-280: a wall's finish is cut round its windows where the plan puts them.
+    const planned = spec.buildings[0]!.levels.flatMap((l) => l.openings).filter((o) => o.kind === 'window').map((o) => o.sillHeight ?? 0);
+    expect(living.openings.filter((o) => o.kind === 'window').every((o) => planned.includes(o.sill) && o.head > o.sill)).toBe(true);
     // Scene coordinates: north is -z, so the plan's rooms, north of the origin, have negative z.
     expect(living.outline.every((p) => p[1] <= 0.01)).toBe(true);
     const standard = planDesign({ ...route, look: 'standard' }, spec, planStart(route));
@@ -244,10 +247,65 @@ describe('F-195 critic', () => {
       },
       judge: async () => ({ score: scores[i++]!, fixes: ['more brick'] }),
     });
-    expect(asked).toEqual([[], ['more brick'], ['more brick']]);
+    expect(asked[0]).toEqual([]);
+    expect(asked[1]).toEqual(['more brick']);
+    expect(asked[2]).toEqual(['more brick']);
     expect(result.score).toBe(6);
     expect(result.value).toBe(1);
     expect(result.fellBack).toBe(false);
+  });
+
+  it('mends the best version, not the last, and says when a try came out worse (F-287)', async () => {
+    const scores = [5, 3, 6];
+    const from: (string | undefined)[] = [];
+    const told: string[][] = [];
+    const shown: (string | undefined)[] = [];
+    let i = 0;
+    const result = await refine<string>({
+      make: async (fixes, previous) => (from.push(previous), told.push(fixes), `v${i + 1}`),
+      judge: async (value, best) => (shown.push(best?.value), { score: scores[i++]!, fixes: [`wrong in ${value}`] }),
+    });
+    expect(from).toEqual([undefined, 'v1', 'v1']);
+    expect(shown).toEqual([undefined, 'v1', 'v1']);
+    expect(told[2]![0]).toBe('wrong in v1');
+    expect(told[2]![1]).toContain('came out worse (wrong in v2)');
+    expect(result).toMatchObject({ value: 'v3', score: 6 });
+    expect(result.notes[0]).toBe('Looked at 3 times and scored 5, then 3, then 6 out of 10; the 6/10 one was kept.');
+  });
+
+  it('believes the side-by-side word over a point of score, but not over two (F-287)', async () => {
+    const run = async (second: { score: number; better?: boolean | null }) => {
+      const answers = [{ score: 6, fixes: ['a'] }, { fixes: ['b'], ...second }];
+      let n = 0;
+      return (await refine<number>({ maxPasses: 1, make: async () => n, judge: async () => answers[n++]! })).value;
+    };
+    expect(await run({ score: 6 })).toBe(0);
+    expect(await run({ score: 6, better: true })).toBe(1);
+    expect(await run({ score: 5, better: true })).toBe(1);
+    expect(await run({ score: 4, better: true })).toBe(0);
+    expect(await run({ score: 6.5, better: false })).toBe(0);
+    expect(await run({ score: 6.5, better: null })).toBe(1);
+  });
+
+  it('stops improving when the calls are needed elsewhere, and keeps a version that was never seen only if there is no other (F-287)', async () => {
+    let made = 0;
+    const held = await refine<number>({ make: async () => ++made, judge: async () => ({ score: 3, fixes: ['x'] }), more: () => false });
+    expect([held.value, made]).toEqual([1, 1]);
+    expect(held.notes.join(' ')).toContain('kept for the other parts');
+    let look = 0;
+    const blind = await refine<number>({ make: async (_f, previous) => (previous ?? 0) + 1, judge: async () => (look++ === 0 ? { score: 5, fixes: ['x'] } : null) });
+    expect(blind).toMatchObject({ value: 1, score: 5 });
+  });
+
+  it('leaves every part not begun its first version before any gets another (F-287)', async () => {
+    const spares: boolean[] = [];
+    const task = (taskId: string) => ({ taskId, kind: 'room' as const, title: taskId, deps: [], budget: 7, target: { kind: 'none' as const }, key: taskId });
+    await runTasks([task('a'), task('b'), task('c')], async (_t, run) => (run.call(), run.call(), spares.push(run.spare()), { value: 1, calls: 0 }), { budget: new Budget(8), concurrency: 1 });
+    // After a: 6 left, 4 wanted ahead. After b: 4 left, 2 ahead. After c: 2 left, none ahead.
+    expect(spares).toEqual([true, true, true]);
+    spares.length = 0;
+    await runTasks([task('a'), task('b'), task('c')], async (_t, run) => (run.call(), run.call(), spares.push(run.spare()), { value: 1, calls: 0 }), { budget: new Budget(7), concurrency: 1 });
+    expect(spares).toEqual([false, false, false]);
   });
 
   it('keeps a plain stand-in when nothing could be made, or when the budget is spent first', async () => {

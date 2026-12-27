@@ -9,6 +9,9 @@ import { drawnSize, snapDraw, type DrawPoint, type ModelLevel, type ModelOpening
 import type { Look, Section, Tool } from './model-view.js';
 import { cornersOf, fitAt, insideOf, planOf, sizeOf, type CatalogueItem, type HomeFurniture, type PlacedPiece, type Spot } from './furniture-fit.js';
 import { FurniturePanel, uploadModel } from './furniture-panel.js';
+import { SizeField } from './size-field.js';
+import { areasFor, coatOf, finishOf, hexOf, keyOf, nameOf, wallAt, type Coat, type PaintMode, type PaintTarget } from './paint-areas.js';
+import { modeHint, PaintPanel } from './paint-panel.js';
 import './model-editor.css';
 
 const ModelView = lazy(() => import('./model-view.js'));
@@ -30,52 +33,6 @@ function centroid(polygon: Point[]): Point {
   return [sum[0] / polygon.length, sum[1] / polygon.length];
 }
 
-/** F-270: a length in metres. It saves itself a moment after it was last changed, by typing or its arrows, not only when left. */
-function SizeField({ label, value, step, onSave }: { label: string; value: number; step: number; onSave: (next: number) => void }) {
-  const [text, setText] = useState(value.toFixed(2));
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const latest = useRef({ text, value, onSave });
-  latest.current = { text, value, onSave };
-  const typing = useRef(false);
-  const save = useCallback(() => {
-    clearTimeout(timer.current);
-    if (!typing.current) return;
-    typing.current = false;
-    const now = latest.current;
-    const next = now.text.trim() === '' ? NaN : Number(now.text);
-    if (Number.isFinite(next) && next >= 0 && Math.abs(next - now.value) > 0.004) now.onSave(next);
-    else setText(now.value.toFixed(2));
-  }, []);
-  // Changed elsewhere, or held to what is allowed. Not while it is being typed in.
-  useEffect(() => {
-    if (!typing.current) setText(value.toFixed(2));
-  }, [value]);
-  return (
-    <label className="me-field">
-      <span>{label}</span>
-      <span className="me-unit">
-        <input
-          type="number"
-          step={step}
-          min="0"
-          value={text}
-          onChange={(e) => {
-            typing.current = true;
-            setText(e.target.value);
-            latest.current.text = e.target.value;
-            clearTimeout(timer.current);
-            // An empty box is a number half typed.
-            if (e.target.value.trim() !== '') timer.current = setTimeout(save, 700);
-          }}
-          onKeyDown={(e) => e.key === 'Enter' && save()}
-          onBlur={save}
-        />
-        m
-      </span>
-    </label>
-  );
-}
-
 type PageTool = Tool | 'furniture';
 const TOOLS: { id: PageTool; label: string; hint: string; icon: ReactNode }[] = [
   { id: 'select', label: 'Select', hint: 'Click a wall, door, window, room or piece of furniture. Drag what is selected to move it.', icon: <path d="M5 3l14 8-6 1.500L10 19z" /> },
@@ -83,6 +40,7 @@ const TOOLS: { id: PageTool; label: string; hint: string; icon: ReactNode }[] = 
   { id: 'window', label: 'Add window', hint: 'Click a wall to add a window.', icon: <path d="M4 4h16v16H4zM12 4v16M4 12h16" /> },
   { id: 'wall', label: 'Draw wall', hint: 'Click where the wall starts: on a wall, a corner or the floor.', icon: <path d="M3 6h18v12H3zM3 12h18M9 6v6M15 12v6" /> },
   { id: 'furniture', label: 'Furniture', hint: 'Drag a piece from the list onto the model or the plan. Click one that is there to move it.', icon: <path d="M5 11V7a2 2 0 012-2h10a2 2 0 012 2v4M3 11h3v4h12v-4h3v7H3zM5 18v2M19 18v2" /> },
+  { id: 'paint', label: 'Paint', hint: 'Choose a colour or a surface, then click what to paint.', icon: <path d="M5 4h12v5H5zM17 6h3v6h-8v3M10.500 15h3v6h-3z" /> },
   { id: 'measure', label: 'Measure', hint: 'Click two points on the 3D model for the distance between them.', icon: <path d="M3 16L16 3l5 5L8 21zM7 12l2 2M10 9l2 2M13 6l2 2" /> },
 ];
 const ROOM_USES = RoomTypeSchema.options;
@@ -98,29 +56,34 @@ const LOOKS: { id: Look; label: string }[] = [
  * with its checks and areas. The server checks each change, and refuses any that would break the plan.
  * `sheet` is that drawing; it also says so when there is no plan to edit, and calls back once it has drawn one.
  */
-export function EditTab({ project, version, onChanged, sheet, furnishing, onFurnishing }: {
+export function EditTab({ project, version, onChanged, sheet, opened, onOpened }: {
   project: Project;
   version: number;
   onChanged: () => void;
   sheet: (drawn: () => void) => ReactNode;
-  /** F-270: opened from the Furniture tool, with its list out. */
-  furnishing: boolean;
-  onFurnishing: (on: boolean) => void;
+  /** F-270, F-274: opened from the Furniture or the Paint tool, with its list out. */
+  opened: 'furniture' | 'paint' | null;
+  onOpened: (tool: 'furniture' | 'paint' | null) => void;
 }) {
   const [levels, setLevels] = useState<Level[] | null | undefined>(undefined);
   const [levelIndex, setLevelIndex] = useState(0);
   const [selection, setSelection] = useState<Selection>(null);
   /** F-235: the 3D model, the flat plan or both, and how the model is shown. */
   const [canvas, setCanvas] = useState<Canvas>(() => (['3d', 'plan', 'both'].includes(localStorage.getItem('oa3d.canvas') ?? '') ? (localStorage.getItem('oa3d.canvas') as Canvas) : '3d'));
-  const [tool, showTool] = useState<PageTool>(furnishing ? 'furniture' : 'select');
+  const [tool, showTool] = useState<PageTool>(opened ?? 'select');
   const setTool = (next: PageTool) => {
     showTool(next);
-    if ((next === 'furniture') !== furnishing) onFurnishing(next === 'furniture');
+    const page = next === 'furniture' || next === 'paint' ? next : null;
+    if (page !== opened) onOpened(page);
   };
   useEffect(() => {
-    showTool((now) => (furnishing ? 'furniture' : now === 'furniture' ? 'select' : now));
-    if (furnishing) setCanvas((now) => (now === 'sheet' ? '3d' : now));
-  }, [furnishing]);
+    showTool((now) => opened ?? (now === 'furniture' || now === 'paint' ? 'select' : now));
+    if (opened) setCanvas((now) => (now === 'sheet' ? '3d' : now));
+  }, [opened]);
+  /** F-274: what everything is painted with, and the brush. */
+  const [coat, setCoat] = useState<Coat>({});
+  const [mode, setMode] = useState<PaintMode>('surface');
+  const [finish, setFinish] = useState(() => localStorage.getItem('oa3d.paint') ?? 'paint-#a9b89a');
   const [draft, setDraft] = useState<Point[]>([]);
   const [look, setLook] = useState<Look>('shaded');
   const [section, setSection] = useState<Section>(null);
@@ -172,6 +135,7 @@ export function EditTab({ project, version, onChanged, sheet, furnishing, onFurn
         setDistrictOnly(result.districtOnly === true);
         setReferences(result.references ?? []);
         spec.current = result.spec;
+        setCoat(coatOf(result.spec));
         history.current = [];
         future.current = [];
       })
@@ -216,6 +180,7 @@ export function EditTab({ project, version, onChanged, sheet, furnishing, onFurn
           if (waiting.current <= 1) setFurniture(result.furniture);
         }
         spec.current = result.spec;
+        if (waiting.current <= 1) setCoat(coatOf(result.spec));
         const drawn: Level[] = result.levels ?? levels ?? [];
         if (step === 'undo') future.current.push(previous);
         else history.current.push(previous);
@@ -241,6 +206,7 @@ export function EditTab({ project, version, onChanged, sheet, furnishing, onFurn
         setProblem({ message: failure.message, ...(failure.hint ? { hint: failure.hint } : {}) });
         // Shown before it was saved, and not saved: back to what is.
         if (settled.current) setFurniture(settled.current);
+        setCoat(coatOf(spec.current));
         return false;
       } finally {
         waiting.current--;
@@ -356,6 +322,35 @@ export function EditTab({ project, version, onChanged, sheet, furnishing, onFurn
     }
   };
 
+  const changeFinish = (next: string) => {
+    setFinish(next);
+    localStorage.setItem('oa3d.paint', next);
+    if (mode === 'erase' || mode === 'pick') setMode('surface');
+  };
+  /** F-274: one click with the brush, the eraser or the dropper. */
+  const paintAt = (index: number, at: PaintTarget) => {
+    const on = levels[index]!;
+    if (mode === 'pick') {
+      const found = finishOf(coat, at);
+      if (!found) return setSaved('That still has its usual finish. Choose a paint from the list.');
+      changeFinish(found);
+      return setSaved(`${nameOf(found)} is on the brush.`);
+    }
+    const targets = areasFor(on, at, mode);
+    if (targets.length === 0) return setSaved(mode === 'ceiling' ? 'Click inside a room to paint its ceiling.' : 'There is nothing to paint there.');
+    const next = mode === 'erase' ? null : finish;
+    // Seen at once; the server's answer follows.
+    setCoat((now) => {
+      const after = { ...now };
+      for (const t of targets) if (next) after[keyOf(t)] = next;
+      else delete after[keyOf(t)];
+      return after;
+    });
+    const room = at.kind === 'opening' ? undefined : on.rooms.find((r) => r.roomId === at.roomId)?.label;
+    const what = mode === 'room' ? (room ? `the walls of ${room}` : 'the outside walls') : mode === 'ceiling' ? `the ceiling of ${room}` : at.kind === 'opening' ? describeOpening(on, at.openingId) : at.kind === 'wall' ? (room ? `a wall of ${room}` : 'an outside wall') : `the floor of ${room}`;
+    void send({ edit: { type: 'paint', targets, finish: next } }, next ? `${nameOf(next)} on ${what}.${mode === 'ceiling' ? ' It shows in the walkthrough.' : ''}` : `Paint taken off ${what}.`);
+  };
+
   const pointAlong = (wall: Wall, at: number): Point => {
     const total = length(wall);
     return [wall.start[0] + ((wall.end[0] - wall.start[0]) / total) * at, wall.start[1] + ((wall.end[1] - wall.start[1]) / total) * at];
@@ -367,6 +362,7 @@ export function EditTab({ project, version, onChanged, sheet, furnishing, onFurn
 
   const startWallDrag = (event: ReactPointerEvent, wall: Wall) => {
     event.stopPropagation();
+    if (tool === 'paint') return paintAt(levelIndex, wallAt(level, wall, toPlan(event)));
     if (adding) {
       const width = adding === 'door' ? 0.9 : 1.2;
       const offset = Math.max(0, snap(alongOf(wall, toPlan(event)) - width / 2));
@@ -383,6 +379,7 @@ export function EditTab({ project, version, onChanged, sheet, furnishing, onFurn
   };
   const startOpeningDrag = (event: ReactPointerEvent, opening: Opening) => {
     event.stopPropagation();
+    if (tool === 'paint') return paintAt(levelIndex, { kind: 'opening', openingId: opening.openingId });
     setSelection({ kind: 'opening', id: opening.openingId });
     const wall = wallOf(opening.wallId);
     if (!wall) return;
@@ -621,7 +618,11 @@ export function EditTab({ project, version, onChanged, sheet, furnishing, onFurn
         <div className="me-sheet">{sheet(() => undefined)}</div>
       ) : (
       <div className="me-body">
-        {tool === 'furniture' ? (
+        {tool === 'paint' ? (
+          <aside className="me-side me-browser furniture" aria-label="Paint">
+            <PaintPanel finish={finish} mode={mode} recent={[...new Set(Object.values(coat))].slice(-12).reverse()} onFinish={changeFinish} onMode={(next) => { setMode(next); setSaved(''); }} onClose={() => setTool('select')} />
+          </aside>
+        ) : tool === 'furniture' ? (
           <aside className="me-side me-browser furniture" aria-label="Furniture to add">
             <FurniturePanel
               placing={placing}
@@ -716,6 +717,8 @@ export function EditTab({ project, version, onChanged, sheet, furnishing, onFurn
                   tool={tool === 'furniture' ? 'select' : tool}
                   furniture={furniture}
                   placing={busy ? null : placing}
+                  coat={coat}
+                  brush={{ areas: (index, at) => (mode === 'pick' || mode === 'erase' ? [at] : areasFor(levels[index]!, at, mode)), onPaint: paintAt }}
                   onPlace={(spot) => placing && void place(placing, spot)}
                   onMoveObject={moveObject}
                   draft={draft}
@@ -772,9 +775,11 @@ export function EditTab({ project, version, onChanged, sheet, furnishing, onFurn
                     <polygon
                       className={`pe-room ${selection?.kind === 'room' && selection.id === room.roomId ? 'selected' : ''}`}
                       points={room.polygon.map((p) => `${p[0]},${Y(p[1])}`).join(' ')}
+                      style={tool === 'paint' && coat[`floor|${room.roomId}`] ? { fill: hexOf(coat[`floor|${room.roomId}`]!) } : undefined}
                       onPointerDown={(event) => {
                         event.stopPropagation();
-                        pick({ kind: 'room', id: room.roomId });
+                        if (tool === 'paint') paintAt(levelIndex, { kind: 'floor', roomId: room.roomId });
+                        else pick({ kind: 'room', id: room.roomId });
                       }}
                     />
                     <text className="pe-label" x={center[0]} y={Y(center[1])} textAnchor="middle">
@@ -901,7 +906,7 @@ export function EditTab({ project, version, onChanged, sheet, furnishing, onFurn
               )}
             </div>
             <span className="me-status small" role="status" aria-live="polite">
-              {busy ? 'Checking…' : placing ? `Click where ${placing.name} goes, or drag it there. Esc puts it back.` : tool === 'wall' && draft.length > 0 ? 'Click the next point. It ends when it meets a wall, or click the last point again. Esc starts over.' : tool !== 'select' && !(tool === 'furniture' && saved) ? current.hint : saved || current.hint}
+              {busy ? 'Checking…' : placing ? `Click where ${placing.name} goes, or drag it there. Esc puts it back.` : tool === 'wall' && draft.length > 0 ? 'Click the next point. It ends when it meets a wall, or click the last point again. Esc starts over.' : tool === 'paint' ? saved || modeHint(mode) : tool !== 'select' && !(tool === 'furniture' && saved) ? current.hint : saved || current.hint}
             </span>
           </div>
         </div>

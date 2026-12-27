@@ -19,12 +19,12 @@ export interface StartRequest {
   images: string[];
   board?: string;
   /** F-199: what to make; wiring and plumbing are sub-projects added only when chosen. */
-  outputs?: ('plan' | '3d' | 'tour' | 'video' | 'marketing' | 'electrical' | 'plumbing' | 'utilities')[];
+  outputs?: ('plan' | '3d' | 'tour' | 'electrical' | 'plumbing' | 'utilities')[];
   /** F-258: every room designed by the AI for this brief, unless catalogue furniture is asked for. */
   look?: 'rich' | 'standard';
 }
 
-const BASE_OUTPUTS = ['plan', '3d', 'tour', 'video', 'marketing'] as const;
+const BASE_OUTPUTS = ['plan', '3d', 'tour'] as const;
 
 export const SCOPES: { id: Scope | 'auto'; label: string; hint: string }[] = [
   { id: 'auto', label: 'Let the AI decide', hint: 'Just describe it.' },

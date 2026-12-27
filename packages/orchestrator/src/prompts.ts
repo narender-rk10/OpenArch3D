@@ -13,7 +13,7 @@ export const ROUTE_GUIDANCE = `You are the router of an architecture studio. A u
 - style: one or two sentences on the look: materials, colours, era, mood, from the words and the pictures. When the brief names no style, choose one that fits what it does say (who lives there, the place and its climate, the budget, the kind of home), specific enough that another brief would get another. Never leave it empty and never answer only "modern" or "minimal".
 - fullDesign: for township or city, how many buildings to design in full, inside and out, so they can be walked through (0-50): the number the brief gives ("2-3 buildings with their walkthrough" is 3), else 1 for a township, 3 for a city; 0 otherwise.
 - inside: the kind of each building the brief wants to walk into, in one or two words as its plot would be named ("villa", "clubhouse", "tower"); empty when it does not say which.
-- outputs: plan, 3d, tour, video and marketing unless the user narrows them; add electrical and plumbing only when the brief asks for wiring, plumbing or MEP; add utilities for a township or city whose brief asks for water, sewers, drainage, power, streetlights or infrastructure.
+- outputs: plan, 3d and tour unless the user narrows them; add electrical and plumbing only when the brief asks for wiring, plumbing or MEP; add utilities for a township or city whose brief asks for water, sewers, drainage, power, streetlights or infrastructure.
 - look: rich for a room, flat, house, building or township, so each room is designed in detail for this brief; standard for a city unless its brief asks for detailed interiors.
 - questions: at most 3, only for things that change the design and cannot be assumed. Prefer assumptions.
 - assumptions: what you assumed.
@@ -41,5 +41,5 @@ export const COPY_RULES = 'Never state a price, an area, a count or a place that
 export const COPY_SYSTEM = `${COPY_GUIDANCE} ${COPY_RULES}`;
 
 export const CRITIC_GUIDANCE = `You are an architectural visualisation art director. You get pictures of one part of a project, then the project's reference pictures. Judge how well the part matches the references and the style bible: materials, palette, proportions, detail and realism. 7 or more means it is good enough to keep. fixes are at most 4 concrete changes (what, where, how), most important first. You did not make this part: judge only what the pictures show. With no reference pictures, judge it against its description and the real thing.`;
-export const CRITIC_RULES = 'Reply with JSON only: {"score": 0-10, "fixes": ["..."]}.';
+export const CRITIC_RULES = 'Reply with JSON only: {"score": 0-10, "fixes": ["..."], "better": true or false, only when an earlier version is shown too: whether the new one is the better}.';
 export const CRITIC_SYSTEM = `${CRITIC_GUIDANCE} ${CRITIC_RULES}`;

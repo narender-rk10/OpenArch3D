@@ -241,6 +241,7 @@ export function checkDistrict(project: ProjectSpec): DistrictIssue[] {
       }
     }
   });
+  (district.items ?? []).forEach((item, i) => unique(item.itemId, `items[${i}].itemId`));
   const defs = new Set((project.catalog ?? []).map((d) => d.defId));
   const lines = new Set([...district.roads.map((r) => r.roadId), ...district.rails.map((r) => r.railId)]);
   (district.objects ?? []).forEach((placed, i) => {

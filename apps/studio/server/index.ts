@@ -4,7 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { DEFAULT_REGION, REGIONS, pricingNoteFor, searchPlaces } from '@openarch3d/assets';
+import { DEFAULT_REGION, isPaint, REGIONS, SWATCHES, pricingNoteFor, searchPlaces } from '@openarch3d/assets';
 import { furnitureCatalogue } from '@openarch3d/assets/furniture';
 import { LIBRARY_DIR } from '@openarch3d/assets/library';
 import { unpackGlb } from '@openarch3d/compiler-3d';
@@ -14,6 +14,8 @@ import { Accounts, PgJobStore, PgSpecStore, Projects, type Account, type Databas
 import {
   districtView,
   projectModel,
+  changeOutdoors,
+  OutdoorEditSchema,
   patchArea,
   restoreVersion,
   sceneModel,
@@ -22,6 +24,7 @@ import {
   PatchOpSchema,
   callTool,
   boardOf,
+  lastCheck,
   AREA_BUDGET,
   budgetFor,
   DEFAULT_BUDGET,
@@ -42,7 +45,6 @@ import {
   type ModelOffers,
   newestPicture,
   NEWEST_PICTURE,
-  type StoredPicture,
   type StoredProject,
   type ToolContext,
   restoreServices,
@@ -58,17 +60,23 @@ import {
   memoryFactsCache,
   type CountryFactsCache,
   type SourcedFacts,
-  BLENDER_FILM,
+  FILM_PREFIX,
+  isFilm,
   codedRooms,
   editFurniture,
   FurnitureEditSchema,
+  applyPaint,
+  PaintEditSchema,
   homeFurniture,
   ownModels,
   readObject,
   uploadedItem,
+  EXPORT_TYPES,
+  exportKey,
+  isExportOf,
 } from '@openarch3d/mcp-router';
 import type { MediaEngine } from '@openarch3d/media';
-import type { PhotorealRunner, RenderClient } from '@openarch3d/render-client';
+import type { RenderClient } from '@openarch3d/render-client';
 import { checkEdited, editPlan, type PlanEdit } from '@openarch3d/solver';
 import { compilePlan, areaSchedule, compileDistrict, renderDistrictSVG, renderLevelSVG } from '@openarch3d/compiler-2d';
 import { buildingSpec, EXTRA_SYSTEMS, newId, RoomTypeSchema, shortTitle, SpecError, UTILITY_NETWORKS, validateSpec, type BuildingSpec, type JsonPatchOp } from '@openarch3d/spec';
@@ -113,12 +121,10 @@ export interface StudioDeps {
   artifacts: ArtifactStore;
   signingKey: string;
   tourBundle: () => Promise<string>;
-  /** Headless Chrome for videos and marketing. Without it those features explain what is missing. */
+  /** Headless Chrome, for the pictures the AI checks its designs by. */
   media?: MediaEngine | null;
   /** A photo-real renderer. Without it, render jobs explain that none is set up. */
   render?: RenderClient | null;
-  /** F-224: Blender on this machine, for the walkthrough film. */
-  photoreal?: PhotorealRunner | null;
   /** F-222: where what the AI said of each country is kept. Default: in memory. */
   countryFacts?: CountryFactsCache;
   /** Needed to read /metrics, except on a local address. */
@@ -314,7 +320,7 @@ const SHARE_CACHE_MS = 10 * 60 * 1000;
 const MAX_LOGO_BYTES = 2_000_000;
 const MAX_PICTURE_BYTES = 8_000_000;
 const text = (max: number) => z.string().trim().max(max).optional();
-/** F-190: the Marketing tab's words a walkthrough's welcome screen shows; the rest, such as the logo, stay out. */
+/** F-190: the saved words a walkthrough's welcome screen shows; the rest, such as the logo, stay out. */
 const LISTING_KEYS = ['headline', 'tagline', 'location', 'price', 'contactName', 'phone', 'email'] as const;
 function listingOf(copy: Record<string, unknown>): Partial<Record<(typeof LISTING_KEYS)[number], string>> {
   return Object.fromEntries(LISTING_KEYS.filter((key) => typeof copy[key] === 'string' && (copy[key] as string).trim() !== '').map((key) => [key, (copy[key] as string).trim()]));
@@ -478,7 +484,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   };
   const noBuilding = (c: Context) => c.json({ error: { code: 'NO_BUILDING', message: DISTRICT_ONLY } }, 400);
   const log = deps.log ?? ((fields) => process.stderr.write(`${JSON.stringify(fields)}\n`));
-  const jobs = new JobQueue(undefined, new PgJobStore(deps.db), (error) => log({ level: 'error', message: 'Could not save a job record.', error: String(error) }));
+  const jobs = new JobQueue(undefined, new PgJobStore(deps.db), (error) => log({ level: 'error', message: 'Could not save a job record.', error: String(error) }), { maxPerOrg: 2 });
   const maxMessages = deps.maxMessagesPerHour ?? 60;
   const failedLogins = new WindowCounter(LOGIN_WINDOW_MS);
   const failedByAddress = new WindowCounter(LOGIN_WINDOW_MS);
@@ -504,17 +510,6 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   /** Shared pages being made now. Callers that arrive meanwhile wait for the same work. */
   const sharedBuilding = new Map<string, Promise<{ status: 200 | 404 | 409; payload: object }>>();
   const MAX_SHARED_CACHED = 500;
-  /** The pictures kept for a plan: made by AI or uploaded, but not the 3D views kept to compare with. */
-  const storedPictures = async (orgId: string, specId: string): Promise<StoredPicture[]> => {
-    const outputs = latestPictures(await projects.outputs(orgId, specId));
-    return outputs.flatMap((output) => {
-      const [source, label] = splitPicture(output.format);
-      if (source !== 'ai' && source !== 'upload' && source !== 'photo') return [];
-      const data = deps.artifacts.read(orgId, output.relative);
-      if (!data) return [];
-      return [{ source, label, dataUrl: `data:image/${output.relative.endsWith('.png') ? 'png' : 'jpeg'};base64,${data.toString('base64')}` }];
-    });
-  };
 
   /**
    * F-192, F-247: the models an account chose, from the gateway's live list. The list is read at most every
@@ -605,7 +600,6 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   const toolContext = (orgId: string, llm: Llm & ChatLlm = deps.llm): ToolContext => ({
     countryFacts: lookupFacts,
     serviceRules: lookupServiceRules,
-    photoreal: deps.photoreal ?? null,
     orgId,
     traceId: newId(),
     llm,
@@ -617,7 +611,6 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     media: deps.media,
     render: deps.render,
     onOutput,
-    pictures: storedPictures,
     now: () => new Date(),
     log,
   });
@@ -875,8 +868,8 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
         return c.json({ error: { message: 'That file is not a valid OpenArch3D spec.', hint: issues.join(' ') } }, 422);
       }
       const spec = { ...result.spec, specId: newId() };
-      // F-216: a short name from the brief ("2-bed apartment"), not its first 70 characters.
-      const title = body.data.title || shortTitle(spec.metadata.brief, spec.buildings[0]?.name || spec.district?.name || 'Imported project');
+      // F-285: the design's own name, or F-216 a short name from the brief ("2-bed apartment").
+      const title = body.data.title || spec.design?.title || shortTitle(spec.metadata.brief, spec.buildings[0]?.name || spec.district?.name || 'Imported project');
       const region = REGIONS[body.data.region] ? body.data.region : DEFAULT_REGION;
       await specs.putProject(orgId, { spec, furniture });
       const project = await projects.create(orgId, title, region);
@@ -966,10 +959,8 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
         countryFacts: lookupFacts,
         serviceRules: lookupServiceRules,
         regionId: project.region,
-        photoreal: deps.photoreal ?? null,
         // F-233: the chat makes everything the pages show, so it is given what they had.
-        pictures: storedPictures,
-      });
+          });
       const mcp = new Client({ name: 'studio-agent', version: '1' });
       const [a, b] = InMemoryTransport.createLinkedPair();
       try {
@@ -1016,7 +1007,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
             hasMap: Boolean(stored?.spec.district),
             ...(planNote ? { planNote } : {}),
             ...(wanted.length ? { partsNote: `The user made this project for: ${[...new Set(wanted)].join('; ')}.` } : {}),
-            ...(extras.length ? { buildOutputs: ['plan', '3d', 'tour', 'video', 'marketing', ...extras] } : {}),
+            ...(extras.length ? { buildOutputs: ['plan', '3d', 'tour', ...extras] } : {}),
             // The same daily limit as a build from the home page.
             buildBudget: () => {
               const left = callsLeft(orgId);
@@ -1037,10 +1028,10 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
               // F-190: what the walkthrough is to show, for the page to pass to it.
               const show = (event.result as { show?: unknown }).show;
               // F-194: a build the chat started is followed, so the project gets its plan when it is done.
-              // F-233: pictures, films and adverts are jobs too, which their pages follow.
+              // F-233: films are jobs too, which their page follows.
               const made = event.result as { jobId?: unknown; job?: { jobId?: unknown } };
               const jobId = made.jobId ?? made.job?.jobId;
-              if (event.ok && (event.name === 'run_plan' || event.name === 'redo_part') && typeof jobId === 'string') {
+              if (event.ok && ['run_plan', 'redo_part', 'check_project'].includes(event.name) && typeof jobId === 'string') {
                 const reserved = event.name === 'run_plan' ? setAside : 0;
                 spendCalls(orgId, reserved);
                 followBuild(orgId, project.id, jobId, reserved);
@@ -1136,22 +1127,25 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const pricingNote = facts ? `Rough ${facts.prices.currency} rates. ${factsSource(facts)}` : table ? [table.note, pricingNoteFor(region, table.currency), problem].filter(Boolean).join(' ') : undefined;
     return c.json({ report: result.value, options, ...(facts ? { source: factsSource(facts) } : problem ? { problem } : {}), ...(kind === 'cost' && pricingNote ? { pricingNote } : {}) });
   };
-  // F-224, F-268: the walkthrough film, made in Blender; the page reads the job at /jobs/:id.
+  // F-277, F-279: a film, made in the walkthrough itself; the page reads the job at /jobs/:id.
   auth.post('/projects/:id/film', async (c) => {
     const project = await withProject(c);
     if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
-    const body = z.object({ quality: z.enum(['preview', 'final']).default('preview') }).safeParse(await c.req.json().catch(() => ({})));
-    if (!body.success) return c.json({ error: { message: 'Those settings could not be read.' } }, 400);
-    return respond(c, await tool(c.get('account').orgId, 'make_film', { specId: project.specId, ...body.data }));
+    const body = z.object({ ask: z.string().max(2000).default('') }).safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) return c.json({ error: { message: 'Those words could not be read.' } }, 400);
+    const { orgId } = c.get('account');
+    return respond(c, await tool(orgId, 'make_film', { ...listingOf(await projects.marketing(orgId, project.id)), specId: project.specId, ...body.data }));
   });
-  // The latest film of a project, and whether Blender is here to make one.
+  // Every film of a project, newest first, and whether this server can make one.
   auth.get('/projects/:id/film', async (c) => {
     const { orgId } = c.get('account');
     const project = await withProject(c);
     if (!project) return c.json({ error: { message: 'Project not found.' } }, 404);
     const outputs = project.specId ? await projects.outputs(orgId, project.specId) : [];
-    const film = outputs.find((output) => output.kind === 'video' && output.format === BLENDER_FILM);
-    return c.json({ blender: Boolean(deps.photoreal), ...(film ? { filmUrl: deps.artifacts.signedUrl(film.relative).url, filmAt: film.createdAt } : {}) });
+    const films = outputs
+      .filter((output) => output.kind === 'video' && isFilm(output.format) && deps.artifacts.localPath(orgId, output.relative))
+      .map((output) => ({ id: output.id, title: output.format.startsWith(FILM_PREFIX) ? output.format.slice(FILM_PREFIX.length) : 'Walkthrough film', url: deps.artifacts.signedUrl(output.relative).url, at: output.createdAt }));
+    return c.json({ ready: Boolean(deps.media?.film), films });
   });
   auth.get('/country/:id', async (c) => {
     const { facts, problem } = await factsFor(c.req.param('id'));
@@ -1193,9 +1187,32 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const body = (await c.req.json().catch(() => ({}))) as { mode?: string; buildingId?: unknown };
     // F-184: a click on another designed building in the walkthrough opens that building's own.
     const buildingId = typeof body.buildingId === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(body.buildingId) ? body.buildingId : undefined;
-    // F-190: the welcome screen shows what was saved in the Marketing tab: name, address, price, contact.
+    // F-190: the welcome screen shows what the person told the assistant: name, address, price, contact.
     const listing = listingOf(await projects.marketing(c.get('account').orgId, project.id));
     return respond(c, await tool(c.get('account').orgId, 'create_tour', { specId: project.specId, mode: body.mode === 'guided' ? 'guided' : 'free', ...(buildingId ? { buildingId } : {}), ...listing }));
+  });
+
+  // F-276: the files already made, each marked when the design has changed since.
+  auth.get('/projects/:id/files', async (c) => {
+    const { orgId } = c.get('account');
+    const project = await withProject(c);
+    if (!project) return c.json({ error: { message: 'Project not found.' } }, 404);
+    if (!project.specId) return c.json({ files: {}, earlier: [] });
+    const pricing = (REGIONS[project.region] ?? REGIONS[DEFAULT_REGION]!).pricingTableId;
+    const spec = (await specs.get(orgId, project.specId).catch(() => null))?.spec;
+    const outputs = (await projects.outputs(orgId, project.specId)).filter((o) => deps.artifacts.localPath(orgId, o.relative));
+    const files: Record<string, { url: string; at: string; current: boolean }> = {};
+    for (const type of EXPORT_TYPES) {
+      const own = outputs.filter((o) => o.kind === 'file' && o.format === type);
+      const key = spec ? exportKey(spec, type, pricing) : '';
+      const now = own.find((o) => key && isExportOf(o.relative, key));
+      const best = now ?? own[0];
+      if (best) files[type] = { url: deps.artifacts.signedUrl(best.relative).url, at: best.createdAt, current: Boolean(now) };
+    }
+    // Films and photos, and the videos and adverts of earlier versions of the studio, which are still the person's files.
+    // The plain 3D view beside each AI picture of an earlier version is not listed.
+    const earlier = outputs.filter((o) => o.kind === 'video' || o.kind === 'marketing' || (o.kind === 'picture' && !o.format.startsWith('base|'))).map((o) => ({ id: o.id, label: o.kind === 'picture' ? splitPicture(o.format)[1] : o.format, url: deps.artifacts.signedUrl(o.relative).url, at: o.createdAt }));
+    return c.json({ files, earlier });
   });
 
   auth.post('/projects/:id/export', async (c) => {
@@ -1245,7 +1262,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   const BuildSchema = z.object({
     brief: z.string().trim().min(1).max(20_000),
     scope: z.enum(['room', 'flat', 'house', 'building', 'township', 'city']).optional(),
-    outputs: z.array(z.enum(['plan', '3d', 'tour', 'video', 'marketing', 'electrical', 'plumbing', 'utilities'])).max(8).optional(),
+    outputs: z.array(z.enum(['plan', '3d', 'tour', 'electrical', 'plumbing', 'utilities'])).max(8).optional(),
     images: z.array(z.string().regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/).max(3_000_000)).max(8).optional(),
     board: z.string().max(400).optional(),
     budget: z.number().int().min(1).max(400).optional(),
@@ -1271,6 +1288,23 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     return respond(c, result);
   });
 
+  // F-288: the last look at the whole, by day and by night; with `fix`, up to three parts are improved too.
+  auth.post('/projects/:id/check', async (c) => {
+    const { orgId } = c.get('account');
+    const project = await withProject(c);
+    if (!project) return c.json({ error: 'Project not found.' }, 404);
+    if (!project.specId) return c.json({ error: { message: 'There is nothing to check yet.', hint: 'Design it first.' } }, 409);
+    const body = z.object({ fix: z.boolean().default(false) }).safeParse(await c.req.json().catch(() => ({})));
+    if (!body.success) return c.json({ error: { message: 'Say whether to improve it too.' } }, 400);
+    const running = builds.get(project.id);
+    const board = running ? boardOf(running) : undefined;
+    if (board && board.stage !== 'done' && board.stage !== 'failed') return c.json({ error: { message: 'This project is still being worked on.', hint: 'The check starts when that is done.' } }, 409);
+    if (callsLeft(orgId) < (body.data.fix ? 12 : 1)) return c.json({ error: { message: `Today's model calls are used up (${dailyCalls} a day).`, hint: 'Try again tomorrow.' } }, 429);
+    const result = await tool(orgId, 'check_project', { specId: project.specId, fix: body.data.fix });
+    if (result.ok) followBuild(orgId, project.id, String(result.value.jobId));
+    return respond(c, result);
+  });
+
   // The live board: every part with its state, picture and score, and the design as saved.
   // F-270: a picture of each designed part, taken in the walkthrough. The page asks again while they are being made.
   auth.get('/projects/:id/design/pictures', async (c) => {
@@ -1292,6 +1326,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const link = (relative: string) => deps.artifacts.signedUrl(relative).url;
     return c.json({
       board: board ?? null,
+      check: project.specId ? await lastCheck({ orgId, specs, artifacts: deps.artifacts }, project.specId) : null,
       budget: DEFAULT_BUDGET,
       today: { left: Math.max(0, callsLeft(orgId)), limit: dailyCalls },
       design: design
@@ -1448,15 +1483,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     });
   });
 
-  // Pictures: made by AI from the 3D model, or uploaded and used exactly as they are.
-  auth.post('/projects/:id/pictures', async (c) => {
-    const { orgId } = c.get('account');
-    const project = await withProject(c);
-    if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
-    const { style, location } = await projects.marketing(orgId, project.id);
-    return respond(c, await tool(orgId, 'create_pictures', { specId: project.specId, ...(style ? { style } : {}), ...(location ? { location } : {}) }));
-  });
-
+  // A picture of the walkthrough, taken with its camera button and kept with the project.
   auth.post('/projects/:id/pictures/upload', bodyLimit({ maxSize: MAX_PICTURE_BYTES * 1.5 }), async (c) => {
     const { orgId } = c.get('account');
     const project = await withProject(c);
@@ -1488,22 +1515,6 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const kept = filled(parsed.data);
     await projects.setMarketing(c.get('account').orgId, project.id, kept);
     return c.json({ ok: true });
-  });
-
-  auth.post('/projects/:id/marketing', async (c) => {
-    const { orgId } = c.get('account');
-    const project = await withProject(c);
-    if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
-    const body = (await c.req.json().catch(() => ({}))) as { format?: string };
-    return respond(c, await tool(orgId, 'create_marketing', { ...(await projects.marketing(orgId, project.id)), specId: project.specId, format: body.format }));
-  });
-
-  auth.post('/projects/:id/video', async (c) => {
-    const { orgId } = c.get('account');
-    const project = await withProject(c);
-    if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
-    const body = (await c.req.json().catch(() => ({}))) as { aspect?: string; templateId?: string };
-    return respond(c, await tool(orgId, 'compose_video', { ...(await projects.marketing(orgId, project.id)), specId: project.specId, aspect: body.aspect, ...(body.templateId ? { templateId: body.templateId } : {}) }));
   });
 
   // The hand editor. Every change goes through the same compiler and lint as everything else.
@@ -1546,10 +1557,14 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     const { orgId } = c.get('account');
     const project = await withProject(c);
     if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 404);
-    const body = AreaPatchSchema.safeParse(await c.req.json().catch(() => null));
-    if (!body.success) return c.json({ error: { message: 'That change could not be read.' } }, 400);
+    const sent = (await c.req.json().catch(() => null)) as { item?: unknown } | null;
+    // F-272: a piece placed outdoors, or a change to the area itself.
+    const item = sent?.item === undefined ? null : OutdoorEditSchema.safeParse(sent.item);
+    const body = AreaPatchSchema.safeParse(sent);
+    if (item ? !item.success : !body.success) return c.json({ error: { message: 'That change could not be read.' } }, 400);
     try {
-      const { notes } = await patchArea(specs, orgId, project.specId, body.data.patch as JsonPatchOp[]);
+      if (item?.success) return c.json({ ok: true, ...(await changeOutdoors({ specs, artifacts: deps.artifacts, orgId }, project.specId, item.data)) });
+      const { notes } = await patchArea(specs, orgId, project.specId, body.data!.patch as JsonPatchOp[]);
       return c.json({ ok: true, notes });
     } catch (error) {
       if (error instanceof SpecError) return c.json({ error: { message: error.message, ...(error.hint ? { hint: error.hint } : {}) } }, 422);
@@ -1679,6 +1694,18 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     if (!parsed.success) return c.json({ error: { message: 'Describe the object, and stand where it should go.' } }, 400);
     const stored = await specs.getProject(orgId, project.specId);
     if (!stored?.spec.district) return c.json({ error: { message: 'Objects can be placed only in an outer area for now.', hint: 'Ask in the chat to plan the area round this building.' } }, 400);
+    // F-272: the plain name of a piece there is ("tree", "a hydrant") is put there at once, with no AI.
+    const plain = (text: string) => text.toLowerCase().replace(/^(an?|the|my)\s+/, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    const ready = parsed.data.image ? undefined : [...(await ownModels(orgId, deps.artifacts)), ...furnitureCatalogue()].find((i) => i.on === 'floor' && plain(i.name) === plain(parsed.data.description));
+    if (ready) {
+      try {
+        await changeOutdoors({ specs, artifacts: deps.artifacts, orgId }, project.specId, { type: 'placeItem', src: ready.src, at: parsed.data.at, turn: 0 });
+        return c.json({ name: ready.name, placed: 'placed where you stand' });
+      } catch (error) {
+        if (error instanceof SpecError) return c.json({ error: { message: error.message, ...(error.hint ? { hint: error.hint } : {}) } }, 422);
+        throw error;
+      }
+    }
     const result = await tool(orgId, 'make_object', {
       specId: project.specId,
       description: parsed.data.description,
@@ -1714,6 +1741,13 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     if (!current) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
     const body = (await c.req.json().catch(() => null)) as { edit?: unknown; restore?: BuildingSpec } | null;
     try {
+      // F-274: paint changes only how things look, so the walls and the furniture stay as they are.
+      const painted = PaintEditSchema.safeParse(body?.edit);
+      if (painted.success) {
+        const spec = applyPaint(current.spec, painted.data);
+        await specs.put(orgId, { spec, furniture: current.furniture });
+        return c.json({ spec, notes: [] });
+      }
       const moved = FurnitureEditSchema.safeParse(body?.edit);
       if (moved.success) {
         const made = await editFurniture(current, moved.data, { orgId, artifacts: deps.artifacts, coded: await codedOf(orgId, project.specId) });
@@ -1802,7 +1836,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
   });
 
   // F-191: a link for buyers: the walkthrough alone, opening on the welcome screen. It always shows
-  // the latest saved design and the Marketing tab's words, and can be withdrawn like the other.
+  // the latest saved design and the words given to the assistant, and can be withdrawn like the other.
   auth.get('/projects/:id/buyer-link', async (c) => {
     const project = await withProject(c);
     if (!project) return c.json({ error: 'Project not found.' }, 404);
@@ -1841,7 +1875,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     if (!project?.specId) return c.json({ error: { message: 'This project has no plan yet.' } }, 400);
     const body = (await c.req.json().catch(() => null)) as { op?: { op?: string; path?: unknown; value?: unknown } } | null;
     const op = body?.op;
-    if (!op || (op.op !== 'add' && op.op !== 'replace') || typeof op.path !== 'string' || !FINISH_PATH.test(op.path)) {
+    if (!op || (op.op !== 'add' && op.op !== 'replace') || typeof op.path !== 'string' || !FINISH_PATH.test(op.path) || ![...(typeof op.value === 'string' ? [op.value] : Object.values(op.value ?? {}))].every((v) => typeof v === 'string' && (isPaint(v) || [...SWATCHES.floor, ...SWATCHES.ceiling].some((s) => s === v)))) {
       return c.json({ error: { message: 'Only material choices can be saved here.' } }, 400);
     }
     const result = await tool(c.get('account').orgId, 'update_spec', { specId: project.specId, patch: [{ op: op.op, path: op.path, value: op.value }] });
@@ -1854,7 +1888,7 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
     if (!share) return c.json({ error: 'This link has been withdrawn or has expired.' }, 404);
     const project = await projects.get(share.orgId, share.projectId);
     if (!project?.specId) return c.json({ error: 'This link has been withdrawn or has expired.' }, 404);
-    // Always a welcome screen: the project's own name when the Marketing tab has none.
+    // Always a welcome screen: the project's own name when no headline was given.
     const listing = { headline: project.title, ...listingOf(await projects.marketing(share.orgId, project.id)) };
     const tour = await tool(share.orgId, 'create_tour', { specId: project.specId, mode: 'free', ...listing });
     if (!tour.ok) return c.json({ error: 'The walkthrough is not ready yet. Ask whoever sent the link to check the design.' }, 409);
@@ -1987,6 +2021,14 @@ export function createApp(deps: StudioDeps): Hono<{ Variables: Variables }> {
       'x-content-type-options': 'nosniff',
       'cache-control': 'public, max-age=86400',
     });
+  });
+
+  // F-274: the surfaces of the Paint tool, as they look.
+  app.get('/surfaces/:set/color.jpg', async (c) => {
+    const set = c.req.param('set');
+    const data = /^[a-z-]+$/.test(set) ? await staticFiles.read(join(LIBRARY_DIR, '..', '..', 'scans', set, 'color.jpg')) : null;
+    if (!data) return c.text('Not found.', 404);
+    return c.body(new Uint8Array(data.buffer, data.byteOffset, data.byteLength) as Uint8Array<ArrayBuffer>, 200, { 'content-type': 'image/jpeg', 'x-content-type-options': 'nosniff', 'cache-control': 'public, max-age=86400' });
   });
 
   // F-269: pictures of the scanned pieces, for the furniture list.

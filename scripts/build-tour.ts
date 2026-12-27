@@ -55,18 +55,9 @@ export async function buildBundle(): Promise<string> {
   return result.outputFiles[0]!.text;
 }
 
-/** The MP4 recorder. It loads into a tour only while recording, so it adds nothing to a normal tour. */
+/** F-279: the film recorder. It loads into a walkthrough only while filming, so it adds nothing to a normal one. */
 export async function buildRecorderBundle(): Promise<string> {
-  const result = await build({
-    entryPoints: ['packages/tour/src/recorder.ts'],
-    bundle: true,
-    minify: true,
-    format: 'iife',
-    target: 'es2022',
-    conditions: ['workspace-source'],
-    write: false,
-    logLevel: 'error',
-  });
+  const result = await build({ entryPoints: ['packages/tour/src/recorder.ts'], bundle: true, minify: true, format: 'iife', target: 'es2022', conditions: ['workspace-source'], write: false, logLevel: 'error' });
   return result.outputFiles[0]!.text;
 }
 

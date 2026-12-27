@@ -122,8 +122,8 @@ describe('F-090 tool registry', () => {
   it('keeps the tool list flat', () => {
     expect(Object.keys(TOOLS).sort()).toEqual(
       [
-        'parse_brief', 'check_feasibility', 'compile_plan', 'fix_plan', 'build_3d', 'arrange_furniture', 'furnish_room', 'export_pdf',
-        'create_tour', 'queue_render', 'get_render', 'compose_video', 'create_marketing', 'create_pictures', 'get_spec', 'update_spec',
+        'parse_brief', 'check_feasibility', 'check_project', 'compile_plan', 'fix_plan', 'build_3d', 'arrange_furniture', 'paint', 'furnish_room', 'export_pdf',
+        'create_tour', 'queue_render', 'get_render', 'get_spec', 'update_spec',
         'edit_district', 'make_object', 'versions', 'write_scene', 'export_ifc', 'plan_project', 'run_plan', 'redo_part', 'plan_options',
         'design_services', 'edit_services', 'get_services', 'design_utilities', 'edit_utilities', 'engineering_report', 'make_film',
         'export_cad', 'add_building',
@@ -182,7 +182,7 @@ describe('over MCP', () => {
   it('lists all 33 tools with input and output schemas', async () => {
     const { client } = await connect();
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(34);
+    expect(tools).toHaveLength(33);
     for (const tool of tools) {
       expect(tool.description, tool.name).toBeTruthy();
       expect(tool.inputSchema.type, tool.name).toBe('object');
@@ -212,8 +212,7 @@ describe('over MCP', () => {
       ['export_pdf', { specId, type: 'drawing' }],
       ['create_tour', { specId }],
       ['queue_render', { specId }],
-      ['compose_video', { specId, aspect: '16:9', durationS: 15 }],
-      ['create_marketing', { specId, format: 'flyer' }],
+      ['make_film', { specId, ask: 'a calm tour' }],
       ['get_spec', { specId }],
       ['update_spec', { specId, patch: [{ op: 'replace', path: '/metadata/brief', value: 'Changed' }] }],
     ];
@@ -496,7 +495,7 @@ describe('F-098 create_tour', () => {
     expect(hours).toBeLessThanOrEqual(24);
   });
 
-  it('F-190: carries what the Marketing tab saved to the welcome screen, and nothing when nothing was', async () => {
+  it('F-190: carries the saved price and contact to the welcome screen, and nothing when nothing was', async () => {
     const ctx = context();
     const read = (url: string) => {
       const link = new URL(url);
@@ -510,15 +509,15 @@ describe('F-098 create_tour', () => {
   });
 });
 
-describe('F-099 and F-100 render and video', () => {
+describe('F-099 render, F-277 film', () => {
   it('report plainly that no provider is set up, instead of pretending', async () => {
     const ctx = context();
     const spec = load('01-studio-40m2');
     const render = await value('queue_render', { spec, preset: 'preview' }, ctx);
     expect(render.job).toMatchObject({ status: 'failed', error: { code: 'RENDER_FAILED', retryable: false } });
     expect((await value('get_render', { jobId: render.job.jobId }, ctx)).job.status).toBe('failed');
-    const video = await value('compose_video', { spec, aspect: '16:9', durationS: 15 }, ctx);
-    expect(video.job.status).toBe('failed');
+    const film = await value('make_film', { spec, ask: 'an advert' }, ctx);
+    expect(film.job).toMatchObject({ status: 'failed', error: { message: expect.stringContaining('Films need Google Chrome') } });
   });
 });
 
@@ -621,7 +620,7 @@ describe('over HTTP', () => {
   it('a real MCP client with the token can call a tool', async () => {
     const client = new Client({ name: 'test', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp`), { requestInit: { headers: { authorization: `Bearer ${TOKEN}` } } }));
-    expect((await client.listTools()).tools).toHaveLength(34);
+    expect((await client.listTools()).tools).toHaveLength(33);
     const result = await client.callTool({ name: 'compile_plan', arguments: { spec: load('01-studio-40m2') } });
     expect(result.isError).toBeFalsy();
     await client.close();

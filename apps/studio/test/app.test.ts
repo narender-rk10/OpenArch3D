@@ -3,7 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Accounts, Database, PgSpecStore, Projects } from '@openarch3d/db';
+import type { MediaEngine } from '@openarch3d/media';
 import { ArtifactStore, GatewayLlm, NoLlm, type ChatLlm, type ChatMessage, type ChatReply, type Llm } from '@openarch3d/mcp-router';
+import { codeProblems } from '@openarch3d/tour/scene-code';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp, hashPassword, StaticFiles, verifyPassword, type StudioDeps } from '../server/index.js';
 
@@ -292,6 +294,25 @@ describe('the requirement becomes a plan', () => {
     expect(await (await user.request(`/api/projects/${project.id}/kinds`)).json()).toEqual({ building: true, area: false, scene: false, planned: true, designed: false });
   });
 
+  it('F-288: checks a whole project by day and by night, and shows the report on the Design step', async () => {
+    const photos: MediaEngine['photos'] = async (_html, wanted) => wanted.map((w) => ({ label: w.label, jpeg: Buffer.from('jpg'), look: { mean: w.hour! > 18 ? 2 : 120, black: 0, white: 0, spread: 40 } }));
+    app = createApp(deps({ media: { photos } as unknown as MediaEngine }));
+    const user = await signedIn();
+    const file = JSON.parse(readFileSync(new URL('../../../examples/03-2br-90m2/spec.json', import.meta.url), 'utf8')) as unknown;
+    const { project } = await (await user.request('/api/projects/import', { json: { title: 'Flat', spec: file } })).json();
+    const view = async () => (await (await user.request(`/api/projects/${project.id}/build`)).json()) as { board: { stage: string } | null; check: { stale: boolean; problems: string[]; pictures: { night: boolean; url: string }[] } | null };
+    expect((await view()).check).toBeNull();
+    expect((await user.request(`/api/projects/${project.id}/check`, { json: { fix: 'yes' } })).status).toBe(400);
+    const started = await user.request(`/api/projects/${project.id}/check`, { json: {} });
+    expect(started.status).toBe(200);
+    await expect.poll(async () => (await view()).check?.stale, { timeout: 30_000 }).toBe(false);
+    const { check } = await view();
+    expect(check!.problems.join(' ')).toContain('almost black at night');
+    expect(check!.pictures.filter((p) => p.night)).toHaveLength(check!.pictures.length / 2);
+    const other = await signedIn();
+    expect((await other.request(`/api/projects/${project.id}/check`, { json: {} })).status).toBe(404);
+  }, 60_000);
+
   it('imports a file from Download spec, an area with no building included', async () => {
     const user = await signedIn();
     const town = JSON.parse(readFileSync(join('examples', '07-township', 'spec.json'), 'utf8'));
@@ -304,6 +325,24 @@ describe('the requirement becomes a plan', () => {
     // Furniture of the wrong shape is left out rather than saved.
     const odd = await user.request('/api/projects/import', { json: { spec: { ...file, furniture: { kitchen: { levelId: 'l0', placed: [{ itemId: 'x' }] } } } } });
     expect(odd.status).toBe(201);
+  });
+
+  it('F-285: the lagoon town example opens with its own name, its home and every designed part', async () => {
+    const user = await signedIn();
+    const spec = JSON.parse(readFileSync(join('examples', '09-lagoon-town', 'spec.json'), 'utf8'));
+    const made = await user.request('/api/projects/import', { json: { spec } });
+    expect(made.status).toBe(201);
+    const { project } = await made.json();
+    expect(project.title).toBe('Ratnasagar Lagoon Town');
+    expect(await (await user.request(`/api/projects/${project.id}/kinds`)).json()).toMatchObject({ building: true, area: true, designed: true });
+    const { plan } = await (await user.request(`/api/projects/${project.id}/plan`)).json();
+    expect(plan.levels).toHaveLength(2);
+    // Every part's code passes the same check as code an assistant writes, and brings in nothing from outside.
+    const parts = spec.design.parts as { partId: string; code?: string }[];
+    expect(parts).toHaveLength(31);
+    for (const part of parts) if (part.code) expect(codeProblems(part.code), part.partId).toEqual([]);
+    expect(JSON.stringify(spec)).not.toMatch(/data:image|https?:/);
+    expect((await user.request(`/api/projects/${project.id}/tour`, { json: {} })).status).toBe(200);
   });
 
   it('imports an old v1 spec, and refuses a file that is not a spec', async () => {
@@ -326,10 +365,8 @@ describe('the requirement becomes a plan', () => {
     const saved = await user.request(`/api/projects/${project.id}/pictures/upload`, { json: { dataUrl: jpeg, label: 'Photo · Living', source: 'photo' } });
     expect(saved.status).toBe(200);
     expect((await user.request(`/api/projects/${project.id}/pictures/upload`, { json: { dataUrl: jpeg, label: 'Mine' } })).status).toBe(200);
-    const { pictures } = await (await user.request(`/api/projects/${project.id}/marketing`)).json();
-    expect(pictures).toEqual(
-      expect.arrayContaining([expect.objectContaining({ source: 'photo', label: 'Photo · Living' }), expect.objectContaining({ source: 'upload', label: 'Mine' })]),
-    );
+    const { earlier } = await (await user.request(`/api/projects/${project.id}/files`)).json();
+    expect(earlier.map((e: { label: string }) => e.label).sort()).toEqual(['Mine', 'Photo · Living']);
     // Nothing but a photo or an upload may be claimed.
     expect((await user.request(`/api/projects/${project.id}/pictures/upload`, { json: { dataUrl: jpeg, label: 'x', source: 'ai' } })).status).toBe(400);
   });
@@ -780,16 +817,12 @@ describe('range requests on files', () => {
   });
 });
 
-describe('F-144 F-148 F-149 marketing, hand edits and sharing', () => {
-  const FAKE_MEDIA: any = {
-    video: async () => new Uint8Array([0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70]),
-    ad: async (_html: string, opts: unknown) => {
-      FAKE_MEDIA.lastAd = opts;
-      return new Uint8Array([0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70]);
-    },
-    photos: async (_html: string, requests: { label: string }[]) => requests.map((request) => ({ label: request.label, jpeg: new Uint8Array([1]) })),
-    pdf: async () => new TextEncoder().encode('%PDF-fake'),
-    png: async () => new Uint8Array([1]),
+describe('F-148 F-149 selling details, films, exports, hand edits and sharing', () => {
+  const media: MediaEngine = {
+    photos: async () => [],
+    pathTraced: async () => new Uint8Array(),
+    // Each film's words are in it, so two different films are two files.
+    film: async (_html, { script, aspect }) => ({ film: new Uint8Array([0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70, ...new TextEncoder().encode(`${script.title}${aspect}`)]), seconds: 20, sound: true }),
   };
   let mediaApp: ReturnType<typeof createApp>;
   let cookie: string;
@@ -803,7 +836,7 @@ describe('F-144 F-148 F-149 marketing, hand edits and sharing', () => {
   };
 
   beforeAll(async () => {
-    mediaApp = createApp({ db, llm: new StubModel(), llmConfigured: true, artifacts, signingKey: 'k'.repeat(32), tourBundle: async () => '/* tour */', media: FAKE_MEDIA, log: () => undefined });
+    mediaApp = createApp({ db, llm: new StubModel(), llmConfigured: true, artifacts, signingKey: 'k'.repeat(32), tourBundle: async () => '/* tour */', media, log: () => undefined });
     cookie = await signUp(`owner-${Date.now()}@example.com`);
     other = await signUp(`other-${Date.now()}@example.com`);
     const created = await (await mediaApp.request('/api/projects', json({ title: 'House', region: 'in' }))).json();
@@ -812,12 +845,11 @@ describe('F-144 F-148 F-149 marketing, hand edits and sharing', () => {
     await mediaApp.request(`/api/projects/${projectId}/plan`, get());
   });
 
-  it('saves marketing details, and they come back', async () => {
+  it('saves the selling details, and they come back', async () => {
     const put = await mediaApp.request(`/api/projects/${projectId}/marketing`, json({ headline: 'A home', price: '', language: 'hi', highlights: ['Bright'] }, 'PUT'));
     expect(put.status).toBe(200);
-    const { copy, available } = await (await mediaApp.request(`/api/projects/${projectId}/marketing`, get())).json();
+    const { copy } = await (await mediaApp.request(`/api/projects/${projectId}/marketing`, get())).json();
     expect(copy).toEqual({ headline: 'A home', language: 'hi', highlights: ['Bright'] });
-    expect(available).toBe(true);
   });
 
   it('refuses a logo that is not really an image', async () => {
@@ -839,43 +871,32 @@ describe('F-144 F-148 F-149 marketing, hand edits and sharing', () => {
     throw new Error('The job did not finish.');
   };
 
-  it('makes a flyer and a video, and lists them with working links', async () => {
-    expect((await finish(await mediaApp.request(`/api/projects/${projectId}/marketing`, json({ format: 'flyer' })))).status).toBe('succeeded');
-    expect((await finish(await mediaApp.request(`/api/projects/${projectId}/video`, json({ aspect: '9:16' })))).status).toBe('succeeded');
-    const { outputs } = await (await mediaApp.request(`/api/projects/${projectId}/marketing`, get())).json();
-    expect(outputs.map((output: any) => output.format).sort()).toEqual(['9:16', 'flyer']);
-    const video = outputs.find((output: any) => output.kind === 'video');
-    const file = await mediaApp.request(video.url.slice(video.url.indexOf('/artifacts/')));
-    expect(file.headers.get('content-type')).toBe('video/mp4');
-  });
+  it('F-277: makes films from the words asked for, and keeps every one of them', async () => {
+    const film = async (ask: string) => finish(await mediaApp.request(`/api/projects/${projectId}/film`, json({ ask })));
+    const tour = await film('a calm tour');
+    expect(tour.status).toBe('succeeded');
+    expect((await film('a tall advert for Reels')).status).toBe('succeeded');
+    const { films, ready } = await (await mediaApp.request(`/api/projects/${projectId}/film`, get())).json();
+    expect(ready).toBe(true);
+    expect(films).toHaveLength(2);
+    for (const made of films) {
+      const file = await mediaApp.request(made.url.slice(made.url.indexOf('/artifacts/')));
+      expect(file.headers.get('content-type')).toBe('video/mp4');
+    }
+    const { earlier } = await (await mediaApp.request(`/api/projects/${projectId}/files`, get())).json();
+    expect(earlier).toHaveLength(2);
+  }, 60_000);
 
-  it('remaking the same file does not list it twice', async () => {
-    await finish(await mediaApp.request(`/api/projects/${projectId}/marketing`, json({ format: 'flyer' })));
-    const { outputs } = await (await mediaApp.request(`/api/projects/${projectId}/marketing`, get())).json();
-    expect(outputs.filter((output: any) => output.format === 'flyer')).toHaveLength(1);
-  });
-
-  it('makes a video advert with the facts of the plan and a call to action for the advertiser', async () => {
-    await mediaApp.request(`/api/projects/${projectId}/marketing`, json({ headline: 'A bright home', audience: 'builder', businessName: 'Acme Homes', phone: '+91 90000 00000' }, 'PUT'));
-    expect((await finish(await mediaApp.request(`/api/projects/${projectId}/video`, json({ aspect: '1:1', templateId: 'ad-15' })))).status).toBe('succeeded');
-    const ad = FAKE_MEDIA.lastAd;
-    expect(ad).toMatchObject({ aspect: '1:1', headline: 'A bright home', closing: { brand: 'Acme Homes', callToAction: 'Book a site visit', lines: ['+91 90000 00000'] } });
-    expect(ad.shots[0]).toMatchObject({ kind: 'title', shot: { kind: 'orbit' } });
-    expect(ad.facts).toContain('1 Bedroom');
-    const { outputs } = await (await mediaApp.request(`/api/projects/${projectId}/marketing`, get())).json();
-    expect(outputs.map((output: any) => output.format)).toContain('ad-15 1:1');
-    // Wording that contradicts the plan is refused before anything is recorded.
-    await mediaApp.request(`/api/projects/${projectId}/marketing`, json({ headline: 'A grand 4 BHK villa' }, 'PUT'));
-    expect((await mediaApp.request(`/api/projects/${projectId}/video`, json({ aspect: '1:1', templateId: 'ad-15' }))).status).toBe(400);
-    await mediaApp.request(`/api/projects/${projectId}/marketing`, json({}, 'PUT'));
-  });
-
-  it('says what is missing when the server has no Chrome', async () => {
-    const noChrome = createApp({ db, llm: model, llmConfigured: true, artifacts, signingKey: 'k'.repeat(32), tourBundle: async () => '', media: null, log: () => undefined });
-    const { job } = await (await noChrome.request(`/api/projects/${projectId}/video`, json({ aspect: '16:9' }))).json();
-    expect(job).toMatchObject({ status: 'failed', error: { retryable: false } });
-    expect(job.error.message).toMatch(/Chrome/);
-  });
+  it('F-276: an export is kept, and is told apart from the design as it is now', async () => {
+    const files = async () => (await (await mediaApp.request(`/api/projects/${projectId}/files`, get())).json()).files;
+    expect((await files()).drawing).toBeUndefined();
+    const first = await finish(await mediaApp.request(`/api/projects/${projectId}/export`, json({ type: 'drawing' })));
+    expect(first.status).toBe('succeeded');
+    const kept = (await files()).drawing;
+    expect(kept).toMatchObject({ current: true, at: expect.any(String) });
+    const pdf = await mediaApp.request(kept.url.slice(kept.url.indexOf('/artifacts/')));
+    expect(pdf.headers.get('content-type')).toBe('application/pdf');
+  }, 120_000);
 
   it('applies a hand edit, refuses a bad one with the reason, and undoes', async () => {
     const before = await (await mediaApp.request(`/api/projects/${projectId}/editor`, get())).json();
@@ -1064,7 +1085,7 @@ describe('F-144 F-148 F-149 marketing, hand edits and sharing', () => {
     expect((await mediaApp.request('/api/shared/not-a-real-token')).status).toBe(404);
   });
 
-  it('F-191: a buyer link opens the walkthrough with the Marketing words, apart from the review link, and can be withdrawn', async () => {
+  it('F-191: a buyer link opens the walkthrough with the saved words, apart from the review link, and can be withdrawn', async () => {
     await mediaApp.request(`/api/projects/${projectId}/marketing`, json({ headline: 'Lakeview One', location: 'Baner, Pune', price: '62 lakh', contactName: 'Asha', phone: '+91 98765 43210' }, 'PUT'));
     const before = await (await mediaApp.request(`/api/projects/${projectId}/buyer-link`, get())).json();
     expect(before.share).toBeNull();

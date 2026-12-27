@@ -211,6 +211,7 @@ export function createStreets(base: Base & Record<string, unknown>) {
   /** One mesh for each material, from everything made. */
   function joiner() {
     const planted = new Map<string, { kind: string; height: number; y: number; at: XZ[] }>();
+    const lamps: { at: THREE.Vector3; head: [number, number, number] }[] = [];
     const buckets = new Map<string, { material: THREE.Material; parts: THREE.BufferGeometry[] }>();
     const ids = new Map<THREE.Material, number>();
     const world = new THREE.Matrix4();
@@ -242,6 +243,9 @@ export function createStreets(base: Base & Record<string, unknown>) {
             const key = `${tree.kind}|${tree.height}|${y}`;
             planted.set(key, { ...tree, y, at: [...(planted.get(key)?.at ?? []), [p.x, p.z]] });
           }
+          // F-281: a lamp's light on the ground stays where the lamp stood.
+          const head = object.userData.lampHead as [number, number, number] | undefined;
+          if (head) lamps.push({ at: new THREE.Vector3().setFromMatrixPosition(object.matrixWorld), head });
           const one = object as THREE.Mesh;
           if (!one.isMesh || !one.visible) return;
           let m = Array.isArray(one.material) ? one.material[0] : one.material;
@@ -266,6 +270,12 @@ export function createStreets(base: Base & Record<string, unknown>) {
           // Walls stop a walker by their outlines, which the walkthrough already has.
           Object.assign(made.userData, { laid: true, walkable: true, floats: true });
           group.add(made);
+        }
+        for (const { at, head } of lamps) {
+          const lamp = new THREE.Object3D();
+          lamp.position.copy(at);
+          lamp.userData.lampHead = head;
+          group.add(lamp);
         }
         // Trees stay repeated copies of one tree: their crowns get their leaves tree by tree.
         for (const { kind, height, y, at } of planted.values()) {

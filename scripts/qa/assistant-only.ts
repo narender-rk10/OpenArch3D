@@ -44,7 +44,6 @@ const PLAYS: [RegExp, () => ChatReply[]][] = [
   [/pipes and ac/i, () => [call('design_services', { systems: ['electrical', 'plumbing'], extras: ['hvac'], rulesOnly: true })]],
   [/wiring/i, () => [call('design_services', { systems: ['electrical'], rulesOnly: true })]],
   [/1\.25/, () => [call('selling_details', { headline: 'A bright home', price: 'INR 1.25 Cr', businessName: 'Sample Homes', accent: '#0f766e' })]],
-  [/square post/i, () => [call('create_marketing', { format: 'social-square' })]],
   [/contingency/i, () => [call('engineering_report', { kind: 'cost', options: { contingency: 0.12 } })]],
 ];
 let queue: ChatReply[] = [];
@@ -69,14 +68,13 @@ const app = createApp({
   tourBundle: async () => 'void 0;',
   media: { png: async () => PNG, pdf: async () => PNG, photos: async () => [], video: async () => PNG, ad: async () => PNG } as never,
   // Set up but never run: the steps show what they do before anything is made.
-  photoreal: {} as never,
   webDir: join('apps', 'studio', 'dist', 'web'),
   log: () => undefined,
 });
 const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' });
 const { page, close } = await launch({ downloadDir: join(data, 'dl') });
 
-const STEPS = ['map', 'brief', 'plan', 'electrical', 'plumbing', 'mechanical', 'services-3d', 'film', 'cost', 'codes', 'marketing', 'exports'];
+const STEPS = ['map', 'brief', 'plan', 'electrical', 'plumbing', 'mechanical', 'services-3d', 'film', 'cost', 'codes', 'exports'];
 const panel = () => page.eval(`document.querySelector('.panel').innerText`) as Promise<string>;
 const say = async (words: string) => {
   await page.eval(`(() => { const t = document.querySelector('.chat-form textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ${JSON.stringify(words)}); t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
@@ -134,11 +132,7 @@ try {
   check('one system shows only its own colours, in the same view', waterKeys > 0 && waterKeys < allKeys && ((await page.eval(`window.svcCanvas === document.querySelector('.svc-page .me-3d-host canvas')`)) as boolean), { allKeys, waterKeys });
   await page.shot(join(shots, '04-services-3d-plumbing.png'));
 
-  await open('marketing');
   check('a price said in the chat is kept', await say('our price is INR 1.25 Cr, we are Sample Homes'));
-  check('and shows on the open page', await page.waitFor(`document.querySelector('.selling')?.innerText.includes('INR 1.25 Cr')`, 10000), await panel());
-  check('an advert is asked for', await say('make a square post'));
-  check('and appears by itself', await page.waitFor(`document.querySelectorAll('.output').length === 1`, 20000), await panel());
   await open('cost');
   check('a report setting is said in the chat', await say('make the contingency 12%'));
   check('and the open report shows it', await page.waitFor(`document.querySelector('.eng-settings')?.textContent.includes('12')`, 10000));

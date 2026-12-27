@@ -62,7 +62,7 @@ export const RIBBON: RibbonTab[] = [
   {
     key: 'model',
     label: 'Model',
-    steps: ['brief', 'plan', 'furniture', 'design', 'scene'],
+    steps: ['brief', 'plan', 'furniture', 'paint', 'design', 'scene'],
     groups: [
       {
         caption: 'Start',
@@ -75,6 +75,7 @@ export const RIBBON: RibbonTab[] = [
         tools: [
           { label: 'Plan & edit', title: 'The building in 3D and on the plan: look at it, change it by hand, and read its checks and areas', icon: 'plan', to: 'plan', needs: 'building' },
           { label: 'Furniture', title: 'Place, move, turn and resize furniture, or upload a GLB model', icon: 'sofa', to: 'furniture', needs: 'building' },
+          { label: 'Paint', title: 'Paint walls, floors, ceilings and doors with any colour, or cover them with wood, tile, stone or brick', icon: 'paint', to: 'paint', needs: 'building' },
         ],
       },
       {
@@ -140,7 +141,7 @@ export const RIBBON: RibbonTab[] = [
   {
     key: 'views',
     label: '3D Views',
-    steps: ['3d', 'tour', 'services-walk', 'film', 'marketing'],
+    steps: ['3d', 'tour', 'services-walk', 'film'],
     groups: [
       {
         caption: 'See it',
@@ -148,7 +149,7 @@ export const RIBBON: RibbonTab[] = [
           { label: '3D model', title: 'The model, to orbit round', icon: 'cube', to: '3d' },
           { label: 'Walkthrough', title: 'Walk, drive or fly through it', icon: 'walk', to: 'tour' },
           { label: 'Services walk', title: 'Walk among the pipes, cables and ducts, one service at a time, and the networks under the streets', icon: 'pipes', to: 'services-walk', needs: ['building', 'area'] },
-          { label: 'Walkthrough film', title: 'A realistic film through the rooms, made in Blender', icon: 'film', to: 'film', needs: 'building' },
+          { label: 'Walkthrough film', title: 'A tour or an advert with titles and music, from your words', icon: 'film', to: 'film', needs: ['building', 'area'] },
         ],
       },
       {
@@ -168,7 +169,6 @@ export const RIBBON: RibbonTab[] = [
           { label: 'New tab', title: 'The walkthrough on its own page', icon: 'external', command: 'tour-newtab' },
         ],
       },
-      { caption: 'Present', tools: [{ label: 'Video & marketing', title: 'Words, pictures and a film for buyers', icon: 'film', to: 'marketing' }] },
     ],
   },
   {
@@ -247,6 +247,7 @@ const svg = (body: ReactNode) => (
 const ICONS = {
   brief: svg(<><path d="M7 3h7l4 4v14H7z" /><path d="M14 3v4h4M10 12h5M10 16h5" /></>),
   plan: svg(<><rect x="3.5" y="3.5" width="17" height="17" /><path d="M3.5 12h9v8.5M12.5 3.5v5M16 12h4.5" /></>),
+  paint: svg(<path d="M5 4h12v5H5zM17 6h3v6h-8v3M10.5 15h3v6h-3z" />),
   sofa: svg(<><path d="M5 11V7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4" /><path d="M3 11h3v4h12v-4h3v7H3zM5 18v2M19 18v2" /></>),
   design: svg(<><path d="M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2s-1-1.5-1-2.5 1-1.5 2.5-1.5H18a3 3 0 0 0 3-3c0-4.5-4-9-9-9z" /><circle cx="7.5" cy="11" r="1" /><circle cx="10.5" cy="7" r="1" /><circle cx="15" cy="7.5" r="1" /></>),
   code: svg(<><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16" /></>),

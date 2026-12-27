@@ -28,6 +28,7 @@ let mcp: Client;
 let specId: string | null;
 let details: Record<string, unknown>;
 let reports: Record<string, Record<string, unknown>>;
+let layout: () => unknown;
 const run = (llm: ChatLlm, message: string, images: string[] = []) =>
   runAgent({
     llm,
@@ -47,13 +48,14 @@ beforeEach(async () => {
   specId = null;
   details = {};
   reports = {};
+  layout = () => ({ reason: 'Watch the living room', rooms: [{ roomId: 'living', camera: true, why: 'the way in' }] });
   const server = createMcpServer({
     specs: new FileSpecStore(dir),
     artifacts: new ArtifactStore(join(dir, 'artifacts'), 'http://localhost:9', 'key'),
     jobs: new JobQueue(),
     signingKey: 'key',
     tourBundle: async () => 'void 0;',
-    llmFor: () => ({ complete: async () => JSON.stringify(PROGRAM) }),
+    llmFor: () => ({ complete: async ({ system }: { system: string }) => JSON.stringify(system.includes('building services designer') ? layout() : PROGRAM) }),
     log: () => undefined,
   });
   mcp = new Client({ name: 'f233', version: '1' });
@@ -102,5 +104,22 @@ describe('F-233 report settings from the chat', () => {
     const unknown = await run(script(call('engineering_report', { kind: 'codes', options: { colour: 'red' } })), 'x');
     expect([wrong.tools[0]!.ok, unknown.tools[0]!.ok]).toEqual([false, false]);
     expect(reports['codes']).toEqual({ override: { ceiling: 2.9 } });
+  });
+
+  it('F-271: keeps a layout the AI chose beside the settings, and drops it when asked', async () => {
+    await run(script(call('parse_brief', { brief: 'a home' }), call('compile_plan')), 'design a home');
+    reports['lowvoltage'] = { retentionDays: 10 };
+    const chat = script(call('engineering_report', { kind: 'lowvoltage', design: true, brief: 'a camera in the living room' }));
+    await run(chat, 'a camera in the living room');
+    expect(reports['lowvoltage']).toEqual({ retentionDays: 10, layout: { reason: 'Watch the living room', rooms: [{ roomId: 'living', camera: true, why: 'the way in' }] } });
+    expect(chat.heard.at(-1)).toContain('Watch the living room');
+    // The AI fails: what was chosen before stays, and the chat is told.
+    layout = () => 'nothing useful';
+    const failed = script(call('engineering_report', { kind: 'lowvoltage', design: true }));
+    await run(failed, 'again');
+    expect(failed.heard.at(-1)).toContain('the layout is as it was');
+    expect(reports['lowvoltage']).toHaveProperty('layout.reason', 'Watch the living room');
+    await run(script(call('engineering_report', { kind: 'lowvoltage', options: { layout: null } })), 'usual rules');
+    expect(reports['lowvoltage']).toEqual({ retentionDays: 10 });
   });
 });

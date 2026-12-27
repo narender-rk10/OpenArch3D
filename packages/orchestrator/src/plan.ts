@@ -43,7 +43,7 @@ export interface Plan {
 }
 
 /** The most design tasks of each kind, so no brief can ask for an unbounded number of model calls. */
-export const LIMITS = { interiors: 12, buildings: 50, sites: 8, perTaskCalls: 3, roomCalls: 4, rooms: 14, /** F-261: buildings of an area whose rooms the AI designs, and rooms in all. */ inside: 3, areaRooms: 18 } as const;
+export const LIMITS = { interiors: 12, buildings: 50, sites: 8, perTaskCalls: 3, roomCalls: 7, rooms: 14, /** F-261: buildings of an area whose rooms the AI designs, and rooms in all. */ inside: 3, areaRooms: 18 } as const;
 /** The rooms a visitor looks at first, for when not all of them can be designed. */
 const FIRST: readonly RoomType[] = ['living', 'lobby', 'reception', 'kitchen', 'bedroom', 'dining', 'office', 'bathroom'];
 
@@ -108,7 +108,7 @@ export function planStart(route: Route, opts: { pictures: number; styleKey?: str
 
 /**
  * Every task, once the structure is known: interiors by room type, an exterior per building, the site
- * round it, and the marketing words. In an area, its largest plots get a building designed in full.
+ * and round it. In an area, its largest plots get a building designed in full.
  */
 export function planDesign(route: Route, project: ProjectSpec, start: Plan, opts: { styleKey?: string } = {}): Plan {
   const tasks = [...start.tasks];
@@ -220,7 +220,6 @@ export function planDesign(route: Route, project: ProjectSpec, start: Plan, opts
   if (area && area.roads.length && (route.outputs.includes('utilities') || (isAreaScope(route.scope) && systems.length))) {
     design('utilities', 'utilities', `Utilities of ${area.name}: water, sewers, drains, power, lights, telecom and waste`, { kind: 'utilities' }, ['structure'], [area.roads.length, area.parcels.map((x) => x.parcelId)]);
   }
-  if (route.outputs.includes('marketing')) design('copy', 'copy', 'Marketing words from the facts', { kind: 'none' }, ['structure', 'bible'], [route.title, project.buildings.length]);
   return { route, tasks };
 }
 

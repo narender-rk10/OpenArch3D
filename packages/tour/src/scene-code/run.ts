@@ -230,7 +230,19 @@ export function runSceneCode(build: SceneBuild, seed: number): SceneRun {
   const [x0, x1] = box.isEmpty() ? [-50, 50] : [Math.min(box.min.x, spawn.x) - pad, Math.max(box.max.x, spawn.x) + pad];
   const [y0, y1] = box.isEmpty() ? [-50, 50] : [Math.min(-box.max.z, spawn.y) - pad, Math.max(-box.min.z, spawn.y) + pad];
 
-  const update = typeof answer.update === 'function' ? (answer.update as (dt: number, t: number) => void) : null;
+  const own = typeof answer.update === 'function' ? (answer.update as (dt: number, t: number) => void) : null;
+  // F-286: the kit's rides, fountains and boats move by themselves, whether or not the code has an update.
+  const ticks: ((t: number) => void)[] = [];
+  root.traverse((object) => {
+    if (typeof object.userData.tick === 'function') ticks.push(object.userData.tick as (t: number) => void);
+  });
+  const update =
+    own || ticks.length > 0
+      ? (dt: number, t: number) => {
+          for (const tick of ticks) tick(t);
+          own?.(dt, t);
+        }
+      : null;
   return {
     root,
     update,

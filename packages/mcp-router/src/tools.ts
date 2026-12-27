@@ -5,9 +5,10 @@ import { addFurniture, buildBuilding, buildDistrictScene, drawView, standardView
 import { specToIfc } from '@openarch3d/compiler-ifc';
 import { buildClientDeck, buildDrawingSet, buildSpecBook, costSummary, drawingSetPaper, PRICING_TABLES } from '@openarch3d/compiler-pdf';
 import { buildCadFiles } from '@openarch3d/compiler-cad';
-import { buildVideoManifest, copyProblems, cropPlanSvg, isAdTemplate, planAd, VIDEO_TEMPLATES, type MarketingCopy, type MediaEngine, type VideoAspect, type VideoSegment } from '@openarch3d/media';
-import { failedVerdict, judgePreview, PRESET_GPU_SECONDS, type PhotorealRunner, type RenderCamera, type RenderClient, type Verdict } from '@openarch3d/render-client';
-import { BLENDER_FILM, makeFilm } from './photoreal.js';
+import type { MediaEngine } from '@openarch3d/media';
+import { failedVerdict, judgePreview, PRESET_GPU_SECONDS, type RenderCamera, type RenderClient, type Verdict } from '@openarch3d/render-client';
+import { FILM_PREFIX, makeFilm } from './film.js';
+import { areaSubject, homeSubject, type Mood } from './film-plan.js';
 import { buildFromRectangles, solveDistrict, solveLayout } from '@openarch3d/solver';
 import {
   applyOps,
@@ -15,9 +16,10 @@ import {
   canonicalJson,
   diffSpec,
   newId,
+  onOwnPlot,
   RoomTypeSchema,
   SlugSchema,
-  SpecError,
+  shortTitle, SpecError,
   SPEC_VERSION,
   validateBuilding,
   validateSpec,
@@ -50,6 +52,7 @@ import { applyDesign, stitchSceneParts } from '@openarch3d/orchestrator';
 import { gatherObjects } from './objects.js';
 import { arrangeFurniture, codedRooms, storeysOf, withPlaced, type FurnitureAsk } from './placed.js';
 import { loadScanPack } from '@openarch3d/assets/scans';
+import { paintByName, type PaintAsk } from './paint.js';
 import { buildAreaTour, buildTourSite } from '@openarch3d/tour/site';
 import { standaloneHtml } from '@openarch3d/tour/standalone';
 import { lintPlan as lintLayouts, type LintResult } from '@openarch3d/validate';
@@ -60,19 +63,20 @@ import { withCountryFacts, type FactsLookup, type ServiceRulesLookup } from './c
 import { realPiecesIn, withStreets } from '@openarch3d/tour/scene-code';
 import { canWriteStreets, streetArea } from '@openarch3d/tour/street';
 import { dressedHome, realFiles } from './dressed.js';
-import { adLevels, adText, drawingBounds, makePictures, marketingFacts, renderMarketing, videoText, withDefaultFurniture, type StoredPicture } from './marketing.js';
-import { canMakeImages } from './llm.js';
+import { cropPlanSvg, drawingBounds, withDefaultFurniture } from './furnishing.js';
 import { metrics } from './metrics.js';
 import { KEEP_VERSIONS, recordOf, type ArtifactStore, type JobQueue, type SpecRecord, type SpecStore, type StoredProject } from './store.js';
 import { compareProjects, type VersionComparison } from './versions.js';
 import { sceneTourFile, writeScene } from './scene.js';
 import { addBuilding, carryDesign, type AddBuildingInput } from './add-building.js';
-import { planProject, startBuild, type BuildInput, startStreets, STREETS } from './orchestrate.js';
+import { planProject, startBuild, startCheck, type BuildInput, startStreets, STREETS } from './orchestrate.js';
 import { designServices, editServices, reportOf } from './services.js';
 import { designUtilities, editUtilities, utilitiesReport } from './utilities.js';
 import { computeServices, ServiceEditSchema, servicesDxf, servicesIfcRuns, servicesSheets, servicesTables, UtilityEditSchema } from '@openarch3d/services';
 import { OUTPUTS, SCOPES } from '@openarch3d/orchestrator';
-import { analyse, isKind, KINDS, parseOptions } from '@openarch3d/engineering';
+import { analyse, hasLayout, isKind, KINDS, LAYOUT_KINDS, parseOptions } from '@openarch3d/engineering';
+import { arrangeOutdoors, editOutdoors, withOutdoors, type OutdoorEdit } from './outdoor.js';
+import { chooseLayout } from './report-layout.js';
 
 export interface ToolContext {
   orgId: string;
@@ -86,13 +90,11 @@ export interface ToolContext {
   tourBundle: () => Promise<string>;
   /** For reading public map data (F-172). Tests pass their own. */
   fetch?: typeof globalThis.fetch;
-  /** Headless Chrome for videos and marketing. Absent where Chrome is not installed. */
+  /** Headless Chrome for pictures of the walkthrough. Absent where Chrome is not installed. */
   media?: MediaEngine | null | undefined;
   /** A photo-real renderer. Absent until one is set up. */
   render?: RenderClient | null | undefined;
-  /** Pictures the user kept for adverts, for a plan. */
-  pictures?: ((orgId: string, specId: string) => Promise<StoredPicture[]>) | undefined;
-  /** Told about each finished video or marketing file, so an app can keep a list of them. */
+  /** Told about each finished film, export and picture, so an app can keep a list of them. */
   onOutput?: ((output: OutputRecord) => Promise<void>) | undefined;
   now: () => Date;
   log: (fields: Record<string, unknown>) => void;
@@ -102,14 +104,12 @@ export interface ToolContext {
   serviceRules?: ServiceRulesLookup | undefined;
   /** F-222: the project's country, when the caller knows it. */
   regionId?: string | undefined;
-  /** F-224: Blender on this machine, for the walkthrough film. Absent until it is set up. */
-  photoreal?: PhotorealRunner | null | undefined;
 }
 
 export interface OutputRecord {
   orgId: string;
   specId: string;
-  kind: 'video' | 'marketing' | 'picture';
+  kind: 'video' | 'marketing' | 'picture' | 'file';
   format: string;
   relative: string;
 }
@@ -578,40 +578,6 @@ async function planOptions(input: z.infer<typeof SpecRef> & { count: number; pic
   return { specId: current.spec.specId, options, ...(input.pick !== undefined ? { picked: input.pick } : {}) };
 }
 
-/**
- * F-198: what an infographic shows beyond the plan: real places round the building from the imported map,
- * with their straight-line distance, and the layouts of the same rooms that were compared.
- */
-async function infographicExtras(ctx: ToolContext, spec: BuildingSpec): Promise<{ places?: { name: string; metres: number }[]; options?: { label: string; svg: string; areaM2: number; chosen: boolean }[] }> {
-  const project = (await ctx.specs.getProject(ctx.orgId, spec.specId))?.spec;
-  const labels = project?.district?.context?.labels ?? [];
-  const origin = spec.building?.origin ?? [0, 0];
-  const walls = spec.levels[0]?.walls.flatMap((w) => [w.start, w.end]) ?? [];
-  const centre = walls.length ? [origin[0] + (Math.min(...walls.map((p) => p[0])) + Math.max(...walls.map((p) => p[0]))) / 2, origin[1] + (Math.min(...walls.map((p) => p[1])) + Math.max(...walls.map((p) => p[1]))) / 2] : origin;
-  const seen = new Set<string>();
-  const places = labels
-    .map((l) => ({ name: l.text.slice(0, 40), metres: Math.hypot(l.at[0] - centre[0]!, l.at[1] - centre[1]!) }))
-    .filter((p) => p.metres > 30 && !seen.has(p.name) && seen.add(p.name))
-    .sort((a, b) => a.metres - b.metres)
-    .slice(0, 5);
-  let options: { label: string; svg: string; areaM2: number; chosen: boolean }[] = [];
-  if (spec.levels.length === 1) {
-    const blank: BuildingSpec = { ...spec, levels: spec.levels.map((level) => ({ ...level, walls: [], rooms: [], openings: [], balconies: [] })) };
-    const key = (s: BuildingSpec) => canonicalJson(s.levels.map((level) => level.walls.map((w) => [w.start, w.end])));
-    const now = key(spec);
-    const found = new Map<string, { svg: string; areaM2: number; chosen: boolean }>();
-    for (let seed = 1; seed <= 8 && found.size < 3; seed++) {
-      const solved = solveLayout(blank, { seed });
-      if (solved.score === Infinity || found.has(key(solved.spec))) continue;
-      const layout = compilePlan(solved.spec)[0]!;
-      found.set(key(solved.spec), { svg: renderLevelSVG(layout, { paperSize: 'A3', scale: 100, theme: 'presentation' }).replace(/<svg\b[^>]*>/, (tag) => tag.replace(/\s(width|height)="[^"]*"/g, '')), areaM2: areaSchedule(layout).total, chosen: key(solved.spec) === now });
-    }
-    const list = [...found.values()].sort((a, b) => Number(b.chosen) - Number(a.chosen));
-    options = list.length > 1 ? list.map((o, i) => ({ ...o, label: OPTION_LABELS[i]! })) : [];
-  }
-  return { ...(places.length ? { places } : {}), ...(options.length ? { options } : {}) };
-}
-
 // The tool registry
 
 interface ToolDefinition {
@@ -621,31 +587,6 @@ interface ToolDefinition {
   run(input: any, ctx: ToolContext): Promise<unknown>;
 }
 
-/** Words for adverts. Each is what the user or model chose to say, and every one is optional. */
-const CopySchema = z.object({
-  headline: z.string().max(120).optional().describe('A short headline. Do not invent claims the plan does not support.'),
-  tagline: z.string().max(200).optional(),
-  description: z.string().max(800).optional(),
-  highlights: z.array(z.string().max(120)).max(6).optional().describe('Short selling points, each true of this plan.'),
-  price: z.string().max(60).optional().describe('Only a price the user gave. Never invent one.'),
-  contactName: z.string().max(100).optional().describe('Only details the user gave.'),
-  phone: z.string().max(40).optional().describe('Only details the user gave.'),
-  email: z.string().max(120).optional().describe('Only details the user gave.'),
-  website: z.string().max(120).optional().describe('Only details the user gave.'),
-  registrationNo: z.string().max(80).optional().describe('A registration such as a RERA number. Only one the user gave.'),
-  callToAction: z.string().max(60).optional().describe('What the viewer should do next, such as "Book a site visit". Adverts suggest one for the audience if empty.'),
-  language: z.enum(['en', 'hi', 'mr']).optional().describe('en English, hi Hindi, mr Marathi. Write the text fields in this language too.'),
-  accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-  logoDataUrl: z.string().max(2_800_000).optional(),
-  audience: z.enum(['builder', 'architect', 'homeowner']).optional(),
-  style: z.enum(['modern', 'warm', 'luxury', 'minimal']).optional(),
-  businessName: z.string().max(100).optional(),
-  location: z.string().max(100).optional(),
-  targetBuyer: z.string().max(200).optional(),
-  goal: z.string().max(200).optional(),
-});
-
-const NO_CHROME = 'Videos and marketing files need Google Chrome on the server, and it was not found.';
 
 /**
  * Which build of the code made a file. A file made by other code may differ, so it is not reused:
@@ -665,7 +606,7 @@ async function tourFile(ctx: ToolContext, current: SpecRecord, mode: 'free' | 'g
   return ctx.artifacts.made(ctx.orgId, current.spec.specId, 'tour.html', key, () => tourPage(ctx, current, mode, listing));
 }
 
-/** F-190: the welcome screen's words, from what was saved in the Marketing tab. Nothing saved, none. */
+/** F-190: the welcome screen's words, from what the person told the assistant. Nothing saved, none. */
 const ListingFields = {
   headline: z.string().optional(),
   tagline: z.string().optional(),
@@ -693,7 +634,42 @@ async function mediaInput(ctx: ToolContext, input: z.infer<typeof SpecRef>) {
   return { current, layouts, tourHtml: ctx.artifacts.read(ctx.orgId, tour.relative)!.toString('utf8') };
 }
 
+/**
+ * F-288: the walkthrough of a whole project: a building with everything round it, or an area with no
+ * building to start in. A place on the plan is found in it less `shift`, the first building's own origin.
+ */
+export async function projectWalk(ctx: ToolContext, specId: string): Promise<{ html: string; layouts: Layout2D[] | null; shift: [number, number] }> {
+  const stored = await storedOf(ctx, specId);
+  if (!stored) throw new SpecError('SPEC_INVALID', `No project "${specId}".`);
+  const first = stored.spec.buildings[0];
+  if (!first || (stored.spec.district && !first.levels.some((l) => l.walls.length > 0))) {
+    if (!stored.spec.district) throw new SpecError('SPEC_INCOMPLETE', 'There is nothing built to look at yet.');
+    const tour = await areaTourFile(ctx, stored);
+    return { html: ctx.artifacts.read(ctx.orgId, tour.relative)!.toString('utf8'), layouts: null, shift: [0, 0] };
+  }
+  const { layouts, tourHtml } = await mediaInput(ctx, { specId });
+  return { html: tourHtml, layouts, shift: stored.spec.district ? [first.origin?.[0] ?? 0, first.origin?.[1] ?? 0] : [0, 0] };
+}
+
 const LONG_LINK_SECONDS = 7 * 24 * 3600;
+
+/** F-276: raised when an export looks different for the same design, so kept files are made again. */
+const EXPORT_LOOK = 1;
+export const EXPORT_TYPES = ['drawing', 'deck', 'spec', 'ifc', 'dwg', 'dxf'] as const;
+export type ExportType = (typeof EXPORT_TYPES)[number];
+
+/** F-276: names an export by the design it was made from, so the same design never has to be exported twice. */
+export const exportKey = (spec: BuildingSpec, type: ExportType, pricingTableId = ''): string =>
+  createHash('sha256').update(canonicalJson({ look: EXPORT_LOOK, type, pricing: type === 'deck' ? pricingTableId : '', spec })).digest('hex');
+/** Whether a kept file was made from this design. */
+export const isExportOf = (relative: string, key: string): boolean => relative.includes(`/v-${key.slice(0, 20)}-`);
+
+/** F-276: an export, made once for each design and kept with the project. */
+async function keptExport(ctx: ToolContext, spec: BuildingSpec, type: ExportType, name: string, make: () => Promise<string | Uint8Array> | string | Uint8Array, pricingTableId?: string) {
+  const file = await ctx.artifacts.made(ctx.orgId, spec.specId, name, exportKey(spec, type, pricingTableId), make, LONG_LINK_SECONDS);
+  if (!file.reused) await ctx.onOutput?.({ orgId: ctx.orgId, specId: spec.specId, kind: 'file', format: type, relative: file.relative });
+  return file;
+}
 
 /** F-270: at most this many rooms are photographed for the Design page. */
 const DESIGN_ROOMS = 16;
@@ -774,11 +750,16 @@ type Dressing = NonNullable<NonNullable<ProjectSpec['design']>['dressing']>;
 
 /** F-258: a room as a visitor sees it, inside its real walls and daylight, for the AI to judge its own work by. */
 export async function roomPicture(ctx: ToolContext, project: ProjectSpec, buildingId: string, roomId: string, code: string, seed: number): Promise<string | null> {
-  if (!ctx.media) return null;
+  return (await roomPictures(ctx, project, buildingId, roomId, code, seed, [roomId]))[0] ?? null;
+}
+
+/** F-287: both sides of a room: the view across it, and back from the other side, so that nothing behind the camera goes unseen. */
+export async function roomPictures(ctx: ToolContext, project: ProjectSpec, buildingId: string, roomId: string, code: string, seed: number, shots = [roomId, `back:${roomId}`]): Promise<string[]> {
+  if (!ctx.media) return [];
   const current: SpecRecord = { spec: buildingSpec(project, buildingId), furniture: {} };
   const html = await tourPage(ctx, current, 'free', undefined, { prompt: roomId, code, seed, animated: false, rich: true, rooms: [roomId] });
-  const [photo] = await ctx.media.photos(html, [{ label: roomId, shot: roomId }], { width: 960, height: 600 });
-  return photo ? `data:image/jpeg;base64,${Buffer.from(photo.jpeg).toString('base64')}` : null;
+  const photos = await ctx.media.photos(html, shots.map((shot) => ({ label: shot, shot })), { width: 960, height: 600 });
+  return photos.map((photo) => `data:image/jpeg;base64,${Buffer.from(photo.jpeg).toString('base64')}`);
 }
 
 /** A tour page, furnished wherever no one has chosen furniture yet. */
@@ -810,7 +791,7 @@ async function tourPage(ctx: ToolContext, current: SpecRecord, mode: 'free' | 'g
   // F-174: round the walker, detail squares load as they come near.
   const split = around ? splitDetail(around, project ? tileFor(project) : DETAIL_TILE) : undefined;
   const surroundings = split?.coarse;
-  const siteGlb = surroundings ? (await exportGLB(surroundings, { draco: false, embedTextures: 'auto' })).bytes : undefined;
+  const siteGlb = surroundings ? await withOutdoors((await exportGLB(surroundings, { draco: false, embedTextures: 'auto' })).bytes, others!.spec, ctx) : undefined;
   const detail = split ? await detailGlbs(split, true) : [];
   return standaloneHtml({
     title: titleOf(current.spec),
@@ -877,7 +858,7 @@ async function areaTourPage(ctx: ToolContext, stored: StoredProject, listing?: T
     return standaloneHtml({
       title: stored.spec.district!.name,
       bundleJs: await ctx.tourBundle(),
-      glb: (await exportGLB(split.coarse, { draco: false, embedTextures: 'auto' })).bytes,
+      glb: await withOutdoors((await exportGLB(split.coarse, { draco: false, embedTextures: 'auto' })).bytes, stored.spec, ctx),
       data: {
         ...data,
         materials: whole.materials,
@@ -1118,6 +1099,7 @@ function districtContext(project: ProjectSpec): string {
     ...d.roads.map((r) => `road ${r.roadId} "${r.name ?? r.roadId}": ${r.width} m wide, ${r.lanes ?? 2} lanes, ${len(r.centerline)} m long`),
     ...d.rails.map((r) => `rail ${r.railId} "${r.name ?? r.railId}": ${r.kind}, ${r.tracks} tracks 4 m apart, ${r.level ?? 'ground'}, ${len(r.centerline)} m long`),
     ...d.parcels.map((p) => `plot ${p.parcelId} "${p.name ?? p.parcelId}" (${p.zone}) corners ${JSON.stringify(p.polygon)}`),
+    ...(d.items ?? []).map((i) => `placed "${i.name}" at ${JSON.stringify(i.at)}`),
     ...(d.objects ?? []).map((o) => {
       const def = (project.catalog ?? []).find((c) => c.defId === o.defId);
       const b = def ? recipeBounds(def.recipe) : null;
@@ -1142,7 +1124,7 @@ const slugOf = (text: string) =>
 /** A district's model, made once for each version of its project: a real city is thousands of buildings. */
 function districtModel(artifacts: ArtifactStore, orgId: string, project: ProjectSpec, plan: NonNullable<ReturnType<typeof compileDistrict>>) {
   const key = createHash('sha256').update(canonicalJson({ build: BUILD_ID, project })).digest('hex');
-  return artifacts.made(orgId, project.specId, 'district.glb', key, async () => (await exportGLB(buildDistrictScene(plan, project.specId, project.catalog), { draco: false, embedTextures: 'auto' })).bytes);
+  return artifacts.made(orgId, project.specId, 'district.glb', key, async () => withOutdoors((await exportGLB(buildDistrictScene(plan, project.specId, project.catalog), { draco: false, embedTextures: 'auto' })).bytes, project, { orgId, artifacts }));
 }
 
 /**
@@ -1155,7 +1137,7 @@ export async function projectModel(artifacts: ArtifactStore, orgId: string, stor
   // F-174: a coarse model that loads at once, and squares of detail a viewer loads near the camera.
   let split: SplitScene | undefined;
   const made = () => (split ??= splitDetail(assembleScene(stored.spec, (b) => otherBuilding(stored, b)).scene, tileFor(stored.spec)));
-  const model = await artifacts.made(orgId, specId, 'project.glb', key, async () => (await exportGLB(made().coarse, { draco: false, embedTextures: 'auto' })).bytes);
+  const model = await artifacts.made(orgId, specId, 'project.glb', key, async () => withOutdoors((await exportGLB(made().coarse, { draco: false, embedTextures: 'auto' })).bytes, stored.spec, { orgId, artifacts }));
   const manifest = await artifacts.made(orgId, specId, 'project-tiles.json', key, async () => {
     const tiles: DetailFile[] = [];
     for (const tile of made().tiles) {
@@ -1238,6 +1220,15 @@ export async function patchArea(specs: SpecStore, orgId: string, specId: string,
   return { project, notes };
 }
 
+/** F-272: place, move, turn, size, copy or remove a piece outdoors, by hand on the map. */
+export async function changeOutdoors(ctx: { specs: SpecStore; artifacts: ArtifactStore; orgId: string }, specId: string, edit: OutdoorEdit): Promise<{ itemId?: string; notes: string[] }> {
+  const stored = await ctx.specs.getProject(ctx.orgId, specId);
+  if (!stored) throw new SpecError('SPEC_INVALID', 'This project has no plan yet.');
+  const { project, ...told } = await editOutdoors(stored.spec, edit, ctx);
+  await ctx.specs.putProject(ctx.orgId, { spec: project, furniture: stored.furniture });
+  return told;
+}
+
 /** The outer area's master plan and numbers for the Map tab. Its 3D is the whole-project model, on the 3D tab. */
 export function districtView(project: ProjectSpec) {
   const plan = compileDistrict(project);
@@ -1259,6 +1250,7 @@ export function districtView(project: ProjectSpec) {
       ...(p.buildingId ? { building: buildings.get(p.buildingId) ?? p.buildingId } : {}),
     })),
     objects: plan.objects.map((o) => ({ name: o.name, placeId: o.placeId, elevation: Math.round(o.elevation * 100) / 100 })),
+    items: (plan.items ?? []).map((i) => ({ name: i.name, itemId: i.itemId })),
   };
 }
 
@@ -1452,7 +1444,7 @@ async function makeObject(
   };
 }
 
-/** F-090: the final list, plus create_marketing (F-144), edit_district (F-155) and make_object (F-170). Do not add a tool without a design doc. */
+/** F-090: the final list, plus edit_district (F-155) and make_object (F-170). Do not add a tool without a design doc. */
 export const TOOLS: Record<string, ToolDefinition> = {
   parse_brief: {
     description: 'Turn a natural-language brief into a BuildingSpec draft, with the assumptions made and any open question. Returns no geometry yet.',
@@ -1553,10 +1545,16 @@ export const TOOLS: Record<string, ToolDefinition> = {
       if (!lintPlan(layouts, current.spec).passed) throw new SpecError('LINT_FAIL', 'Fix the plan\'s lint errors before exporting.', { hint: 'Call fix_plan.' });
       const specId = current.spec.specId;
       // F-204: the wiring, plumbing and other systems go in as pipe, cable and duct segments.
+      const make = () => {
       const services = current.spec.services ? servicesIfcRuns(computeServices(current.spec.services, layouts)) : undefined;
-      const { text, counts } = specToIfc(current.spec, layouts, { title: titleOf(current.spec), timestamp: ctx.now().toISOString().slice(0, 19), ...(services ? { services } : {}) });
-      const name = current.spec.building ? `model-${current.spec.building.buildingId}.ifc` : 'model.ifc';
-      return { specId, ifcUrl: ctx.artifacts.put(ctx.orgId, specId, name, text).url, counts };
+      return specToIfc(current.spec, layouts, { title: titleOf(current.spec), timestamp: ctx.now().toISOString().slice(0, 19), ...(services ? { services } : {}) });
+      };
+      let made: ReturnType<typeof make> | undefined;
+      const model = () => (made ??= make());
+      const name = current.spec.building ? `model-${current.spec.building.buildingId}` : 'model';
+      const file = await keptExport(ctx, current.spec, 'ifc', `${name}.ifc`, () => model().text);
+      const about = await ctx.artifacts.made(ctx.orgId, specId, `${name}.json`, exportKey(current.spec, 'ifc'), () => JSON.stringify(model().counts));
+      return { specId, ifcUrl: file.url, counts: JSON.parse(ctx.artifacts.read(ctx.orgId, about.relative)!.toString('utf8')) as ReturnType<typeof make>['counts'] };
     },
   },
   build_3d: {
@@ -1585,13 +1583,30 @@ export const TOOLS: Record<string, ToolDefinition> = {
     },
   },
   arrange_furniture: {
-    description: 'Add, move, remove or list single pieces of furniture (sofa, piano, the user\'s uploaded models). list gives each room\'s pieces and all names.',
-    input: SpecRef.extend({ action: z.enum(['list', 'add', 'move', 'remove']), item: z.string().max(200).optional(), room: z.string().max(200).optional().describe('Where it is, or goes for add'), toRoom: z.string().max(200).optional(), middle: z.boolean().optional().describe('Not against a wall') }),
-    output: z.object({ done: z.string(), notes: z.array(z.string()), rooms: z.array(z.object({ room: z.string(), pieces: z.array(z.string()) })), catalogue: z.array(z.string()).optional() }),
+    description: 'Add, move, remove or list single pieces of furniture (sofa, piano, the user\'s uploaded models), or of outdoor things in a township (trees, hydrants, models): outside is then the road or plot, by name. list gives each room\'s pieces and all names.',
+    input: SpecRef.extend({ action: z.enum(['list', 'add', 'move', 'remove']), item: z.string().max(200).optional(), room: z.string().max(200).optional().describe('Where it is, or goes for add'), toRoom: z.string().max(200).optional(), middle: z.boolean().optional().describe('Not against a wall'), outside: z.string().max(200).optional(), count: z.number().int().min(1).max(100).optional().describe('Outdoors') }),
+    output: z.object({ done: z.string(), notes: z.array(z.string()), rooms: z.array(z.object({ room: z.string(), pieces: z.array(z.string()) })), catalogue: z.array(z.string()).optional(), outdoors: z.array(z.string()).optional() }),
     async run(input, ctx) {
+      const area = await ctx.specs.getProject(ctx.orgId, input.specId as string);
+      if (area?.spec.district && (input.outside || !area.spec.buildings.some((b) => b.levels.some((l) => l.walls.length > 0)))) {
+        const { project: next, ...told } = await arrangeOutdoors(area.spec, { action: input.action as 'list', item: input.item, by: input.outside, count: input.count }, ctx);
+        if (next) await ctx.specs.putProject(ctx.orgId, { spec: next, furniture: area.furniture });
+        return { ...told, rooms: [] };
+      }
       const current = await ensureSolved(ctx, await record(ctx, input));
       const project = (await ctx.specs.getProject(ctx.orgId, current.spec.specId))?.spec;
       const { spec, ...told } = await arrangeFurniture(current, input as FurnitureAsk, { orgId: ctx.orgId, artifacts: ctx.artifacts, coded: codedRooms(project?.design?.dressing) });
+      if (spec) await ctx.specs.put(ctx.orgId, { spec, furniture: current.furniture });
+      return told;
+    },
+  },
+  paint: {
+    description: 'Paint or cover walls, floor, ceiling or doors of a room (every room if none named), or the outside walls. finish: #rrggbb, a surface id (tile, wood, marble, brick), or none. Without finish it lists the surfaces.',
+    input: SpecRef.extend({ surface: z.enum(['walls', 'floor', 'ceiling', 'doors', 'outside']), room: z.string().max(200).optional(), finish: z.string().max(80).optional() }),
+    output: z.object({ done: z.string(), surfaces: z.array(z.string()).optional() }),
+    async run(input, ctx) {
+      const current = await ensureSolved(ctx, await record(ctx, input));
+      const { spec, ...told } = paintByName(current.spec, input as unknown as PaintAsk);
       if (spec) await ctx.specs.put(ctx.orgId, { spec, furniture: current.furniture });
       return told;
     },
@@ -1618,6 +1633,7 @@ export const TOOLS: Record<string, ToolDefinition> = {
       if (!pricing) throw new SpecError('SPEC_INVALID', `No pricing table "${input.pricingTableId}".`, { hint: `Use one of: ${Object.keys(PRICING_TABLES).join(', ')}.` });
       const type = input.type as 'drawing' | 'deck' | 'spec';
       const job = ctx.jobs.enqueue(ctx.orgId, 'export', meta(ctx, spec), async () => {
+        const make = async () => {
         const started = performance.now();
         const bytes =
           type === 'drawing'
@@ -1628,8 +1644,9 @@ export const TOOLS: Record<string, ToolDefinition> = {
                 // F-230: elevations and sections, drawn from the 3D model.
                 views: (() => {
                   const built = buildBuilding(spec, layouts);
-                  return standardViews(built).map((request) => drawView(built, request));
+                  return standardViews(built).map((request) => drawView(built, request, { colours: true }));
                 })(),
+                design: spec,
                 // F-204: the wiring, plumbing and other systems, a sheet each per level.
                 ...(spec.services
                   ? (() => {
@@ -1643,7 +1660,9 @@ export const TOOLS: Record<string, ToolDefinition> = {
               ? await buildClientDeck(spec, layouts, { title, date, pricing })
               : await buildSpecBook(spec, layouts, { title, date });
         metrics.observe('spec_compile_seconds', { phase: 'pdf' }, (performance.now() - started) / 1000);
-        return ctx.artifacts.put(ctx.orgId, spec.specId, `${type}.pdf`, bytes);
+        return bytes;
+        };
+        return keptExport(ctx, spec, type, `${type}.pdf`, make, input.pricingTableId);
       });
       // The drawing set answers in the same call when it can, as F-097 asks.
       if (type === 'drawing') await ctx.jobs.settle(job.jobId, 5000);
@@ -1666,6 +1685,7 @@ export const TOOLS: Record<string, ToolDefinition> = {
       const layouts = compilePlan(spec);
       const lint = lintPlan(layouts, spec);
       if (!lint.passed) throw new SpecError('LINT_FAIL', 'Fix the plan\'s lint errors before exporting.', { hint: 'Call fix_plan.' });
+      const make = () => {
       const started = performance.now();
       const built = buildBuilding(spec, layouts);
       const calc = spec.services ? computeServices(spec.services, layouts) : null;
@@ -1677,13 +1697,14 @@ export const TOOLS: Record<string, ToolDefinition> = {
         ...(calc ? { services: Object.fromEntries(layouts.map((l) => [l.level.levelId, servicesDxf(calc, l.level.levelId)])) } : {}),
       });
       metrics.observe('spec_compile_seconds', { phase: 'cad' }, (performance.now() - started) / 1000);
-      return {
-        specId: spec.specId,
-        dwgUrl: ctx.artifacts.put(ctx.orgId, spec.specId, 'drawings.dwg', files.dwg).url,
-        dxfUrl: ctx.artifacts.put(ctx.orgId, spec.specId, 'drawings.dxf', files.dxf).url,
-        counts: files.counts,
-        warnings: files.warnings.slice(0, 20),
+      return files;
       };
+      let made: ReturnType<typeof make> | undefined;
+      const files = () => (made ??= make());
+      const dwg = await keptExport(ctx, spec, 'dwg', 'drawings.dwg', () => files().dwg);
+      const dxf = await keptExport(ctx, spec, 'dxf', 'drawings.dxf', () => files().dxf);
+      const about = await ctx.artifacts.made(ctx.orgId, spec.specId, 'drawings.json', exportKey(spec, 'dwg'), () => JSON.stringify({ counts: files().counts, warnings: files().warnings.slice(0, 20) }));
+      return { specId: spec.specId, dwgUrl: dwg.url, dxfUrl: dxf.url, ...(JSON.parse(ctx.artifacts.read(ctx.orgId, about.relative)!.toString('utf8')) as Pick<ReturnType<typeof make>, 'counts' | 'warnings'>) };
     },
   },
   create_tour: {
@@ -1759,151 +1780,50 @@ export const TOOLS: Record<string, ToolDefinition> = {
     },
   },
   make_film: {
-    description: 'Realistic walkthrough film through every room, made in Blender and dressed by AI. A job for get_render.',
-    input: SpecRef.extend({ quality: z.enum(['preview', 'final']).default('preview') }),
+    description: "A film of the design with titles and music, from the user's own words: a tour, or an advert of short shots. Homes, buildings and townships. A job for get_render.",
+    input: SpecRef.extend({ ask: z.string().max(2000).default('').describe('What the user wants, in their words: tour or advert, length, mood, light, shape, what to show or say.'), ...ListingFields }),
     output: z.object({ job: JobSchema }),
     async run(input, ctx) {
-      const runner = ctx.photoreal;
-      const current = await ensureSolved(ctx, await record(ctx, input));
-      const { spec } = current;
-      if (!runner) {
-        return { job: ctx.jobs.failed(ctx.orgId, 'render', meta(ctx, spec), { code: 'RENDER_FAILED', message: 'Blender is not set up on this server. Install Blender and set OPENARCH3D_BLENDER_PATH to blender.exe, then restart.', retryable: false }) };
-      }
-      const layouts = compilePlan(current.spec);
-      if (!lintPlan(layouts, spec).passed) throw new SpecError('LINT_FAIL', "Fix the plan's lint errors first.", { hint: 'Call fix_plan.' });
-      const glb = await exportGLB(scene(withDefaultFurniture(current)), { draco: false, embedTextures: 'auto' });
-      const model = ctx.artifacts.put(ctx.orgId, spec.specId, 'photoreal-source.glb', await withPlaced(glb.bytes, spec, ctx));
-      const source = ctx.artifacts.localPath(ctx.orgId, model.relative)!;
-      const quality = input.quality as 'preview' | 'final';
-      const job = ctx.jobs.enqueue(ctx.orgId, 'render', { ...meta(ctx, spec), provider: 'blender', preset: quality }, async (report) => {
+      const film = ctx.media?.film;
+      const stored = input.specId && !input.buildingId ? await storedOf(ctx, input.specId) : undefined;
+      const area = stored && stored.spec.buildings.length === 0 ? stored : undefined;
+      if (area && !area.spec.district) throw new SpecError('SPEC_INVALID', 'Only a home, a building or a township can be filmed so far.');
+      const current = area ? undefined : await ensureSolved(ctx, await record(ctx, input));
+      const layouts = current ? compilePlan(current.spec) : [];
+      if (current && !lintPlan(layouts, current.spec).passed) throw new SpecError('LINT_FAIL', "Fix the plan's lint errors first.", { hint: 'Call fix_plan.' });
+      const specId = current?.spec.specId ?? area!.spec.specId;
+      const about = meta(ctx, current?.spec);
+      if (!film) return { job: ctx.jobs.failed(ctx.orgId, 'render', about, { code: 'RENDER_FAILED', message: 'Films need Google Chrome on the server. Install it, or set CHROME_PATH, and restart.', retryable: false }) };
+      const listing = listingOf(input, '');
+      const facts = Object.fromEntries(Object.entries(listing ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string' && e[1] !== ''));
+      const render = current?.spec.render ?? area?.spec.render;
+      const page = (mood: Mood) =>
+        current
+          ? tourPage(ctx, { ...current, spec: { ...current.spec, render: { ...current.spec.render, mood } } }, 'free')
+          : areaTourPage(ctx, { ...area!, spec: { ...area!.spec, render: { ...area!.spec.render, mood } } });
+      const job = ctx.jobs.enqueue(ctx.orgId, 'render', { ...about, provider: 'walkthrough' }, async (report) => {
         const made = await makeFilm(
-          runner,
+          film,
           ctx.llm,
-          { source, layouts, mood: spec.render?.mood ?? 'sunny', ...(spec.render?.sunIntensity !== undefined ? { sunIntensity: spec.render.sunIntensity } : {}) },
-          { preset: quality, rounds: 2 },
-          (share) => report(share),
+          { subject: current ? homeSubject(layouts) : areaSubject(area!.spec), mood: render?.mood ?? 'sunny', page },
+          { ask: input.ask as string, title: current ? shortTitle(current.spec.metadata.brief, titleOf(current.spec)) : area!.spec.district!.name, facts },
+          report,
         );
-        const film = made.film ? ctx.artifacts.put(ctx.orgId, spec.specId, 'walkthrough-film.mp4', made.film, LONG_LINK_SECONDS) : undefined;
-        if (film) await ctx.onOutput?.({ orgId: ctx.orgId, specId: spec.specId, kind: 'video', format: BLENDER_FILM, relative: film.relative });
-        metrics.count('render_jobs_total', { provider: 'blender', status: 'succeeded' });
-        return { ...(film ? { filmUrl: film.url } : {}), device: made.device, log: made.log, quality, mood: spec.render?.mood ?? 'sunny' };
+        const kept = ctx.artifacts.put(ctx.orgId, specId, 'walkthrough-film.mp4', made.film, LONG_LINK_SECONDS);
+        await ctx.onOutput?.({ orgId: ctx.orgId, specId, kind: 'video', format: `${FILM_PREFIX}${made.plan.title}`, relative: kept.relative });
+        metrics.count('render_jobs_total', { provider: 'walkthrough', status: 'succeeded' });
+        return { filmUrl: kept.url, seconds: made.seconds, log: made.log, plan: made.plan };
       });
       return { job };
     },
   },
   get_render: {
-    description: 'Read a job from export_pdf, make_film, create_marketing, queue_render, compose_video, run_plan or redo_part.',
+    description: 'Read a job from export_pdf, make_film, queue_render, run_plan, redo_part or check_project.',
     input: z.object({ jobId: z.string() }),
     output: z.object({ job: JobSchema }),
     async run(input, ctx) {
       const job = await ctx.jobs.find(ctx.orgId, input.jobId);
       if (!job) throw new SpecError('SPEC_INVALID', `No job "${input.jobId}".`, { hint: 'Use the jobId a tool returned.' });
-      return { job };
-    },
-  },
-  compose_video: {
-    description: 'An MP4 of the real-time 3D model: a captioned walkthrough, or an advert (ad-15, ad-30). Returns a job.',
-    input: SpecRef.merge(CopySchema).extend({
-      templateId: z.enum(Object.keys(VIDEO_TEMPLATES) as [string, ...string[]]).default('walkthrough').describe('highlights: 15 s.'),
-      aspect: z.enum(['9:16', '16:9', '1:1']).default('16:9').describe('16:9 for YouTube and websites, 9:16 for Reels and Stories, 1:1 for feeds.'),
-      durationS: z.number().positive().max(300).optional().describe('Roughly how long, in seconds.'),
-    }),
-    output: z.object({ job: JobSchema }),
-    async run(input, ctx) {
-      const media = ctx.media;
-      if (!media) return { job: ctx.jobs.failed(ctx.orgId, 'video', meta(ctx, (await record(ctx, input)).spec), { code: 'RENDER_FAILED', message: NO_CHROME, retryable: false }) };
-      const current = await ensureSolved(ctx, await record(ctx, input));
-      const layouts = compilePlan(current.spec);
-      if (!lintPlan(layouts, current.spec).passed) throw new SpecError('LINT_FAIL', 'Fix the plan\'s lint errors first.', { hint: 'Call fix_plan.' });
-      const specId = current.spec.specId;
-      const aspect = input.aspect as VideoAspect;
-      const template = VIDEO_TEMPLATES[input.templateId as keyof typeof VIDEO_TEMPLATES] as { durationS?: number };
-      const durationS = (input.durationS as number | undefined) ?? template.durationS;
-      const ad = isAdTemplate(input.templateId);
-      const copy = input as MarketingCopy;
-      // An advert prints the plan's numbers, so wording that contradicts them is refused before any recording.
-      const facts = ad ? marketingFacts(current.spec, layouts, titleOf(current.spec)) : undefined;
-      const problems = facts ? copyProblems(copy, facts) : [];
-      if (problems.length > 0) throw new SpecError('SPEC_INVALID', problems.join(' '), { hint: 'Correct the wording in the Marketing tab, so the advert matches the plan.' });
-      const job = ctx.jobs.enqueue(ctx.orgId, 'video', meta(ctx, current.spec), async (report) => {
-        const html = await tourPage(ctx, current, ad ? 'free' : 'guided');
-        let segments: VideoSegment[] = [];
-        const onSegments = (found: VideoSegment[]) => {
-          segments = found;
-        };
-        let bytes: Uint8Array;
-        try {
-          if (facts) {
-            const plan = planAd(adLevels(layouts), durationS ?? 15);
-            bytes = await media.ad(html, { aspect, shots: plan.shots, closingSeconds: plan.closingSeconds, ...adText(copy, facts, titleOf(current.spec)), onSegments }, report);
-          } else {
-            bytes = await media.video(
-              html,
-              {
-                aspect,
-                ...(durationS ? { walkSeconds: Math.max(5, durationS - 6.5) } : {}),
-                ...videoText(copy, titleOf(current.spec)),
-                onSegments,
-              },
-              report,
-            );
-          }
-        } catch (error) {
-          metrics.count('render_jobs_total', { provider: 'chrome', status: 'failed' });
-          throw error;
-        }
-        metrics.count('render_jobs_total', { provider: 'chrome', status: 'succeeded' });
-        const name = `${input.templateId}-${aspect.replace(':', 'x')}`;
-        const stored = ctx.artifacts.put(ctx.orgId, specId, `${name}.mp4`, bytes, LONG_LINK_SECONDS);
-        const manifest = ctx.artifacts.put(ctx.orgId, specId, `${name}.manifest.json`, canonicalJson(buildVideoManifest(segments, current.spec, input.templateId, aspect)), LONG_LINK_SECONDS);
-        await ctx.onOutput?.({ orgId: ctx.orgId, specId, kind: 'video', format: ad ? `${input.templateId} ${aspect}` : aspect, relative: stored.relative });
-        return { ...stored, videoUrl: stored.url, manifestUrl: manifest.url };
-      });
-      return { job };
-    },
-  },
-  create_marketing: {
-    description: 'Make advertising material from the plan: "flyer" (one A4 page), "brochure" (several A4 pages), "social-square" (1080 x 1080 image), "social-story" (1080 x 1920 image) or "infographic" (1080 x 1350: plan, room sizes, features, nearby places). Areas and room counts come from the plan. Returns a job.',
-    input: SpecRef.merge(CopySchema).extend({ format: z.enum(['flyer', 'brochure', 'social-square', 'social-story', 'infographic']) }),
-    output: z.object({ job: JobSchema }),
-    async run(input, ctx) {
-      const media = ctx.media;
-      if (!media) return { job: ctx.jobs.failed(ctx.orgId, 'export', meta(ctx, (await record(ctx, input)).spec), { code: 'EXPORT_FAILED', message: NO_CHROME, retryable: false }) };
-      const { current, layouts, tourHtml } = await mediaInput(ctx, input);
-      const specId = current.spec.specId;
-      const job = ctx.jobs.enqueue(ctx.orgId, 'export', meta(ctx, current.spec), async () => {
-        const pictures = (await ctx.pictures?.(ctx.orgId, specId)) ?? [];
-        const extra = input.format === 'infographic' ? await infographicExtras(ctx, current.spec) : undefined;
-        const { name, bytes } = await renderMarketing(media, { format: input.format, copy: input as MarketingCopy, spec: current.spec, layouts, title: titleOf(current.spec), tourHtml, pictures, ...(extra ? { extra } : {}) });
-        const stored = ctx.artifacts.put(ctx.orgId, specId, name, bytes, LONG_LINK_SECONDS);
-        await ctx.onOutput?.({ orgId: ctx.orgId, specId, kind: 'marketing', format: input.format, relative: stored.relative });
-        return stored;
-      });
-      return { job };
-    },
-  },
-  create_pictures: {
-    description: 'Make realistic AI pictures of the main rooms from the 3D model, for adverts. Returns a job.',
-    input: SpecRef.extend({ style: CopySchema.shape.style, location: CopySchema.shape.location }),
-    output: z.object({ job: JobSchema }),
-    async run(input, ctx) {
-      const media = ctx.media;
-      const images = ctx.llm;
-      if (!media) return { job: ctx.jobs.failed(ctx.orgId, 'render', meta(ctx, (await record(ctx, input)).spec), { code: 'RENDER_FAILED', message: NO_CHROME, retryable: false }) };
-      if (!canMakeImages(images)) return { job: noProvider(ctx, 'render', (await record(ctx, input)).spec, 'image') };
-      const { current, layouts, tourHtml } = await mediaInput(ctx, input);
-      const specId = current.spec.specId;
-      const job = ctx.jobs.enqueue(ctx.orgId, 'render', meta(ctx, current.spec), async (report) => {
-        const { made, failed } = await makePictures(media, images, { layouts, tourHtml, copy: { style: input.style, location: input.location }, onProgress: report });
-        let last;
-        for (const item of made) {
-          const base = ctx.artifacts.put(ctx.orgId, specId, 'view.jpg', item.source, LONG_LINK_SECONDS);
-          await ctx.onOutput?.({ orgId: ctx.orgId, specId, kind: 'picture', format: `base|${item.label}`, relative: base.relative });
-          last = ctx.artifacts.put(ctx.orgId, specId, item.mime === 'image/png' ? 'picture.png' : 'picture.jpg', item.picture, LONG_LINK_SECONDS);
-          await ctx.onOutput?.({ orgId: ctx.orgId, specId, kind: 'picture', format: `ai|${item.label}`, relative: last.relative });
-        }
-        return { ...last, failed };
-      });
       return { job };
     },
   },
@@ -2072,6 +1992,12 @@ export const TOOLS: Record<string, ToolDefinition> = {
       return startBuild({ brief: '', specId: input.specId, only: { partId: input.partId, instruction: input.instruction } }, ctx) as Promise<{ jobId: string; job: z.infer<typeof JobSchema> }>;
     },
   },
+  check_project: {
+    description: 'The last look at a finished project: pictures of the whole by day and by night, what is wrong in them, and a score. fix: also improve up to three parts, keeping the better version. Returns a job.',
+    input: z.object({ specId: z.string(), fix: z.boolean().default(false) }),
+    output: z.object({ jobId: z.string(), job: JobSchema }),
+    run: (input, ctx) => startCheck(input, ctx) as Promise<{ jobId: string; job: z.infer<typeof JobSchema> }>,
+  },
   plan_options: {
     description: 'Other layouts of the same rooms (A to E) to compare. pick: the seed to keep.',
     input: SpecRef.extend({ count: z.number().int().min(2).max(5).default(3), pick: z.number().int().min(1).optional() }),
@@ -2083,12 +2009,14 @@ export const TOOLS: Record<string, ToolDefinition> = {
     run: (input, ctx) => planOptions(input as z.infer<typeof SpecRef> & { count: number; pick?: number }, ctx),
   },
   engineering_report: {
-    description: 'Preliminary engineering from a plan: cost (bill of quantities), codes, structure, fire, lighting, solar, lowvoltage (data, CCTV, security). Places devices on the plan and counts them. options sets limits, rates or a budget.',
+    description: 'Preliminary engineering from a plan: cost (bill of quantities), codes, structure, fire, lighting, solar, lowvoltage (data, CCTV, security). Places devices on the plan and counts them. options sets limits, rates or a budget. design: the AI chooses what goes in which room (fire, lighting, solar, lowvoltage).',
     input: z.object({
       specId: z.string(),
       buildingId: z.string().optional(),
       kind: z.enum(KINDS),
       options: z.record(z.string(), z.unknown()).optional().describe('Such as { sunHours: 5.5 } or { budget: 5000000 }'),
+      design: z.boolean().optional(),
+      brief: z.string().max(4000).optional().describe('With design: what the user wants'),
       regionId: z.string().optional(),
     }),
     output: z.looseObject({ kind: z.string(), title: z.string() }),
@@ -2110,7 +2038,23 @@ export const TOOLS: Record<string, ToolDefinition> = {
       const table = input.kind === 'cost' && region && !options['table'] ? PRICING_TABLES[region.pricingTableId] : undefined;
       if (table) options = { ...options, table };
       const layouts = compilePlan(current.spec);
-      return analyse(input.kind, current.spec, layouts, options, regionId ?? 'generic') as unknown as Record<string, unknown>;
+      // F-271: the AI chooses, room by room; the report places and checks as before.
+      let designed: Record<string, unknown> = {};
+      if (input.design) {
+        if (!hasLayout(input.kind)) throw new SpecError('SPEC_INVALID', `The ${input.kind} report has no layout to choose.`, { hint: `design is for ${LAYOUT_KINDS.join(', ')}.` });
+        try {
+          const layout = await chooseLayout(ctx.llm, input.kind, current.spec, { brief: input.brief, before: options['layout'], regionId });
+          options = { ...options, layout };
+          designed = { layout };
+        } catch (error) {
+          ctx.log({ event: 'layout.failed', kind: input.kind, reason: error instanceof Error ? error.message : String(error) });
+          designed = { layoutProblem: `The AI did not answer, so ${options['layout'] ? 'the layout is as it was' : 'the usual rules placed everything'}.` };
+        }
+      }
+      // F-283: a home of a township is checked against its own plot, not the whole area.
+      const whole = await ctx.specs.getProject(ctx.orgId, current.spec.specId);
+      const placed = whole ? onOwnPlot(whole.spec, current.spec) : current.spec;
+      return { ...analyse(input.kind, placed, layouts, options, regionId ?? 'generic'), ...designed } as unknown as Record<string, unknown>;
     },
   },
   design_services: {
@@ -2224,7 +2168,7 @@ export const TOOLS: Record<string, ToolDefinition> = {
     },
   },
   update_spec: {
-    description: 'Change a spec with RFC 6902 JSON Patch, validated before saving. Wall paint: /decor/wallColors/<wallId> = {a,b} hex; add /decor first if absent.',
+    description: 'Change a spec with RFC 6902 JSON Patch, validated before saving. To paint, use the paint tool.',
     input: z.object({ specId: z.string(), patch: z.array(PatchOpSchema) }),
     output: z.object({ spec: BuildingSpecSchema, semantic: z.string() }),
     async run(input, ctx) {

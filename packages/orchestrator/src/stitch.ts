@@ -1,6 +1,6 @@
 /**
  * F-196, the stitcher: the designed parts become one project. Choices (finishes, paint, facade colours)
- * are written into the spec, so the plan, the drawings, the 3D, the tour, the video and the marketing
+ * are written into the spec, so the plan, the drawings, the 3D, the tour, the film and the export
  * all show them. Built parts (a garden, a park) are joined into one scene, placed where the plan puts
  * them, and shown round the buildings. @deterministic
  */

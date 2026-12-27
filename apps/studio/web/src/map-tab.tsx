@@ -21,6 +21,7 @@ interface DistrictView {
   rails: { name: string; kind: string; level: string }[];
   parcels: { name: string; zone: string; area: number; floors: number; fsi: number; building?: string }[];
   objects: { name: string; placeId: string; elevation: number }[];
+  items?: { name: string; itemId: string }[];
 }
 interface Entry {
   id: string;
@@ -130,6 +131,7 @@ function MapNumbers({ d }: { d: DistrictView }) {
           </table>
         </div>
       )}
+      {(d.items?.length ?? 0) > 0 && <p className="small">Placed outdoors: {[...new Set(d.items!.map((i) => i.name))].join(', ')}.</p>}
       {d.objects.length > 0 && (
         <ul className="district-objects">
           {d.objects.map((o) => (

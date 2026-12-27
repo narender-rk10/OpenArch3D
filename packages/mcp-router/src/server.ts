@@ -10,7 +10,6 @@ import { z } from 'zod';
 import { loadSigningKey } from './handoff.js';
 import { llmFromEnv, SamplingLlm, type Llm } from './llm.js';
 import type { FactsLookup, ServiceRulesLookup } from './country.js';
-import type { PhotorealRunner } from '@openarch3d/render-client';
 import { createBlenderProvider, createRenderClient, type RenderClient } from '@openarch3d/render-client';
 import { ArtifactStore, FileSpecStore, JobQueue, type SpecStore } from './store.js';
 import { callTool, TOOLS, type OutputRecord, type ToolContext } from './tools.js';
@@ -37,10 +36,6 @@ export interface RouterOptions {
   /** F-228: the country's tables for sizing wiring and plumbing. */
   serviceRules?: ServiceRulesLookup | undefined;
   regionId?: string | undefined;
-  /** F-224: Blender for the walkthrough film. */
-  photoreal?: PhotorealRunner | null | undefined;
-  /** F-233: the project's own pictures, so an advert made from the chat uses them too. */
-  pictures?: ToolContext['pictures'];
 }
 
 /** Logs go to stderr, because stdout carries the protocol in stdio mode. */
@@ -78,8 +73,6 @@ export function createMcpServer(options: RouterOptions): Server {
       countryFacts: options.countryFacts,
       serviceRules: options.serviceRules,
       regionId: options.regionId,
-      photoreal: options.photoreal,
-      pictures: options.pictures,
     };
     const { ok, value } = await callTool(request.params.name, request.params.arguments, ctx);
     return ok

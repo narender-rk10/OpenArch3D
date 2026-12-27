@@ -300,6 +300,21 @@ describe('job queue limits', () => {
     expect(queue.load).toEqual({ running: 0, waiting: 0 });
   });
 
+  it('F-289: a long build keeps no drawing waiting, and nobody holds every place', async () => {
+    const queue = new JobQueue(undefined, undefined, undefined, { maxRunning: 2, maxPerOrg: 1 });
+    const free: (() => void)[] = [];
+    const long = () => new Promise<void>((done) => free.push(done));
+    const mine = Array.from({ length: 3 }, () => queue.enqueue('org-a', 'design', {}, long));
+    const theirs = queue.enqueue('org-b', 'design', {}, long);
+    const drawing = queue.enqueue('org-a', 'export', {}, async () => 1);
+    await queue.settle(drawing.jobId, 1000);
+    expect(drawing.status).toBe('succeeded');
+    expect([...mine, theirs].map((j) => j.status)).toEqual(['running', 'queued', 'queued', 'running']);
+    free[0]!();
+    await wait(5);
+    expect(mine.map((j) => j.status)).toEqual(['succeeded', 'running', 'queued']);
+  });
+
   it('a failing job frees its place', async () => {
     const queue = new JobQueue(undefined, undefined, undefined, { maxRunning: 1 });
     const bad = queue.enqueue('org-a', 'export', {}, async () => Promise.reject(new Error('no')));

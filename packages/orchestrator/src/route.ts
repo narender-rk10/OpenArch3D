@@ -10,9 +10,10 @@ export const SCOPES = ['room', 'flat', 'house', 'building', 'township', 'city'] 
 export const ScopeSchema = z.enum(SCOPES);
 export type Scope = z.infer<typeof ScopeSchema>;
 
-export const OUTPUTS = ['plan', '3d', 'tour', 'video', 'marketing', 'electrical', 'plumbing', 'utilities'] as const;
+/** Projects from before F-277 may also name 'video' and 'marketing'; those are no longer made. */
+export const OUTPUTS = ['plan', '3d', 'tour', 'electrical', 'plumbing', 'utilities'] as const;
 /** What a build makes when nobody says: wiring, plumbing and an area's utilities are sub-projects, made only when asked for. */
-export const DEFAULT_OUTPUTS: readonly Output[] = ['plan', '3d', 'tour', 'video', 'marketing'];
+export const DEFAULT_OUTPUTS: readonly Output[] = ['plan', '3d', 'tour'];
 export const OutputSchema = z.enum(OUTPUTS);
 export type Output = z.infer<typeof OutputSchema>;
 

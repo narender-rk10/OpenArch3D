@@ -226,9 +226,9 @@ try {
     console.log(`       ${fps.toFixed(0)} fps under software rendering`);
 
     const before = s.position;
-    await page.hold('KeyW', 500);
+    const walked = await page.holdUntil('KeyW', `(() => { const [x, y] = window.tour.state().position; return Math.hypot(x - ${before[0]}, y - ${before[1]}) > 0.3; })()`);
     s = await state(page);
-    check('W walks forward', Math.hypot(s.position[0] - before[0], s.position[1] - before[1]) > 0.3, s.position);
+    check('W walks forward', walked, s.position);
     check('F-182 sound starts with the first key', await page.waitFor("window.tour.state().sound === 'playing'", 5000), (await state(page)).sound);
     check('the outdoor sound and steps play', await page.waitFor('window.soundStarts >= 2', 5000), await page.eval('window.soundStarts'));
     const yawBefore = s.yaw;
@@ -252,13 +252,16 @@ try {
     check('rooms become reachable after the delay', await page.waitFor(`window.tour.state().reachable.length > ${reachableBefore.length}`, 60000), (await state(page)).reachable);
 
     const hud = () => page.eval<string>("[...document.querySelectorAll('.tour-hud > *')].filter(e => e.tagName !== 'STYLE').map(e => e.className + ':' + e.style.display).join()");
+    // What the door and the rooms changed is drawn first, a frame later.
+    await page.drawn();
     const hudBefore = await hud();
     await page.tap('KeyT');
     s = await state(page);
     check('T toggles dimensions on', s.dimsVisible === true);
     await sleep(200);
     await page.shot('desktop-dimensions');
-    check('toggling changes no other UI', (await hud()) === hudBefore);
+    const hudAfter = await hud();
+    check('toggling changes no other UI', hudAfter === hudBefore, hudAfter === hudBefore ? undefined : { before: hudBefore, after: hudAfter });
     await page.tap('KeyT');
     check('T toggles dimensions off', (await state(page)).dimsVisible === false);
 

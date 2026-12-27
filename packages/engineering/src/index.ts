@@ -16,6 +16,7 @@ export { cost, CostOptions, DEFAULT_TABLE, ITEMS, PriceTable, ratesFor, type Cos
 export { codes, CodesOptions, RULE_SETS, ruleSetFor, type RuleSet } from './codes.js';
 export { fire, FireOptions } from './fire.js';
 export { lighting, LightingOptions, luxFor, utilisation } from './lighting.js';
+export { checkedLayout, hasLayout, LAYOUT_KINDS, LAYOUTS, planInWords, type LayoutKind } from './layout.js';
 export { lowvoltage, LowVoltageOptions } from './lowvoltage.js';
 export { buildModel, type Model, type LevelInfo } from './model.js';
 export { solar, SolarOptions } from './solar.js';
@@ -40,7 +41,7 @@ export function parseOptions(kind: Kind, options: unknown): Record<string, unkno
 
 /** F-233: the names of the settings a person may change. What the studio fills in itself is left out. @deterministic */
 export function settingKeys(kind: Kind): string[] {
-  return Object.keys(OPTIONS[kind].shape).filter((key) => !['table', 'base', 'named'].includes(key));
+  return Object.keys(OPTIONS[kind].shape).filter((key) => !['table', 'base', 'named', 'layout'].includes(key));
 }
 
 /** One report for a plan. `layouts` are the compiled levels of the building. @deterministic */

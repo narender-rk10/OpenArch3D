@@ -1,15 +1,42 @@
-# Postgres, for a server that needs it. LiteLLM is started by the studio itself (scripts/litellm.ts).
+# F-278: the studio and its database.
+#   docker compose up -d        builds the first time, then open http://localhost:3200
+#   docker compose down         stops it; everything made is kept
+# Nothing has to be set. Add an AI provider's key on the studio's Settings page.
+# "docker compose down -v" deletes the volumes, and with them every project.
 services:
+  studio:
+    build: .
+    image: openarch3d-studio
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      # This computer only. Set STUDIO_BIND=0.0.0.0, and OPENARCH3D_PUBLIC_URL to its address, to open it to others.
+      - "${STUDIO_BIND:-127.0.0.1}:3200:3200"
+    environment:
+      OPENARCH3D_DATABASE_URL: postgres://studio:${POSTGRES_PASSWORD:-studio}@postgres:5432/studio
+      OPENARCH3D_PUBLIC_URL: ${OPENARCH3D_PUBLIC_URL:-http://localhost:3200}
+    volumes:
+      # Drawings, films, pictures and the AI keys (encrypted).
+      - studio-data:/data
+
   postgres:
     image: postgres:17
-    ports:
-      - "127.0.0.1:5432:5432"
+    restart: unless-stopped
+    # Reached only by the studio: no port is open on this computer.
     environment:
       POSTGRES_DB: studio
       POSTGRES_USER: studio
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-studio}
     volumes:
       - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studio -d studio"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
 
 volumes:
+  studio-data:
   postgres-data:

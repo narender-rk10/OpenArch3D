@@ -403,7 +403,12 @@ form .me-field {
 .fp .button {
   min-height: 40px;
 }
-.me-side .fp-list {
+.me-side .fp-list,
+.area-side .fp-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
   gap: 6px;
@@ -558,4 +563,225 @@ form .me-field {
   width: 40px;
   padding: 0;
   flex: none;
+}
+/* F-274: the Paint tool. */
+.pp-modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(58px, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--sunken);
+}
+.pp-modes button {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 11px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s;
+}
+.pp-modes button:hover {
+  color: var(--ink);
+}
+.pp-modes button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+.pp-modes svg {
+  width: 20px;
+  height: 20px;
+}
+.pp-modes small {
+  font-size: 11px;
+  line-height: 1.15;
+  text-align: center;
+}
+.pp-now {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pp-now span {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.pp-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.pp-groups button {
+  min-height: 40px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.pp-groups button:hover {
+  color: var(--ink);
+}
+.pp-groups button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.pp-surface {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+.pp-surface span {
+  aspect-ratio: 1;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.1);
+}
+.pp-surface small {
+  font-size: 12px;
+  line-height: 1.2;
+}
+.pp-surface:hover {
+  background: var(--sunken);
+}
+.pp-surface[aria-pressed='true'] {
+  border-color: var(--accent);
+}
+.pp-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pp-dot {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.pp-dot[aria-pressed='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.pp-title {
+  margin: 8px 0 0;
+  font-size: 14px;
+}
+.cp {
+  display: grid;
+  gap: 10px;
+}
+.cp-square {
+  position: relative;
+  height: 150px;
+  border-radius: 12px;
+  background-image: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent);
+  cursor: crosshair;
+  touch-action: none;
+}
+.cp-square span {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.45);
+  pointer-events: none;
+}
+.cp-hue {
+  width: 100%;
+  height: 40px;
+  margin: -8px 0;
+  background: none;
+  appearance: none;
+  cursor: pointer;
+}
+.cp-hue::-webkit-slider-runnable-track {
+  height: 14px;
+  border-radius: 999px;
+  background: linear-gradient(to right, red, #ff0, lime, cyan, blue, #f0f, red);
+}
+.cp-hue::-moz-range-track {
+  height: 14px;
+  border-radius: 999px;
+  background: linear-gradient(to right, red, #ff0, lime, cyan, blue, #f0f, red);
+}
+.cp-hue::-webkit-slider-thumb {
+  width: 22px;
+  height: 22px;
+  margin-top: -4px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.45);
+  appearance: none;
+}
+.cp-hue::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.45);
+}
+.cp-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1.7fr;
+  gap: 6px;
+}
+.cp-fields label {
+  display: grid;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+.cp-fields input {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 4px;
+  text-align: center;
+  appearance: textfield;
+}
+.cp-fields input::-webkit-inner-spin-button {
+  display: none;
+}
+/* Seven tools in the room that is left beside the lists. */
+@media (min-width: 900px) and (max-width: 1700px) {
+  .me-tools {
+    gap: 2px;
+  }
+  .me-tool {
+    gap: 5px;
+    padding: 0 8px;
+    font-size: 13px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pp-modes button {
+    transition: none;
+  }
 }

@@ -23,7 +23,10 @@ export async function uploadModel(file: File): Promise<CatalogueItem> {
  * F-269: every piece there is to place. Drag one onto the model or the plan, or click it and then click where it goes;
  * chosen from the keyboard it is put in the room that is picked.
  */
-export function FurniturePanel({ placing, uploads, coded, onHold, onPut, onUpload, onClose }: {
+export function FurniturePanel({ title = 'Furniture', outdoors = false, placing, uploads, coded, onHold, onPut, onUpload, onClose }: {
+  title?: string;
+  /** F-272: for the ground outside: garden things first, and nothing that hangs on a wall or a ceiling. */
+  outdoors?: boolean;
   placing: CatalogueItem | null;
   /** Goes up when a model has been uploaded, so the list looks again. */
   uploads: number;
@@ -43,17 +46,19 @@ export function FurniturePanel({ placing, uploads, coded, onHold, onPut, onUploa
     api<{ items: CatalogueItem[] }>('/furniture').then((r) => setItems(r.items)).catch(() => setFailed(true));
   }, []);
   useEffect(load, [load, uploads]);
-  const categories = [...new Set((items ?? []).map((i) => i.category))];
-  const shown = (items ?? []).filter((i) => !category || i.category === category);
+  const rank = (i: CatalogueItem) => (i.category === 'mine' ? 0 : i.category === 'outdoor' ? 1 : 2);
+  const offered = outdoors ? (items ?? []).filter((i) => i.on === 'floor').sort((a, b) => rank(a) - rank(b)) : (items ?? []);
+  const categories = [...new Set(offered.map((i) => i.category))];
+  const shown = offered.filter((i) => !category || i.category === category);
   return (
     <div className="fp">
       <div className="fp-head">
-        <h2>Furniture</h2>
+        <h2>{title}</h2>
         <button type="button" className="button quiet small" onClick={onClose}>Close</button>
       </div>
       <button type="button" className="button small fp-upload" onClick={() => file.current?.click()}>Upload a GLB model</button>
       <input ref={file} type="file" accept=".glb,model/gltf-binary" hidden onChange={(e) => { const chosen = e.target.files?.[0]; e.target.value = ''; if (chosen) onUpload(chosen); }} />
-      <select aria-label="Kind of furniture" value={category} onChange={(e) => setCategory(e.target.value)}>
+      <select aria-label={outdoors ? 'Kind of item' : 'Kind of furniture'} value={category} onChange={(e) => setCategory(e.target.value)}>
         <option value="">Everything</option>
         {categories.map((c) => (
           <option key={c} value={c}>{nameOf(c)}</option>

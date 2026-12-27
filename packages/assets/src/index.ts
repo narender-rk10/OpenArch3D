@@ -1,6 +1,7 @@
 import { SpecError, type RoomType } from '@openarch3d/spec';
 import CATALOG from './data/catalog.json' with { type: 'json' };
 import FINISHES from './data/finishes.json' with { type: 'json' };
+import SURFACE_LIST from './data/surfaces.json' with { type: 'json' };
 
 export * from './regions.js';
 export * from './places.js';
@@ -81,6 +82,24 @@ export interface Material {
   alpha?: number;
 }
 
+/** F-274: what the Paint tool covers walls, floors and doors with, besides plain colours. */
+export interface PaintSurface {
+  id: string;
+  name: string;
+  group: 'wood' | 'tile' | 'stone' | 'brick' | 'plaster' | 'fabric';
+  /** Its scanned set, and how many metres one copy of it covers. */
+  set: string;
+  size: number;
+  color: number[];
+  hex: string;
+  roughness: number;
+}
+export const PAINT_SURFACES = SURFACE_LIST as PaintSurface[];
+const SURFACE_BY_ID = new Map(PAINT_SURFACES.map((s) => [s.id, s]));
+export const paintSurface = (id: string): PaintSurface | undefined => SURFACE_BY_ID.get(id);
+/** Whether something can be painted with this: a colour written paint-#rrggbb, or a surface of the catalogue. */
+export const isPaint = (id: string): boolean => /^paint-#[0-9a-f]{6}$/i.test(id) || SURFACE_BY_ID.has(id);
+
 /** @throws SpecError ASSET_NOT_FOUND */
 export function materialFor(id: string): Material {
   // A chosen wall colour, written paint-#rrggbb. Materials hold linear colour, as glTF does.
@@ -93,6 +112,8 @@ export function materialFor(id: string): Material {
     return { name: `Paint ${id.slice(6).toLowerCase()}`, color: [linear(paint[1]!), linear(paint[2]!), linear(paint[3]!)], roughness: 0.9, metalness: 0 };
   }
   const material = (FINISHES.materials as Record<string, { name: string; color: number[]; roughness: number; metalness: number; alpha?: number }>)[id];
+  const surface = material ? undefined : SURFACE_BY_ID.get(id);
+  if (surface) return { name: surface.name, color: [surface.color[0]!, surface.color[1]!, surface.color[2]!], roughness: surface.roughness, metalness: 0 };
   if (!material) throw new SpecError('ASSET_NOT_FOUND', `No material "${id}".`, { hint: 'Use a material id from the catalog.' });
   const [r = 0, g = 0, b = 0] = material.color;
   return { ...material, color: [r, g, b] };

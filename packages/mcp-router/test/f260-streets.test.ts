@@ -58,12 +58,15 @@ const draw = async (specId: string, instruction?: string) => {
 const keep = async (spec: ProjectSpec) => (await ctx.specs.putProject('org-a', { spec, furniture: {} }), spec.specId);
 
 describe('F-260 the AI draws a real map\'s buildings', () => {
-  it('writes them, looks at the street, improves them once, and shows them in the walkthrough', async () => {
+  it('writes them, looks at the street, improves them, looks again, and shows them in the walkthrough', async () => {
     const specId = await keep(map());
-    answers = [code('first'), JSON.stringify({ score: 5, fixes: ['Blank walls'] }), code('second')];
+    answers = [code('first'), JSON.stringify({ score: 5, fixes: ['Blank walls'] }), code('second'), JSON.stringify({ score: 8, fixes: ['Fewer signs'], better: true })];
     const { job, board, spec } = await draw(specId);
     expect(job?.status).toBe('succeeded');
-    expect(board).toMatchObject({ stage: 'done', used: 3 });
+    expect(board).toMatchObject({ stage: 'done', used: 4 });
+    // The second look has the first version beside it.
+    expect(asked[3]!.images).toHaveLength(4);
+    expect(asked[3]!.user).toContain('EARLIER version, before it was asked to change: Blank walls');
     expect(asked[0]!.user).toContain('Kalyan');
     // Near enough to know the town, not the doorstep.
     expect(asked[0]!.user).toContain('latitude 19.23, longitude 73.13');
@@ -71,6 +74,7 @@ describe('F-260 the AI draws a real map\'s buildings', () => {
     expect(asked[2]!.user).toContain('Blank walls');
     const part = spec!.design!.parts.find((p) => p.partId === 'streets')!;
     expect(part.code).toContain('second');
+    expect(part.score).toBe(8);
     expect(pages[0]).toContain('first');
     const tour = await callTool('create_tour', { specId, mode: 'free' }, ctx);
     expect(tour.ok).toBe(true);

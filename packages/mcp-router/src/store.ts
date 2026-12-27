@@ -430,21 +430,30 @@ export interface JobStore {
  * Running work cannot survive one, so a job that was cut off reads as failed and can be tried again.
  */
 export interface JobQueueLimits {
-  /** Jobs doing work at the same time. The rest wait, reading as queued. Default 4. */
+  /** Jobs of one kind (designs, films, drawings) doing work at the same time. The rest wait, reading as queued. Default 4. */
   maxRunning?: number;
+  /** How many of those one organization may have. Default all of them. */
+  maxPerOrg?: number;
   /** How long a finished job stays in memory. With a store it can still be found after that. Default 1 hour. */
   keepMs?: number;
   /** Finished jobs kept in memory at most; the oldest go first. Default 2000. */
   maxKept?: number;
 }
 
+type JobType = Job<unknown>['type'];
+interface Place {
+  type: JobType;
+  orgId: string;
+}
+
 export class JobQueue {
   private readonly jobs = new Map<string, { orgId: string; job: Job<unknown>; done: Promise<void> }>();
   private writes = Promise.resolve();
-  private running = 0;
-  private readonly waiting: (() => void)[] = [];
+  private readonly running: Place[] = [];
+  private readonly waiting: { place: Place; start: () => void }[] = [];
   private readonly finished: string[] = [];
   private readonly maxRunning: number;
+  private readonly maxPerOrg: number;
   private readonly keepMs: number;
   private readonly maxKept: number;
 
@@ -455,23 +464,39 @@ export class JobQueue {
     limits: JobQueueLimits = {},
   ) {
     this.maxRunning = Math.max(1, limits.maxRunning ?? 4);
+    this.maxPerOrg = Math.max(1, limits.maxPerOrg ?? this.maxRunning);
     this.keepMs = limits.keepMs ?? 3600_000;
     this.maxKept = Math.max(1, limits.maxKept ?? 2000);
   }
 
-  /** Waits for a free place to run, so a burst of jobs cannot start a browser or renderer each at once. */
-  private acquire(): Promise<void> {
-    if (this.running < this.maxRunning) {
-      this.running++;
-      return Promise.resolve();
-    }
-    return new Promise((done) => this.waiting.push(done));
+  private countOf(type: JobType, orgId?: string): number {
+    return this.running.filter((r) => r.type === type && (orgId === undefined || r.orgId === orgId)).length;
   }
 
-  private release(): void {
-    const next = this.waiting.shift();
-    if (next) next();
-    else this.running--;
+  /**
+   * Waits for a free place to run, so a burst of jobs cannot start a browser or renderer each at once. F-289: each
+   * kind of work has places of its own, so a build that takes an hour never keeps a drawing waiting.
+   */
+  private acquire(place: Place): Promise<void> {
+    return new Promise((start) => {
+      this.waiting.push({ place, start });
+      this.startNext(place.type);
+    });
+  }
+
+  private release(place: Place): void {
+    this.running.splice(this.running.indexOf(place), 1);
+    this.startNext(place.type);
+  }
+
+  /** Next is whoever has least running: one person's ten jobs do not go before another's first. */
+  private startNext(type: JobType): void {
+    const mine = (w: { place: Place }) => this.countOf(type, w.place.orgId);
+    const next = this.waiting.filter((w) => w.place.type === type && mine(w) < this.maxPerOrg).sort((a, b) => mine(a) - mine(b))[0];
+    if (!next || this.countOf(type) >= this.maxRunning) return;
+    this.waiting.splice(this.waiting.indexOf(next), 1);
+    this.running.push(next.place);
+    next.start();
   }
 
   /** Finished jobs leave memory after a while, so a long-running server does not grow without end. */
@@ -489,7 +514,7 @@ export class JobQueue {
 
   /** Jobs doing work now, and jobs waiting for a place. */
   get load(): { running: number; waiting: number } {
-    return { running: this.running, waiting: this.waiting.length };
+    return { running: this.running.length, waiting: this.waiting.length };
   }
 
   /** Writes run in order, so a slow write can never replace a newer status. */
@@ -516,7 +541,8 @@ export class JobQueue {
       meta: { ...meta, tenantId: orgId },
     };
     this.persist(orgId, job);
-    const done = this.acquire()
+    const place: Place = { type, orgId };
+    const done = this.acquire(place)
       .then(() => {
         job.status = 'running';
         job.updatedAt = this.now().toISOString();
@@ -544,7 +570,7 @@ export class JobQueue {
         },
       )
       .finally(() => {
-        this.release();
+        this.release(place);
         this.retire(job.jobId);
       });
     this.jobs.set(job.jobId, { orgId, job, done });

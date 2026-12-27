@@ -1,23 +1,29 @@
 /**
- * F-224, F-268: the walkthrough film through every room, made in Blender on this computer; the AI dresses the
- * rooms and checks its own work. The weather and hour are the project's mood, set from the chat.
+ * F-277, F-279: films of the design, made in its own walkthrough from what the person asks: a tour, or an advert of
+ * short shots, with titles and music. Every film made is kept here.
  */
 import { useEffect, useRef, useState } from 'react';
 import { api, type Project } from './api.js';
 import { AskCard, type Idea } from './ask-card.js';
-import { FILM_KEY } from './making.js';
 import './film.css';
 
+/** Where this page finds the job it is to follow. The browser keeps it, so a page opened later still finds it. */
+const FILM_KEY = (projectId: string) => `film:${projectId}`;
+export function followFilm(projectId: string, jobId: string): void {
+  try {
+    localStorage.setItem(FILM_KEY(projectId), jobId);
+  } catch {
+    /* private window: the film still shows when the page is opened again */
+  }
+}
+
 interface Saved {
-  blender: boolean;
-  filmUrl?: string;
-  filmAt?: string;
+  ready: boolean;
+  films: { id: string; title: string; url: string; at: string }[];
 }
 interface Made {
-  device: string;
-  quality: 'preview' | 'final';
-  mood: string;
-  log: { step: string; by: 'ai' | 'default'; problems?: string[]; note?: string }[];
+  plan?: { kind: 'tour' | 'advert'; title: string; mood: string };
+  log: { step: string; by: 'ai' | 'default'; note?: string }[];
 }
 interface Job {
   jobId: string;
@@ -30,13 +36,13 @@ const MOOD_WORD: Record<string, string> = { sunny: 'a sunny morning', summer: 'a
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString() : '');
 
 const IDEAS: Idea[] = [
-  { label: 'Quick film', words: 'Make a realistic walkthrough film.' },
-  { label: 'Best quality', words: 'Make a realistic walkthrough film in the best quality.' },
-  { label: 'At night', words: 'Set it to night, then make a realistic walkthrough film.' },
+  { label: 'A calm tour', words: 'Make a film: a calm tour through all of it, with soft music.' },
+  { label: 'An advert', words: 'Make a 30 second advert film that shows the best places, with a title and music.' },
+  { label: 'A tall advert for Reels', words: 'Make a 20 second tall advert film for Reels, bright and quick.' },
 ];
 
 export function FilmTab({ project, version }: { project: Project; version: number }) {
-  const [blender, setBlender] = useState<boolean | null>(null);
+  const [ready, setReady] = useState<boolean | null>(null);
   // The latest film, kept by the server.
   const [saved, setSaved] = useState<Saved | null>(null);
   const [job, setJob] = useState<Job | null>(null);
@@ -46,10 +52,10 @@ export function FilmTab({ project, version }: { project: Project; version: numbe
     api<Saved>(`/projects/${project.id}/film`)
       .then((found) => {
         if (!live.current) return;
-        setBlender(found.blender);
+        setReady(found.ready);
         setSaved(found);
       })
-      .catch(() => live.current && setBlender(false));
+      .catch(() => live.current && setReady(false));
 
   // Follow a job until it ends, then show what the project now has.
   const follow = async (jobId: string) => {
@@ -95,6 +101,7 @@ export function FilmTab({ project, version }: { project: Project; version: numbe
   }, [project.id, version]);
 
   const running = job?.status === 'queued' || job?.status === 'running';
+  const films = saved?.films ?? [];
   const made = job?.status === 'succeeded' ? job.result : undefined;
   const percent = Math.round((job?.progress ?? 0) * 100);
 
@@ -103,23 +110,22 @@ export function FilmTab({ project, version }: { project: Project; version: numbe
       <header className="film-head">
         <h2>Walkthrough film</h2>
         <p className="muted">
-          A realistic film in at the front door and through every room on the ground floor, made in Blender on this computer. The AI dresses the rooms with lived-in things and light, looks at its own work, and corrects it.
+          Tell the assistant what you want: a tour or an advert, how long, the mood, the light and the words. The AI plans the shots, and your own 3D walkthrough is filmed, with titles and music.
         </p>
       </header>
 
-      {blender === false ? (
+      {ready === false ? (
         <section className="card film-empty">
-          <h3>Blender is not set up</h3>
+          <h3>Google Chrome was not found</h3>
           <p className="muted">
-            Install Blender (free, from blender.org), set <code>OPENARCH3D_BLENDER_PATH</code> in <code>.env</code> to its <code>blender.exe</code>, and restart the studio.
+            Films are made with it, in the background. Install Google Chrome on the computer the studio runs on, and restart the studio.
           </p>
         </section>
       ) : (
-        blender &&
-        !running &&
-        !saved?.filmUrl && (
-          <AskCard title="No film yet" ideas={IDEAS}>
-            A film takes about 15 minutes. The best quality takes several times longer. Say “at night” or “in the rain” for another light.
+        ready &&
+        !running && (
+          <AskCard title={films.length ? 'Make another' : 'No film yet'} ideas={IDEAS}>
+            One film at a time. A longer film takes longer, and a computer without a graphics card is much slower. There is no spoken voice yet.
           </AskCard>
         )
       )}
@@ -130,40 +136,39 @@ export function FilmTab({ project, version }: { project: Project; version: numbe
             <span style={{ width: `${percent}%` }} />
           </div>
           <p>
-            Rendering in Blender… {percent}%. You can leave this step; it carries on.
+            {percent < 8 ? 'Planning the shots' : 'Filming your walkthrough'}… {percent}%. You can leave this step; it carries on.
           </p>
         </section>
       )}
 
       {job?.status === 'failed' && (
         <p className="notice bad" role="alert">
-          It could not be made: {job.error?.message ?? 'Blender stopped.'}
+          It could not be made: {job.error?.message ?? 'the recording stopped.'}
         </p>
       )}
 
-      {saved?.filmUrl && (
-        <section className="card film-made">
-          <p className="muted small">Made {when(saved.filmAt)}. An artist’s impression: furniture and finishes are suggestions.</p>
-          <video src={saved.filmUrl} controls preload="metadata" playsInline aria-label="Walkthrough film, made in Blender" />
-          <a className="button quiet" href={saved.filmUrl} download="walkthrough.mp4">
+      {films.map((film) => (
+        <section key={film.id} className="card film-made">
+          <h3>{film.title}</h3>
+          <p className="muted small">Saved {when(film.at)}. An artist’s impression: furniture and finishes are suggestions.</p>
+          <video src={film.url} controls preload="metadata" playsInline aria-label={film.title} />
+          <a className="button quiet" href={film.url} download="film.mp4">
             Download film
           </a>
         </section>
-      )}
+      ))}
 
       {made && made.log.length > 0 && (
         <section className="card film-log">
           <h3>What was done</h3>
           <p className="muted small">
-            {made.quality === 'final' ? 'Best quality' : 'Quick'}, on {MOOD_WORD[made.mood] ?? made.mood}, rendered on {made.device || 'this computer'}.
+            {made.plan?.kind === 'advert' ? 'An advert' : 'A tour'}, in {MOOD_WORD[made.plan?.mood ?? ''] ?? 'daylight'}.
           </p>
           <ol>
             {made.log.map((l, i) => (
               <li key={i}>
                 <strong>{l.step}</strong> {l.by === 'ai' ? '(the AI)' : '(built-in)'}
                 {l.note ? `: ${l.note}` : ''}
-                {l.problems && l.problems.length > 0 && <span className="muted"> Found and fixed: {l.problems.join('; ')}.</span>}
-                {l.problems && l.problems.length === 0 && <span className="muted"> Nothing to fix.</span>}
               </li>
             ))}
           </ol>

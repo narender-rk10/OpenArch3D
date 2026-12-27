@@ -40,8 +40,7 @@ let at: (path: string, body?: unknown, method?: string) => Promise<any>;
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'studio-f233-'));
   db = await Database.open();
-  const media: any = { png: async () => new Uint8Array([1]), pdf: async () => new TextEncoder().encode('%PDF'), photos: async () => [], video: async () => new Uint8Array(), ad: async () => new Uint8Array() };
-  const app = createApp({ db, llm: model, llmConfigured: true, artifacts: new ArtifactStore(join(dir, 'files'), 'http://localhost', 'key'), signingKey: 'key', tourBundle: async () => 'void 0;', media, log: () => undefined });
+  const app = createApp({ db, llm: model, llmConfigured: true, artifacts: new ArtifactStore(join(dir, 'files'), 'http://localhost', 'key'), signingKey: 'key', tourBundle: async () => 'void 0;', log: () => undefined });
   let cookie = '';
   const request = (path: string, body?: unknown, method = 'POST') =>
     app.request(path, { headers: { 'content-type': 'application/json', cookie }, ...(body === undefined ? {} : { method, body: JSON.stringify(body) }) });
@@ -70,9 +69,9 @@ it('saves the selling details said in the chat, and never shows the model the lo
   expect((await at('/marketing')).copy.headline).toBeUndefined();
 });
 
-it('says which job an advert is, so the Marketing tab can follow it', async () => {
-  const stream = await ask('make a square post', call('create_marketing', { format: 'social-square' }));
-  const end = stream.find((e) => e.event === 'tool_end' && e.data.name === 'create_marketing')!;
+it('F-277: says which job a film is, so its page can follow it', async () => {
+  const stream = await ask('make a short advert', call('make_film', { ask: 'a short advert' }));
+  const end = stream.find((e) => e.event === 'tool_end' && e.data.name === 'make_film')!;
   expect(end.data).toMatchObject({ ok: true, jobId: expect.any(String) });
 });
 

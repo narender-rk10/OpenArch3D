@@ -59,7 +59,7 @@ class DesignLlm implements Llm {
     this.asked.push(kind);
     switch (kind) {
       case 'route':
-        return JSON.stringify({ scope: this.scope, title: 'Warm home', structureBrief: 'a 2 bedroom home of 90 m2', outputs: ['plan', '3d', 'tour', 'marketing'], style: 'warm wood and white plaster', fullDesign: 0, questions: [], assumptions: [] });
+        return JSON.stringify({ scope: this.scope, title: 'Warm home', structureBrief: 'a 2 bedroom home of 90 m2', outputs: ['plan', '3d', 'tour'], style: 'warm wood and white plaster', fullDesign: 0, questions: [], assumptions: [] });
       case 'bible':
         return JSON.stringify({ summary: 'Warm minimal.', palette: ['#f4efe6', '#c8a27a', '#3d3a35'], materials: ['oak'], windows: 'slim black', roofs: 'flat', era: 'contemporary', furniture: 'low oak', light: 'soft' });
       case 'brief':
@@ -140,7 +140,7 @@ describe('F-194 to F-196: one brief, built part by part', () => {
     const design = stored.spec.design!;
     expect(design.scope).toBe('flat');
     expect(design.bible?.summary).toBe('Warm minimal.');
-    expect(design.parts.map((p) => p.partId).sort()).toEqual(['copy', 'exterior-main', 'interior-bathroom', 'interior-bedroom', 'interior-kitchen', 'interior-living']);
+    expect(design.parts.map((p) => p.partId).sort()).toEqual(['exterior-main', 'interior-bathroom', 'interior-bedroom', 'interior-kitchen', 'interior-living']);
     const building = stored.spec.buildings[0]!;
     expect(building.program.rooms.find((r) => r.roomId === 'master')?.finishes?.floor).toBe('oak-floor');
     expect(Object.values(building.decor?.wallColors ?? {}).flatMap((c) => [c.a, c.b])).toContain('#e8dccb');
@@ -177,7 +177,7 @@ describe('F-194 to F-196: one brief, built part by part', () => {
     expect(html.some((f) => readFileSync(join(dir, 'artifacts', f), 'utf8').includes('"rich":true'))).toBe(true);
   });
 
-  it('looks at each room it wrote from inside, and writes it once more when it falls short (F-258)', async () => {
+  it('looks at each room it wrote from both sides, mends it, looks again, and stops after two mends (F-258, F-287)', async () => {
     const llm = new DesignLlm('flat');
     const seen: string[] = [];
     const report = { stats: { triangles: 1, meshes: 1, lights: 0, box: [], animated: false }, colliders: [], spawn: { x: 0, y: 0, yaw: 0 }, bounds: [], problems: [] };
@@ -191,11 +191,12 @@ describe('F-194 to F-196: one brief, built part by part', () => {
     expect(job.status, JSON.stringify(job.error)).toBe('succeeded');
     const design = (await ctx.specs.getProject('org-a', (job.result as { specId: string }).specId))!.spec.design!;
     const rooms = design.parts.filter((p) => p.kind === 'room');
-    // Pictured as made and as improved; judged once each.
-    expect(llm.asked.filter((k) => k === 'look').length).toBe(rooms.length);
-    expect(seen.length).toBe(rooms.length * 2);
-    expect(llm.heard.filter((user) => user.includes('Seen from inside the room: The bolsters stand on end')).length).toBe(rooms.length);
-    expect(rooms.every((p) => p.notes.join(' ').includes('Scored 4/10'))).toBe(true);
+    // Pictured and judged as made and after each of two mends; then the whole home once more, at noon and at night.
+    expect(llm.asked.filter((k) => k === 'look').length).toBe(rooms.length * 3);
+    expect(seen.length).toBe(rooms.length * 3 + 1);
+    expect((job.result as { notes: string[] }).notes.join(' ')).toContain('Final check');
+    expect(llm.heard.filter((user) => user.includes('Seen from inside the room: The bolsters stand on end')).length).toBe(rooms.length * 2);
+    expect(rooms.every((p) => p.notes.join(' ').includes('scored 4, then 4, then 4 out of 10; the 4/10 one was kept') && p.score === 4)).toBe(true);
   }, 60_000);
 
   it('asks a busy provider for the one call again, without writing the room once more (F-258)', async () => {
@@ -219,9 +220,9 @@ describe('F-194 to F-196: one brief, built part by part', () => {
     const { jobId } = await value('run_plan', { brief: 'A living room for a dancer', outputs: ['3d'] }, ctx);
     const job = await finished(jobId);
     expect(job.status, JSON.stringify(job.error)).toBe('succeeded');
-    // Refused once and asked again; the room itself was written only as made and as improved.
-    expect(llm.asked.filter((k) => k === 'look').length).toBe(2);
-    expect(llm.asked.filter((k) => k === 'room').length).toBe(2);
+    // Each of three looks refused once and asked again; the room itself was written only as made and twice improved.
+    expect(llm.asked.filter((k) => k === 'look').length).toBe(6);
+    expect(llm.asked.filter((k) => k === 'room').length).toBe(3);
   }, 60_000);
 
   it('gives a house a garden written as code and stitched round it, and remakes only the part asked for', async () => {

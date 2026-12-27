@@ -4,7 +4,7 @@
  *   npx tsx scripts/e2e-real.ts [http://127.0.0.1:3200] [only,these,sections]
  * It signs up a throwaway account, then runs each section and prints PASS, FAIL or SKIP with the time and
  * the reply it got. It changes nothing but that account's own projects, and exits 0 even when sections fail:
- * the report is the product. Sections: home, plan, services, engineering, marketing, video, city, share.
+ * the report is the product. Sections: home, plan, services, engineering, video, city, share.
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -218,20 +218,6 @@ if (wanted('engineering') && homeSpec) {
   skip('cost, codes, structure, fire, lighting, solar, data', 'the home step made no plan');
 }
 
-if (wanted('marketing') && homeSpec) {
-  section = 'marketing';
-  await step('pictures: render a view', async () => {
-    const r = await call('POST', `/projects/${home}/pictures`, {}, 240_000);
-    ok(r, 'pictures');
-    const job = r.json?.job?.jobId;
-    const done = job ? await waitJob(String(job), 10) : r.json;
-    return JSON.stringify(done).slice(0, 220);
-  });
-} else if (wanted('marketing')) {
-  section = 'marketing';
-  skip('marketing', 'the home step made no plan');
-}
-
 if (wanted('video') && homeSpec) {
   section = 'video';
   await step('walkthrough bundle', async () => {
@@ -239,8 +225,8 @@ if (wanted('video') && homeSpec) {
     ok(r, 'tour');
     return JSON.stringify(r.json).slice(0, 160);
   });
-  await step('film for buyers (video)', async () => {
-    const r = await call('POST', `/projects/${home}/video`, { aspect: '16:9' }, 600_000);
+  await step('film for buyers', async () => {
+    const r = await call('POST', `/projects/${home}/film`, { ask: 'a 15 second advert' }, 600_000);
     ok(r, 'video');
     const job = r.json?.job?.jobId ?? r.json?.jobId;
     const done = job ? await waitJob(String(job), 15) : r.json;

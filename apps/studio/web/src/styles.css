@@ -983,6 +983,20 @@ tfoot td {
   flex-wrap: wrap;
   gap: 8px;
 }
+.kept-files {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kept-files li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .export-grid details summary {
   cursor: pointer;
   padding: 6px 0;
@@ -1051,13 +1065,6 @@ tfoot td {
 .pe-opening.selected { stroke: #1f6f5c; stroke-width: .12; }
 .field-inline { display: flex; align-items: center; gap: 8px; }
 .field-inline input { min-height: 40px; }
-
-/* Marketing */
-.logo-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-.logo-row img { max-height: 44px; max-width: 120px; background: #fff; border: 1px solid var(--line, #d8dde1); border-radius: 4px; padding: 2px; }
-.outputs { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; margin-top: 10px; }
-.output { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; }
-.output-media { width: 100%; max-height: 240px; object-fit: contain; background: #101418; border-radius: 6px; }
 
 /* Shared project */
 .shared { max-width: 980px; margin: 0 auto; padding: 20px 16px 48px; display: flex; flex-direction: column; gap: 14px; }
@@ -1220,6 +1227,12 @@ td.bad { color: #b3261e; font-weight: 600; }
 .area-existing { fill: #c4c0b8; stroke: #8d887f; stroke-width: 0.6; cursor: pointer; }
 .area-designed { fill: #2f6f5f; stroke: #173b32; stroke-width: 1.2; cursor: pointer; }
 .area-object { fill: #c0392b; cursor: pointer; }
+.area-toolbar > .button[aria-pressed='true'] { background: var(--accent-soft); border-color: var(--accent); }
+.area-item { cursor: grab; }
+.area-item polygon { fill: #5c7f4b; fill-opacity: 0.75; stroke: #2f4a22; stroke-width: 1; }
+.area-item circle { fill: #2f4a22; fill-opacity: 0.25; }
+.area-item.chosen polygon { stroke: #e06c00; stroke-width: 3; }
+.area-item.ghost { pointer-events: none; opacity: 0.7; }
 .area-editor polygon.chosen, .area-editor circle.chosen { stroke: #e06c00; stroke-width: 3; filter: drop-shadow(0 0 2px #e06c00); }
 .area-road.chosen, .area-rail.chosen { stroke: #e06c00; opacity: 1; }
 .area-draft { fill: none; stroke: #e06c00; stroke-dasharray: 4 3; }

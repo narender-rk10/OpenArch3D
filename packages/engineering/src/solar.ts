@@ -8,6 +8,7 @@ import { pointInPolygon } from '@openarch3d/compiler-2d';
 import { z } from 'zod';
 import { bounds, num, round, type Finding, type Mark, type Point, type Report } from './common.js';
 import { drawPlan } from './draw.js';
+import { SolarLayout } from './layout.js';
 import { lighting } from './lighting.js';
 import type { Model } from './model.js';
 
@@ -19,8 +20,10 @@ export const SolarOptions = z.object({
   /** Panel watts, and its size in metres. */
   panelWatts: z.number().min(200).max(750).default(550),
   panelSize: z.tuple([z.number().min(0.8).max(1.4), z.number().min(1.4).max(2.5)]).default([1.13, 2.28]),
-  /** Share of the roof kept clear for access, tanks and shade. */
-  roofKeepClear: z.number().min(0).max(0.8).default(0.35),
+  /** Share of the roof kept clear for access, tanks and shade. Left out, the AI's choice, else 0.35. */
+  roofKeepClear: z.number().min(0).max(0.8).optional(),
+  /** F-271: which side of the roof stays free, and how much of it, as the AI chose it. */
+  layout: SolarLayout.optional(),
   /** System losses: inverter, wiring, dust, heat. */
   performance: z.number().min(0.5).max(0.95).default(0.78),
   /** Use of power besides light, kWh per m² a year. Left out, taken from the building's use and region. */
@@ -41,6 +44,7 @@ const LOAD: Record<string, number> = { residential: 55, office: 110, retail: 150
 /** @deterministic */
 export function solar(model: Model, raw: Partial<SolarOptions> = {}): Report {
   const o = SolarOptions.parse(raw);
+  const keepClear = o.roofKeepClear ?? o.layout?.keepClear ?? 0.35;
   const reg = REGION[model.regionId] ?? REGION['generic']!;
   const lat = o.latitude ?? reg.lat;
   const sun = o.sunHours ?? reg.sun;
@@ -74,8 +78,10 @@ export function solar(model: Model, raw: Partial<SolarOptions> = {}): Report {
       if (!roofShape || corners.every((p) => pointInPolygon(p, roofShape))) candidates.push(at);
     }
   }
-  // The share kept clear is taken off the end, so the rows nearest the stair stay free.
-  const placedAt = candidates.slice(0, Math.floor(candidates.length * (1 - o.roofKeepClear)));
+  // The share kept clear is taken off the end: the top of the plan, or the side the AI chose.
+  const FAR = { top: (p: Point) => -p[1], bottom: (p: Point) => p[1], left: (p: Point) => p[0], right: (p: Point) => -p[0] };
+  if (o.layout) candidates.sort((p, q) => FAR[o.layout!.clearSide](q) - FAR[o.layout!.clearSide](p));
+  const placedAt = candidates.slice(0, Math.floor(candidates.length * (1 - keepClear)));
   const placed = placedAt.length;
   for (const at of placedAt) marks.push({ levelId: top.levelId, kind: 'solar', at, size: [pw, run], tilt: lat >= 0 ? tilt : -tilt });
   const kw = (placed * o.panelWatts) / 1000;
@@ -104,6 +110,7 @@ export function solar(model: Model, raw: Partial<SolarOptions> = {}): Report {
       { label: 'Building uses', value: `${num(use, 0)} kWh` },
       { label: 'Covered by the sun', value: `${num(share * 100, 0)}%` },
     ],
+    ...(o.layout ? { chosen: o.layout.reason } : {}),
     sections: [
       {
         title: 'Panels and yield',
@@ -123,7 +130,7 @@ export function solar(model: Model, raw: Partial<SolarOptions> = {}): Report {
     findings,
     assumptions: [
       `Latitude ${lat}°, ${sun} peak sun hours a day, performance ratio ${o.performance}.`,
-      `Panels tilted ${tilt}° in rows on the top roof, set apart so one row does not shade the next at midday in winter; ${num(o.roofKeepClear * 100, 0)}% of the places are kept clear for access and tanks.`,
+      `Panels tilted ${tilt}° in rows on the top roof, set apart so one row does not shade the next at midday in winter; ${num(keepClear * 100, 0)}% of the places are kept clear for access and tanks${o.layout ? `, at the ${o.layout.clearSide} of the plan, as the AI chose` : ''}.`,
       `Panels face the equator. The site is turned ${orient}° from north on the plan, so the rows are laid across the roof and the real face is set when they are installed.`,
       'Other use is a typical figure by building use, not metered. Replace it with the bills of a similar building.',
       'Price figures appear only when you enter a tariff and a cost per kW.',

@@ -7,6 +7,7 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import type { Layout2D } from '@openarch3d/compiler-2d';
 import { wallPlacer } from '@openarch3d/services';
+import { dressPainted } from './paint-areas.js';
 import { addRealism, clock, DAY, DAY_TIMES, hourOf, partOfDay, type Mood, type Realism } from '@openarch3d/tour/realism';
 import { buildServices, plainWiring, servicesLegend, type ServicesObject, type ServicesShow, type ServicesView } from '@openarch3d/services/three';
 
@@ -234,6 +235,7 @@ export default function Viewer3D({
             if (/^floor_/.test(o.name)) lamps.push({ at: new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()).add(new THREE.Vector3(0, 2.4, 0)), fitting: false });
           });
         }
+        dressPainted(gltf.scene, () => undefined);
         scene.add(gltf.scene);
         const box = new THREE.Box3().setFromObject(gltf.scene);
         const center = box.getCenter(new THREE.Vector3());

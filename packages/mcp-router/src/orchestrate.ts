@@ -24,6 +24,8 @@ import {
   planDesign,
   picturesOf,
   planStart,
+  beforeAndAfter,
+  OutOfBudget,
   refine,
   roomBrief,
   routeBrief,
@@ -43,7 +45,7 @@ import {
 } from '@openarch3d/orchestrator';
 import { canonicalJson, SpecError, validateSpec, withBuilding, type BuildingSpec, type Design, type DesignPart, type ProjectSpec, type StyleBible } from '@openarch3d/spec';
 import { solveLayout } from '@openarch3d/solver';
-import { codeProblems, extractCode, movesItself, repairPrompt, roomPrompt, withWalls } from '@openarch3d/tour/scene-code';
+import { codeProblems, extractCode, movesItself, changePrompt, repairPrompt, withoutWalls, roomPrompt, withWalls } from '@openarch3d/tour/scene-code';
 import { canWriteStreets } from '@openarch3d/tour/street';
 import { canChooseModels, completeJson } from './llm.js';
 import { patient } from './patient.js';
@@ -52,7 +54,8 @@ import { checkScene } from './scene.js';
 import { designServices } from './services.js';
 import { writeStreets } from './streets.js';
 import { designUtilities } from './utilities.js';
-import { editDistrict, ensureSolved, furnishRoom, parseBrief, roomPicture, type ToolContext } from './tools.js';
+import { finalCheck } from './final-check.js';
+import { editDistrict, ensureSolved, furnishRoom, parseBrief, roomPictures, type ToolContext } from './tools.js';
 
 export interface BuildInput {
   brief: string;
@@ -68,7 +71,7 @@ export interface BuildInput {
   /** F-206: furnish every room richly in code; otherwise read from the brief's words. */
   look?: 'standard' | 'rich' | undefined;
   /** Remake only this part, with this instruction (redo_part). */
-  only?: { partId: string; instruction?: string | undefined } | undefined;
+  only?: { partId: string; instruction?: string | undefined; /** F-288: times it is looked at and mended again; the final check looks at the whole instead. */ passes?: number } | undefined;
 }
 
 /** What the live board shows of a run. */
@@ -79,7 +82,9 @@ export interface Board {
   statuses: TaskStatus[];
   used: number;
   limit: number;
-  stage: 'routing' | 'structure' | 'design' | 'stitching' | 'done' | 'failed';
+  stage: 'routing' | 'structure' | 'design' | 'stitching' | 'checking' | 'done' | 'failed';
+  /** F-288: what the final check is doing now. */
+  step?: string;
   notes: string[];
 }
 
@@ -152,7 +157,8 @@ const routeOf = (design: Design, brief: string): Route => ({
   scope: design.scope,
   title: design.title,
   structureBrief: brief || design.title,
-  outputs: design.outputs,
+  // A project from before F-277 may name outputs that are no longer made.
+  outputs: design.outputs.filter((o): o is Route['outputs'][number] => o !== 'video' && o !== 'marketing'),
   style: design.style,
   fullDesign: design.parts.filter((p) => p.kind === 'building').length,
   questions: [],
@@ -193,7 +199,7 @@ export async function startStreets(input: { specId: string; instruction?: string
   if (!stored || !plan || !(plan.context?.buildings.length || plan.parcels.some((p) => p.footprint && p.floors > 0 && !p.buildingId))) throw new SpecError('SPEC_INVALID', 'This project has no township with buildings in it.', { hint: 'Plan a township first.' });
   if (!canWriteStreets(plan)) throw new SpecError('SPEC_INVALID', 'This area is too large to draw building by building.', { hint: 'Use a smaller area, up to about 2 km across.' });
   const title = `The buildings of ${plan.name}`.slice(0, 200);
-  const limit = 4;
+  const limit = 7;
   const status: TaskStatus = { taskId: STREETS, title, kind: 'street', state: 'running', calls: 0 };
   const board: Board = { jobId: '', route: null, statuses: [status], used: 0, limit, stage: 'design', notes: [], specId: input.specId };
   const job = ctx.jobs.enqueue(ctx.orgId, 'design', { traceId: ctx.traceId }, async (report) => {
@@ -206,6 +212,7 @@ export async function startStreets(input: { specId: string; instruction?: string
       const made = await writeStreets(ctx, stored, {
         place: `${plan.name}${at ? `, near latitude ${at.lat.toFixed(2)}, longitude ${at.lng.toFixed(2)}` : ''}`,
         words: words || (plan.context ? '' : stored.spec.metadata.brief),
+        ...(input.instruction && before?.code ? { old: before.code, change: input.instruction } : {}),
         references: picturesOf(referenceImages(ctx, stored.spec.design), stored.spec.design?.shows, ['building', 'street']),
         ...(stored.spec.design?.bible ? { style: bibleText(stored.spec.design.bible) } : {}),
         call: () => {
@@ -337,10 +344,83 @@ async function build(input: BuildInput, ctx: ToolContext, budget: Budget, board:
       second.statuses = shown(extra.statuses);
     }
   }
+  // F-288: the last look: the whole of it, by day and by night.
+  if (!input.only && ctx.media && route.outputs.some((o) => o === '3d' || o === 'tour')) {
+    board.used = budget.used;
+    board.stage = 'checking';
+    try {
+      board.notes.push(...(await checkWhole(ctx, structure.specId, budget, board, { brief: input.brief || route.structureBrief, references: images, fix: true })));
+    } catch (error) {
+      board.notes.push(`The final check could not be made: ${(error as Error).message.slice(0, 160)}`);
+    }
+  }
   board.used = budget.used;
   board.stage = 'done';
   report(1);
   return { specId: structure.specId, scope: route.scope, title: route.title, used: budget.used, limit: budget.limit, statuses: second.statuses, notes: board.notes };
+}
+
+/** F-288: the final check of a project within a budget, its mends made as redone parts. Returns what to say of it. */
+async function checkWhole(ctx: ToolContext, specId: string, budget: Budget, board: Board, opts: { brief: string; references: string[]; fix: boolean }): Promise<string[]> {
+  const report = await finalCheck(ctx, specId, {
+    brief: opts.brief,
+    references: opts.references,
+    call: () => {
+      if (!budget.take()) throw new OutOfBudget();
+      board.used = budget.used;
+    },
+    // A part written again and mended once, and a second look at the whole.
+    spare: () => budget.left >= 3,
+    step: (what) => (board.step = `${what}.`),
+    ...(opts.fix
+      ? {
+          redo: async (partId: string, instruction: string) => {
+            // On a board of its own: the run's own list of parts stays as it was.
+            const aside: Board = { jobId: '', route: null, specId, statuses: [], used: 0, limit: budget.limit, stage: 'design', notes: [] };
+            await build({ brief: '', specId, only: { partId, instruction, passes: 0 } }, ctx, budget, aside, () => undefined);
+            board.used = budget.used;
+            const made = aside.statuses.find((s) => s.taskId === partId);
+            if (!made || made.state === 'failed' || made.state === 'skipped') throw new Error(made?.note ?? 'it could not be made again');
+            board.statuses = board.statuses.map((s) => (s.taskId === partId ? { ...made, calls: s.calls + made.calls } : s));
+          },
+        }
+      : {}),
+  });
+  delete board.step;
+  return [`Final check${report.score !== undefined ? `: ${report.score}/10 as a whole` : ''}, by day and by night.`, ...report.notes, ...report.problems.slice(0, 5)];
+}
+
+/** F-288: the final check on its own, for a project made or changed before. */
+export async function startCheck(input: { specId: string; fix?: boolean }, ctx: ToolContext): Promise<{ jobId: string; job: unknown }> {
+  const stored = await ctx.specs.getProject(ctx.orgId, input.specId);
+  if (!stored) throw new SpecError('SPEC_INVALID', `No project "${input.specId}".`);
+  if (!ctx.media) throw new SpecError('RENDER_FAILED', 'The final check takes pictures, which need Chrome on the server.', { hint: 'Install Google Chrome on the server, or set CHROME_PATH.' });
+  const design = stored.spec.design;
+  const budget = new Budget(input.fix && design ? 12 : 1);
+  const statuses: TaskStatus[] = (design?.parts ?? []).map((p) => ({ taskId: p.partId, kind: p.kind, title: p.title, state: 'kept' as const, calls: 0, ...(p.score !== undefined ? { score: p.score } : {}) }));
+  return onBoard({ jobId: '', route: null, statuses, used: 0, limit: budget.limit, stage: 'checking', notes: [], specId: input.specId }, ctx, async (board) => {
+    const notes = await checkWhole(ctx, input.specId, budget, board, { brief: stored.spec.metadata.brief || design?.title || '', references: referenceImages(ctx, design), fix: Boolean(input.fix && design) });
+    board.notes.push(...notes);
+    board.stage = 'done';
+    return { specId: input.specId, notes };
+  });
+}
+
+/** A job with a live board: kept while it runs and for a while after, and marked failed when it throws. */
+function onBoard(board: Board, ctx: ToolContext, work: (board: Board) => Promise<unknown>): { jobId: string; job: unknown } {
+  const job = ctx.jobs.enqueue(ctx.orgId, 'design', { traceId: ctx.traceId }, async () => {
+    try {
+      return await work(board);
+    } catch (error) {
+      board.stage = 'failed';
+      board.notes.push((error as Error).message);
+      throw error;
+    }
+  });
+  board.jobId = job.jobId;
+  boards.set(job.jobId, board);
+  while (boards.size > BOARDS_KEPT) boards.delete(boards.keys().next().value!);
+  return { jobId: job.jobId, job };
 }
 
 interface ExecEnv {
@@ -361,6 +441,10 @@ async function execute(task: Task, run: RunContext, env: ExecEnv): Promise<TaskR
   const pictures = (isAreaScope(route.scope) ? picturesOf(images, route.shows, about) : images).slice(0, 4);
   const bible = env.bible ?? FALLBACK_BIBLE;
   const instruction = env.input.only?.partId === task.taskId && env.input.only.instruction ? `\nThe user asks for this change: ${env.input.only.instruction}` : '';
+  const only = env.input.only?.partId === task.taskId ? env.input.only : undefined;
+  // F-288: told what to change, its code is changed; only a redo with nothing said starts from nothing.
+  const old = only?.instruction ? env.project?.design?.parts.find((p) => p.partId === task.taskId && p.code && !p.fallback)?.code : undefined;
+  const passes = only?.passes !== undefined ? { maxPasses: only.passes } : {};
   switch (task.kind) {
     case 'bible': {
       // F-258: always asked, even with no style named: one plain style for all of them is what made homes look alike.
@@ -434,58 +518,65 @@ async function execute(task: Task, run: RunContext, env: ExecEnv): Promise<TaskR
       // F-258: a busy provider costs this one call again, not the whole room written once more.
       const say = (request: Parameters<typeof ctx.llm.complete>[0]) => patient(ctx.llm, request, () => run.call());
       const small = (problems: string[]) => problems.every((p) => /floats? in the air|through the walls/.test(p));
-      run.call();
-      // What hangs on the room's walls is hung there, not floating.
-      let floating = '';
-      let written = extractCode(await say({ system: promptText('room'), user: prompt, maxTokens: PART_MAX_TOKENS, json: false, ...(pictures.length ? { images: pictures.slice(0, 3) } : {}) }));
-      let code = withWalls(written, room);
-      let checked = await check(code);
-      if (checked.problems.length > 0) {
+      interface MadeRoom { written: string; code: string; floating: string; pictures: string[]; pictureUrl?: string | undefined }
+      const write = async (user: string, images?: string[]) => {
         run.call();
-        // The model mends its own code; the walls are put round it again.
-        written = extractCode(await say({ system: promptText('room'), user: repairPrompt(prompt, written, checked.problems), maxTokens: PART_MAX_TOKENS, json: false }));
-        code = withWalls(written, room);
-        checked = await check(code);
-        // A few small parts a little off the floor are not worth an empty room: kept, and said.
-        const minor = checked.problems.length > 0 && small(checked.problems);
-        if (checked.problems.length > 0 && !minor) throw new Error(checked.problems[0]);
-        if (minor) floating = checked.problems[0]!.split(':')[0]!;
-      }
-      // F-258: it looks at the room from inside, as a visitor will, and improves it once if it falls short.
-      let score: number | undefined;
-      const improved: string[] = [];
-      let pictureUrl = checked.pictureUrl;
-      if (ctx.media) {
-        const show = async (shown: string) => {
-          const picture = await roomPicture(ctx, env.project!, target.buildingId, target.roomId, shown, seed);
-          if (picture) pictureUrl = ctx.artifacts.put(ctx.orgId, env.project!.specId, `${task.taskId}.jpg`, Buffer.from(picture.slice(picture.indexOf(',') + 1), 'base64'), 7 * 24 * 3600).url;
-          return picture;
-        };
+        return extractCode(await say({ system: promptText('room'), user, maxTokens: PART_MAX_TOKENS, json: false, ...(images?.length ? { images } : {}) }));
+      };
+      /** What is wrong with it, or '' for only small parts a little off the floor: not worth an empty room, so kept, and said. */
+      const floatingOf = (problems: string[]) => {
+        if (problems.length > 0 && !small(problems)) throw new Error(problems[0]);
+        return problems[0]?.split(':')[0] ?? '';
+      };
+      const show = async (made: MadeRoom, pass: number): Promise<MadeRoom> => {
+        if (!ctx.media) return made;
         try {
-          const picture = await show(code);
-          if (picture) run.call();
-          const seen = picture ? await completeJson({ complete: say }, CriticSchema, roomy({ system: promptText('room-review'), user: `${prompt}\n\nThe first picture is the room as made.`, images: [picture, ...pictures.slice(0, 2)], maxTokens: 1200 })) : null;
-          score = seen?.score;
-          if (seen && seen.score < ROOM_GOOD && seen.fixes.length > 0) {
-            run.call();
-            const next = withWalls(extractCode(await say({ system: promptText('room'), user: repairPrompt(prompt, written, seen.fixes.map((f) => `Seen from inside the room: ${f}`)) + (seen.keep?.length ? `\nThese are right and must stay: ${seen.keep.slice(0, 4).join('; ')}`.slice(0, 1200) : ''), maxTokens: PART_MAX_TOKENS, json: false, ...(picture ? { images: [picture] } : {}) })), room);
-            const again = await check(next);
-            // The first version is kept when the second does not run.
-            if (small(again.problems)) {
-              code = next;
-              improved.push(`Scored ${seen.score}/10 when looked at, then improved: ${seen.fixes.slice(0, 2).join('; ')}`.slice(0, 300));
-              // The score was the first version's.
-              score = undefined;
-              await show(code);
-            } else improved.push(`The improved version did not work, so the first was kept: ${again.problems[0]}`.slice(0, 300));
-          }
+          made.pictures = await roomPictures(ctx, env.project!, target.buildingId, target.roomId, made.code, seed);
         } catch (error) {
-          // Out of calls, a model that cannot see, or a picture that failed: the room that runs is kept.
-          improved.push(`It could not be looked over: ${(error as Error).message.slice(0, 120)}`);
+          // A picture that failed is no fault of the room: it is kept, unseen.
+          unseen = `It could not be pictured: ${(error as Error).message.slice(0, 120)}`;
         }
-      }
-      const note = [ctx.media?.sceneCheck ? '' : 'Checked as code only: this server has no Chrome to run it.', floating ? `Kept with ${floating.toLowerCase()}.` : '', ...improved].filter(Boolean).join(' ') || undefined;
-      return { value: { code }, calls: 0, ...(score !== undefined ? { score } : {}), ...(pictureUrl ? { pictureUrl } : {}), ...(note ? { note } : {}) };
+        const first = made.pictures[0];
+        if (first) made.pictureUrl = ctx.artifacts.put(ctx.orgId, env.project!.specId, `${task.taskId}-${pass}.jpg`, Buffer.from(first.slice(first.indexOf(',') + 1), 'base64'), 7 * 24 * 3600).url;
+        return made;
+      };
+      let unseen = '';
+      let pass = 0;
+      // F-287: looked at from inside, as a visitor will, from both sides; mended; looked at again; the best one is kept.
+      const best = await refine<MadeRoom>({
+        ...passes,
+        threshold: ROOM_GOOD,
+        more: () => run.spare(),
+        make: async (fixes, previous, critique) => {
+          pass++;
+          if (previous) {
+            const keep = critique?.keep?.length ? `\nThese are right and must stay: ${critique.keep.slice(0, 4).join('; ')}`.slice(0, 1200) : '';
+            const written = await write(repairPrompt(prompt, previous.written, fixes.map((f) => `Seen from inside the room: ${f}`)) + keep);
+            const code = withWalls(written, room);
+            const checked = await check(code);
+            return show({ written, code, floating: floatingOf(checked.problems), pictures: [], pictureUrl: checked.pictureUrl }, pass);
+          }
+          let written = await write(old ? changePrompt(prompt, withoutWalls(old), only!.instruction!) : prompt, pictures.slice(0, 3));
+          let code = withWalls(written, room);
+          let checked = await check(code);
+          if (checked.problems.length > 0) {
+            // The model mends its own code; the walls are put round it again.
+            written = await write(repairPrompt(prompt, written, checked.problems));
+            code = withWalls(written, room);
+            checked = await check(code);
+          }
+          return show({ written, code, floating: floatingOf(checked.problems), pictures: [], pictureUrl: checked.pictureUrl }, pass);
+        },
+        judge: async (made, before) => {
+          if (made.pictures.length === 0) return null;
+          run.call();
+          const earlier = before?.value.pictures[0];
+          return completeJson({ complete: say }, CriticSchema, roomy({ system: promptText('room-review'), user: `${prompt}\n\n${beforeAndAfter(made.pictures.length === 1 ? 'The first picture is the room as made.' : 'The first two pictures are the room as made, from one side and back from the other.', earlier ? before!.critique.fixes : null, made.pictures.length)}`, images: [...made.pictures, ...(earlier ? [earlier] : []), ...pictures.slice(0, 2)], maxTokens: 1200 }));
+        },
+      });
+      const { code, floating, pictureUrl } = best.value;
+      const note = [ctx.media?.sceneCheck ? '' : 'Checked as code only: this server has no Chrome to run it.', floating ? `Kept with ${floating.toLowerCase()}.` : '', unseen, ...best.notes].filter(Boolean).join(' ').slice(0, 900) || undefined;
+      return { value: { code }, calls: 0, ...(best.score !== undefined ? { score: best.score } : {}), ...(pictureUrl ? { pictureUrl } : {}), ...(note ? { note } : {}) };
     }
     case 'street': {
       // F-261: the buildings nobody walks into, written once for them all to match the pictures.
@@ -498,6 +589,9 @@ async function execute(task: Task, run: RunContext, env: ExecEnv): Promise<TaskR
         references: pictures,
         style: bibleText(bible),
         call: () => run.call(),
+        more: () => run.spare(),
+        ...passes,
+        ...(old ? { old, change: only!.instruction! } : {}),
         looked: (seen) => {
           if (seen[0]) pictureUrl = ctx.artifacts.put(ctx.orgId, stored.spec.specId, 'streets.jpg', Buffer.from(seen[0].slice(seen[0].indexOf(',') + 1), 'base64'), 7 * 24 * 3600).url;
         },
@@ -535,7 +629,7 @@ async function execute(task: Task, run: RunContext, env: ExecEnv): Promise<TaskR
       const say = (request: Parameters<typeof ctx.llm.complete>[0]) => patient(ctx.llm, request, () => run.call());
       const write = async (fixes: string[], previous?: { code: string }) => {
         run.call();
-        let code = extractCode(await say({ system: promptText('scene'), user: previous && fixes.length ? repairPrompt(prompt, previous.code, fixes.map((f) => `It does not look right yet: ${f}`)) : prompt, maxTokens: PART_MAX_TOKENS, json: false, ...shown }));
+        let code = extractCode(await say({ system: promptText('scene'), user: previous && fixes.length ? repairPrompt(prompt, previous.code, fixes.map((f) => `It does not look right yet: ${f}`)) : old ? changePrompt(prompt, old, only!.instruction!) : prompt, maxTokens: PART_MAX_TOKENS, json: false, ...shown }));
         let problems = codeProblems(code);
         let shots: string[] = [];
         let pictureUrl: string | undefined;
@@ -560,8 +654,15 @@ async function execute(task: Task, run: RunContext, env: ExecEnv): Promise<TaskR
         return { code, shots, ...(pictureUrl ? { pictureUrl } : {}) };
       };
       const made = await refine({
+        ...passes,
         make: write,
-        judge: async (part) => (part.shots.length && (pictures.length || feature) ? ask(CriticSchema, { system: `${promptText('critic')}\n\n${bibleText(bible)}`, user: `The part: ${what}. The first ${Math.min(2, part.shots.length)} picture(s) are the part, ${pictures.length ? 'the rest the references' : 'and there are no references'}.`, images: [...part.shots.slice(0, 2), ...pictures.slice(0, 2)], maxTokens: 1200 }) : null),
+        more: () => run.spare(),
+        judge: async (part, before) => {
+          if (part.shots.length === 0) return null;
+          const earlier = before?.value.shots[0];
+          const now = `The part: ${what}. The first ${part.shots.length === 1 ? 'picture is' : `${part.shots.length} pictures are`} the part. ${pictures.length ? 'The last are the references.' : 'There are no references.'}`;
+          return ask(CriticSchema, { system: `${promptText('critic')}\n\n${bibleText(bible)}`, user: beforeAndAfter(now, earlier ? before!.critique.fixes : null, part.shots.length), images: [...part.shots, ...(earlier ? [earlier] : []), ...pictures.slice(0, 2)], maxTokens: 1200 });
+        },
         fallback: () => ({ code: '', shots: [] }),
       });
       const note = [ctx.media?.sceneCheck ? '' : 'Checked as code only: this server has no Chrome to run it.', ...made.notes].filter(Boolean).join(' ');

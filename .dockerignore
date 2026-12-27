@@ -1,0 +1,16 @@
+# Nothing private and nothing that is made again goes into the image.
+.git
+.github
+.data
+.tools
+.turbo
+.env
+.env.*
+.claude
+**/node_modules
+**/dist
+exports
+docs/screenshots
+*.log
+docker-compose*.yml
+Dockerfile

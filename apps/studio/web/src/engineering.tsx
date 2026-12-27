@@ -38,6 +38,8 @@ interface Report {
   drawings: { levelId: string; name: string; svg: string }[];
   disclaimer: string;
   data?: any;
+  /** F-271: the AI chose what goes in which room; its idea in a sentence. */
+  chosen?: string;
 }
 interface Answer {
   report: Report;
@@ -54,6 +56,14 @@ type Field =
   | { key: string; label: string; type: 'check'; hint?: string; fallback: boolean }
   /** F-220: any country the studio knows; the report takes the nearest rule set for it. */
   | { key: string; label: string; type: 'country'; hint?: string };
+
+/** F-271: reports whose layout the AI can choose, and the start of asking for it. */
+const LAYOUT_ASK: Partial<Record<EngineeringKind, string>> = {
+  fire: 'Choose where the fire detectors and extinguishers go. ',
+  lighting: 'Design the lighting for each room. ',
+  solar: 'Choose where the solar panels go on the roof. ',
+  lowvoltage: 'Choose where the cameras, Wi-Fi, data points and alarm sensors go. ',
+};
 
 const COUNTRY_RULES: Field = { key: 'country', label: 'Country rules', type: 'country', hint: 'Every country is checked against the nearest rule set there is: India’s, the US’s, or general international practice. The report names the one used.' };
 
@@ -282,7 +292,8 @@ export default function EngineeringTab({ project, version, kind, currency, regio
   const meta = KIND[kind];
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const options = answer?.options ?? {};
+  // The layout is kept with the settings, and is not one.
+  const { layout: _layout, ...options } = answer?.options ?? {};
   const own = ((kind === 'cost' ? options['rates'] : kind === 'codes' ? options['override'] : undefined) as Record<string, number> | undefined) ?? {};
 
   useEffect(() => {
@@ -329,6 +340,22 @@ export default function EngineeringTab({ project, version, kind, currency, regio
           </div>
         ))}
       </dl>
+      {LAYOUT_ASK[kind] && (
+        <section className="eng-layout" aria-label="Layout">
+          <h3>{report.chosen ? 'Layout chosen by the AI' : 'Layout by the usual rules'}</h3>
+          <p className="small">{report.chosen ?? 'Every room gets what the rules ask for. The assistant can choose what suits each room instead, and the checks stay the same.'}</p>
+          <div className="eng-actions">
+            <button type="button" className="button small" onClick={() => askAssistant(report.chosen ? `Change the ${meta.label} layout: ` : LAYOUT_ASK[kind]!)}>
+              {report.chosen ? 'Change the layout' : 'Choose with the assistant'}
+            </button>
+            {report.chosen && (
+              <button type="button" className="button quiet small" onClick={() => askAssistant(`Put the ${meta.label} layout back to the usual rules.`)}>
+                Use the usual rules
+              </button>
+            )}
+          </div>
+        </section>
+      )}
       <section aria-label="Checks">
         <h3>
           Checks{' '}

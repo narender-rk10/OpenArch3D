@@ -1,14 +1,14 @@
 /**
  * F-260: the AI writes how the buildings of a real place look, as it writes a room (F-258): code for
- * that place, checked by running it apart in Chrome, looked at from the street and from above, and
- * improved once. The code says how a building there is made, so it also serves buildings that move or
+ * that place, checked by running it apart in Chrome, looked at from the street and from above, mended
+ * and looked at again, the best version kept. The code says how a building there is made, so it also serves buildings that move or
  * change; where each one stands stays the map's.
  */
 import { createHash } from 'node:crypto';
 import { compileDistrict } from '@openarch3d/compiler-2d';
-import { CriticSchema } from '@openarch3d/orchestrator';
+import { beforeAndAfter, CriticSchema, refine } from '@openarch3d/orchestrator';
 import { partTree, SpecError, type ProjectSpec } from '@openarch3d/spec';
-import { codeProblems, extractCode, repairPrompt, streetPrompt, withStreets } from '@openarch3d/tour/scene-code';
+import { changePrompt, codeProblems, extractCode, repairPrompt, streetPrompt, withStreets } from '@openarch3d/tour/scene-code';
 import { buildAreaTour } from '@openarch3d/tour/site';
 import { canWriteStreets, streetArea } from '@openarch3d/tour/street';
 import { completeJson } from './llm.js';
@@ -35,7 +35,7 @@ export const streetSeed = (project: ProjectSpec) => 1 + (Number.parseInt(createH
 export async function writeStreets(
   ctx: ToolContext,
   stored: StoredProject,
-  opts: { place: string; words?: string; /** F-261: the person's reference pictures, and the style every part follows. */ references?: string[]; style?: string; call?: () => void; step?: (what: string) => void; looked?: (pictures: string[]) => void },
+  opts: { place: string; words?: string; /** F-261: the person's reference pictures, and the style every part follows. */ references?: string[]; style?: string; call?: () => void; /** Whether another version and a look at it can be paid for. */ more?: () => boolean; maxPasses?: number; /** The code to change, and how, rather than write it anew. */ old?: string; change?: string; step?: (what: string) => void; looked?: (pictures: string[]) => void },
 ): Promise<WrittenStreets> {
   const project = stored.spec;
   const plan = compileDistrict(project);
@@ -68,41 +68,64 @@ export async function writeStreets(
       return /^(\d+ times: )?(building|spot|yard) /.test(p) && times <= Math.max(3, area.buildings.length * 0.1);
     });
 
-  opts.step?.('Writing how the buildings here look');
-  let code = await write(prompt, references);
-  opts.step?.('Checking them');
-  let problems = await check(code);
-  if (problems.length > 0) {
-    notes.push(`Mended once: ${problems[0]}`.slice(0, 300));
-    const mended = await write(repairPrompt(prompt, code, problems));
-    const again = await check(mended);
-    // Whichever is less wrong; a mend can break what worked.
-    if (again.length === 0 || minor(again) || !minor(problems)) [code, problems] = [mended, again];
+  const still = (problems: string[]) => {
     if (problems.length > 0 && !minor(problems)) throw new Error(problems[0]);
-    if (problems.length > 0) notes.push(`Still so for a few: ${problems[0]}`.slice(0, 300));
-  }
-  let score: number | undefined;
-  try {
-    opts.step?.('Looking at the street');
-    const pictures = await streetPictures(ctx, stored, code);
-    opts.looked?.(pictures);
-    opts.call?.();
-    const seen = await completeJson({ complete: say }, CriticSchema, { system: promptText(reviewer), user: `${prompt}\n\nThe first ${pictures.length} pictures: along the street one way, the other way, and from above.${references.length ? ' The rest are the references.' : ''}`, images: [...pictures, ...references.slice(0, 2)], maxTokens: 8192 });
-    score = seen.score;
-    if (seen.score < GOOD && seen.fixes.length > 0) {
-      opts.step?.('Improving them');
-      const next = await write(repairPrompt(prompt, code, seen.fixes.map((f) => `Seen in the walkthrough: ${f}`)) + '\n\nKeep everything that is right as it is: change only what these need, without thinking the rest through again.' + (seen.keep?.length ? `\nThese are right and must stay: ${seen.keep.slice(0, 4).join('; ')}`.slice(0, 1200) : ''), [...pictures.slice(0, 1), ...pictures.slice(2), ...references.slice(0, 1)]);
-      const wrong = await check(next);
-      if (wrong.length === 0 || minor(wrong)) {
-        code = next;
-        notes.push(`Scored ${seen.score}/10 when looked at, then improved: ${seen.fixes.slice(0, 2).join('; ')}`.slice(0, 400));
-        // The score was the first version's.
-        score = undefined;
-        opts.looked?.(await streetPictures(ctx, stored, code));
-      } else notes.push(`The improved version did not work, so the first was kept: ${wrong[0]}`.slice(0, 400));
-    }
-  } catch (error) {
-    notes.push(`It could not be looked over: ${(error as Error).message.slice(0, 160)}`);
-  }
-  return { code, seed, ...(score !== undefined ? { score } : {}), notes };
+    return problems.length > 0 ? `Still so for a few: ${problems[0]}`.slice(0, 300) : '';
+  };
+  // F-287: looked at, mended, looked at again, and the best version kept.
+  const best = await refine<{ code: string; left: string; pictures: string[] }>({
+    threshold: GOOD,
+    // The longest answer there is, already mended once: not written from nothing again.
+    tries: 1,
+    ...(opts.maxPasses !== undefined ? { maxPasses: opts.maxPasses } : {}),
+    ...(opts.more ? { more: opts.more } : {}),
+    make: async (fixes, previous, critique) => {
+      let code: string;
+      let left: string;
+      if (previous) {
+        opts.step?.('Improving them');
+        code = await write(
+          repairPrompt(prompt, previous.code, fixes.map((f) => `Seen in the walkthrough: ${f}`)) +
+            '\n\nKeep everything that is right as it is: change only what these need, without thinking the rest through again.' +
+            (critique?.keep?.length ? `\nThese are right and must stay: ${critique.keep.slice(0, 4).join('; ')}`.slice(0, 1200) : ''),
+        );
+        left = still(await check(code));
+      } else {
+        opts.step?.('Writing how the buildings here look');
+        code = await write(opts.old && opts.change ? changePrompt(prompt, opts.old, opts.change) : prompt, references);
+        opts.step?.('Checking them');
+        let problems = await check(code);
+        if (problems.length > 0) {
+          notes.push(`Mended once: ${problems[0]}`.slice(0, 300));
+          const mended = await write(repairPrompt(prompt, code, problems));
+          const again = await check(mended);
+          // Whichever is less wrong; a mend can break what worked.
+          if (again.length === 0 || minor(again) || !minor(problems)) [code, problems] = [mended, again];
+        }
+        left = still(problems);
+      }
+      opts.step?.('Looking at the street');
+      let pictures: string[] = [];
+      try {
+        pictures = await streetPictures(ctx, stored, code);
+      } catch (error) {
+        notes.push(`It could not be pictured: ${(error as Error).message.slice(0, 160)}`);
+      }
+      return { code, left, pictures };
+    },
+    judge: async ({ pictures }, before) => {
+      if (pictures.length === 0) return null;
+      opts.call?.();
+      const earlier = before?.value.pictures.at(-1);
+      const now = `The first ${pictures.length} pictures: along the street one way, the other way, and from above.${references.length ? ' The last are the references.' : ''}`;
+      return completeJson({ complete: say }, CriticSchema, {
+        system: promptText(reviewer),
+        user: `${prompt}\n\n${beforeAndAfter(now, earlier ? before!.critique.fixes : null, pictures.length)}`,
+        images: [...pictures, ...(earlier ? [earlier] : []), ...references.slice(0, 2)],
+        maxTokens: 8192,
+      });
+    },
+  });
+  opts.looked?.(best.value.pictures);
+  return { code: best.value.code, seed, ...(best.score !== undefined ? { score: best.score } : {}), notes: [...notes, best.value.left, ...best.notes].filter(Boolean) };
 }

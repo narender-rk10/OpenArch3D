@@ -37,6 +37,8 @@ export interface RealismOptions {
   skyUrl?: string;
   /** F-257: a photographed garden all round a home on its own, seen through its windows; the sky in it is marked by its alpha. */
   viewUrl?: string;
+  /** F-280: the home stands in an area with its own ground, roads and planting, so no garden is put round it. */
+  inArea?: boolean;
   /** F-257: the rooms, in world x and z, so the windows of the one the viewer is in light it. */
   rooms?: { polygon: [number, number][]; from: number; to: number }[];
 }
@@ -93,7 +95,7 @@ export const LOOKS: Record<Mood, MoodLook> = {
   rainy: { zenith: [0.33, 0.37, 0.43], horizon: [0.55, 0.59, 0.63], cloud: 1, cloudColor: [0.48, 0.51, 0.55], stars: 0, sun: 0xd8e0e8, sunPower: 0.4, elevation: 0.72, sky: 0xc8d2dc, ground: 0x8a8a86, fill: 1.05, fog: 0x8d959c, haze: 2.6, bounce: 0.6, glow: 0.15, fall: 'rain', exposure: 0.92 },
   winter: { zenith: [0.55, 0.68, 0.82], horizon: [0.9, 0.93, 0.96], cloud: 0.55, cloudColor: [0.95, 0.96, 0.98], stars: 0, sun: 0xf2f6ff, sunPower: 2.0, elevation: 0.35, sky: 0xeef4ff, ground: 0xffffff, fill: 0.95, fog: 0xe8eef4, haze: 2, bounce: 1, glow: 0, fall: 'snow', exposure: 1.05 },
   evening: { zenith: [0.24, 0.29, 0.55], horizon: [0.98, 0.62, 0.38], cloud: 0.3, cloudColor: [0.98, 0.7, 0.55], stars: 0, sun: 0xffa060, sunPower: 2.3, elevation: 0.13, sky: 0xffd2b0, ground: 0x6a5a50, fill: 0.45, fog: 0xe8b090, haze: 1.2, bounce: 0.7, glow: 0.45, fall: null, exposure: 0.96 },
-  night: { zenith: [0.015, 0.025, 0.07], horizon: [0.07, 0.09, 0.16], cloud: 0.2, cloudColor: [0.12, 0.13, 0.18], stars: 1, sun: 0x9fb4ff, sunPower: 0.32, elevation: 0.6, sky: 0x5060a0, ground: 0x101010, fill: 0.2, fog: 0x0b0f1a, haze: 1.2, bounce: 0.25, glow: 1, fall: null, exposure: 1 },
+  night: { zenith: [0.015, 0.025, 0.07], horizon: [0.085, 0.09, 0.13], cloud: 0.2, cloudColor: [0.12, 0.13, 0.18], stars: 1, sun: 0xbcc4dc, sunPower: 0.32, elevation: 0.6, sky: 0x6b6c80, ground: 0x101010, fill: 0.2, fog: 0x0b0f1a, haze: 1.2, bounce: 0.25, glow: 1, fall: null, exposure: 1 },
 };
 
 export interface Realism {
@@ -102,6 +104,10 @@ export interface Realism {
   mood(): Mood;
   /** F-253: show an hour of the day, 0 to 24, in the weather set. Setting the weather goes back to its own light. */
   setHour(hour: number): void;
+  /** F-288: the next picture is lit afresh, with nothing left of the light before it. */
+  relight(): void;
+  /** F-288: how far the lens closes for where the viewer stands: 1 in a room or after dark, less in the sun outside. */
+  stop(camera: THREE.Camera): number;
   /** Set the haze for a clear day; the weather thickens or thins it from there. */
   haze(clearDay: number): void;
   update(dt: number, camera: THREE.Camera): void;
@@ -148,6 +154,8 @@ const SITE_SHADOW_MOVE = 8;
 const SITE_SHADOW_HIGH = 60;
 const SHADOW_MOVE = 3;
 const LAMP_LIGHTS_DESKTOP = 4;
+/** F-288: the lens is set for rooms; in full sun outside, a pale wall and the sky would burn out. */
+const SUN_STOP = 0.3;
 const LAMP_LIGHTS_MOBILE = 2;
 /** How far the viewer walks before the light around them is captured again. */
 const PROBE_MOVE = 1.2;
@@ -309,7 +317,7 @@ function grassTexture(size: number): HTMLCanvasElement {
 }
 
 /** Texture coordinates in metres, projected along each face's main axis, so patterns stay to scale. */
-function worldUvs(mesh: THREE.Mesh): void {
+function worldUvs(mesh: THREE.Mesh, upright = false): void {
   const source = mesh.geometry;
   const geometry = source.index ? source.toNonIndexed() : source.clone();
   mesh.updateWorldMatrix(true, false);
@@ -328,6 +336,10 @@ function worldUvs(mesh: THREE.Mesh): void {
       if (ny >= nx && ny >= nz) {
         uv[at] = point.x;
         uv[at + 1] = point.z;
+      } else if (upright) {
+        // F-274: a wall's bricks, tiles and boards lie as they were laid.
+        uv[at] = nx >= nz ? point.z : point.x;
+        uv[at + 1] = point.y;
       } else if (nx >= nz) {
         uv[at] = point.y;
         uv[at + 1] = point.z;
@@ -350,6 +362,9 @@ uniform sampler2D uView; uniform float uUseView; uniform vec3 uLand;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
   return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
+// F-284: a picture wrapped round the viewer. Where it meets itself, u jumps from 1 to 0, and a graphics card took the
+// smallest copy of the picture for that one column: a dashed line up the sky. The steps are measured the short way round.
+vec4 around(sampler2D map, vec2 uv){ vec2 x = dFdx(uv), y = dFdy(uv); x.x -= floor(x.x + 0.5); y.x -= floor(y.x + 0.5); return textureGrad(map, uv, x, y); }
 float clouds(vec2 p){ float v = 0.0, a = 0.5; for(int i = 0; i < 4; i++){ v += a*noise(p); p *= 2.03; a *= 0.5; } return v; }
 void main(){
   vec3 dir = normalize(vDir);
@@ -373,7 +388,7 @@ void main(){
     vec3 d = vec3(c*dir.x - s*dir.z, max(dir.y, 0.0), s*dir.x + c*dir.z);
     vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) * 0.31830989);
     // Part way in the morning and evening, when the time of day is on the slider.
-    color = mix(drawn, min(texture2D(uSky, uv).rgb * uSkyScale, vec3(24.0)), uUseSky);
+    color = mix(drawn, min(around(uSky, uv).rgb * uSkyScale, vec3(24.0)), uUseSky);
   }
   // At the horizon the sky melts into the haze the ground fades into, so there is no seam between
   // the far ground and the sky, from the street or from the air.
@@ -381,7 +396,7 @@ void main(){
   if (uUseView > 0.0) {
     float c = cos(uSkyTurn), s = sin(uSkyTurn);
     vec3 d = vec3(c*dir.x - s*dir.z, dir.y, s*dir.x + c*dir.z);
-    vec4 view = texture2D(uView, vec2(atan(d.z, d.x) * 0.15915494 + 0.5, 0.5 + asin(clamp(d.y, -1.0, 1.0)) * 0.31830989));
+    vec4 view = around(uView, vec2(atan(d.z, d.x) * 0.15915494 + 0.5, 0.5 + asin(clamp(d.y, -1.0, 1.0)) * 0.31830989));
     // Trees and grass are there in every weather, lit as brightly as the hour; the sky behind them changes.
     color = mix(mix(color, view.rgb * 2.6, uUseSky * smoothstep(0.0, 0.1, dir.y)), view.rgb * uLand, smoothstep(0.45, 0.95, view.a));
   }
@@ -687,6 +702,36 @@ function pickSunAzimuth(windows: THREE.Mesh[], center: THREE.Vector3): number {
   return best;
 }
 
+/** F-281: what a written scene lights up after dark, such as a floodlit wall or a pool: its own glow by day, and how much more at night. */
+export function nightLights() {
+  const lit = new Map<THREE.MeshStandardMaterial, { day: number; night: number }>();
+  let now = 0;
+  return {
+    add(material: THREE.MeshStandardMaterial): void {
+      const night = material.userData.night as unknown;
+      if (typeof night !== 'number' || !(night > 0) || !material.emissive || lit.has(material)) return;
+      const unlit = material.emissive.getHex() === 0;
+      // A wall under lamps shows its own colour and texture, warmed.
+      if (unlit) {
+        material.emissive.copy(material.color).multiply(new THREE.Color(1, 0.86, 0.68));
+        if (material.map && !material.emissiveMap) {
+          material.emissiveMap = material.map;
+          material.needsUpdate = true;
+        }
+      }
+      const its = { day: unlit ? 0 : material.emissiveIntensity, night: Math.min(4, night) };
+      lit.set(material, its);
+      // F-286: as the hour is now; left at three.js's own 1, a wall glowed at noon until the hour changed.
+      material.emissiveIntensity = its.day + its.night * now;
+    },
+    /** `dark` is 0 by day and 1 at night. */
+    shine(dark: number): void {
+      now = dark;
+      for (const [material, { day, night }] of lit) material.emissiveIntensity = day + night * dark;
+    },
+  };
+}
+
 export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, root: THREE.Object3D, opts: RealismOptions): Realism {
   const owned: { dispose(): void }[] = [];
   const time = { value: 0 };
@@ -818,6 +863,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     pools.visible = poolsOn;
     scene.add(pools);
   };
+  const nights = nightLights();
   const litWindows = { value: 0 };
   let leafSeed = 0;
   /** F-258: the lamps of rooms written in code, and how strong each was made: dim by day like the home's own. */
@@ -883,9 +929,12 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
       material.userData.litWindows = true;
       withLitWindows(material, litWindows);
     }
-    if (!material.userData.drawn && (surfaceFamily(id) || scanned(id))) worldUvs(mesh);
+    if (!material.userData.drawn && (surfaceFamily(id) || scanned(id))) worldUvs(mesh, !/^(furn-|door)/.test(id));
     if (dressed.has(material)) return;
     dressed.add(material);
+    // In a town the outside walls and the streets are lit by the lamps along them.
+    if (opts.inArea && /facade|asphalt|paving/.test(id)) material.userData.night ??= /facade/.test(id) ? 0.2 : /asphalt/.test(id) ? 0.45 : 0.25;
+    nights.add(material);
     // F-258: a material a room's own code made, with pictures of its own, is already dressed.
     if (material.userData.finish || material.userData.drawn || (!id && (material.map || material.roughnessMap))) return;
     if (id === 'furn-shade') {
@@ -986,13 +1035,17 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
       lights.add(light);
     }
   }
+  const roomOf = (x: number, y: number, z: number) => (opts.rooms ?? []).findIndex((r) => y > r.from - 0.1 && y < r.to && insidePolygon(x, z, r.polygon));
+  const lampRooms = lampSpots.map((spot) => roomOf(spot.x, spot.y - 0.2, spot.z));
   const lastLampCamera = new THREE.Vector3(Infinity, Infinity, Infinity);
   const placeLamps = (camera: THREE.Camera) => {
     if (lampLights.length === 0 || camera.position.distanceToSquared(lastLampCamera) < 0.25) return;
     lastLampCamera.copy(camera.position);
+    // F-288: the viewer's own room first: from the corner of a large one, a lamp behind the wall can be nearer than its own.
+    const here = roomOf(camera.position.x, camera.position.y, camera.position.z);
     // Only lights on the viewer's storey count: a lamp through a floor would light nothing seen.
     const nearest = lampSpots
-      .map((spot, i) => ({ i, d: spot.distanceToSquared(camera.position) + (spot.y < camera.position.y || spot.y - camera.position.y > 2.5 ? 1e4 : 0) }))
+      .map((spot, i) => ({ i, d: spot.distanceToSquared(camera.position) - (here >= 0 && lampRooms[i] === here ? 1e4 : 0) + (spot.y < camera.position.y || spot.y - camera.position.y > 2.5 ? 1e4 : 0) }))
       .sort((a, b) => a.d - b.d || a.i - b.i);
     lampLights.forEach((light, k) => {
       const spot = lampSpots[nearest[k]!.i]!;
@@ -1003,7 +1056,6 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
   // room, so each large window of the viewer's room is a soft light of its own. The number is fixed, as for lamps.
   const skylights: THREE.RectAreaLight[] = [];
   const windowSpots: { at: THREE.Vector3; inward: THREE.Vector3; width: number; height: number; room: number }[] = [];
-  const roomOf = (x: number, y: number, z: number) => (opts.rooms ?? []).findIndex((r) => y > r.from - 0.1 && y < r.to && insidePolygon(x, z, r.polygon));
   if (desktop && !site && opts.rooms) {
     RectAreaLightUniformsLib.init();
     for (const glass of windows) {
@@ -1100,6 +1152,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     void new THREE.TextureLoader().loadAsync(opts.skyUrl).then((texture) => {
       texture.colorSpace = THREE.SRGBColorSpace;
       const uniforms = (sky.material as THREE.ShaderMaterial).uniforms;
+      texture.wrapS = THREE.RepeatWrapping; // its two ends blend where they meet
       uniforms.uSky!.value = texture;
       // The panorama is stored as it is shown, so it is not brightened again.
       uniforms.uSkyScale!.value = 1;
@@ -1214,7 +1267,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
   }
   // An area has its own ground, roads and trees. A garden sized to it would be a paved sheet a few
   // centimetres under all of it, which from afar a graphics card draws over everything else.
-  if (site) garden.visible = false;
+  if (site || opts.inArea) garden.visible = false;
   // Curtains hang inside a home walked through; a street or district has its windows seen from outside.
   const curtains = buildCurtains(site ? [] : windows, center, time, owned);
   scene.add(sky, garden, curtains);
@@ -1340,6 +1393,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     if (opts.rooms?.length) for (const [lamp, power] of writtenLamps) lamp.intensity = power * lampShare();
     if (lampFittings) lampFittings.visible = lampFittings.visible || look.glow > 0.5;
     poolsOn = look.glow > 0.4;
+    nights.shine(look.glow);
     if (pools) pools.visible = poolsOn;
     if (look.fall !== falling) makeFall((falling = look.fall));
     renderer.shadowMap.needsUpdate = true;
@@ -1402,6 +1456,13 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     setMood,
     mood: () => moodNow,
     setHour,
+    stop(camera) {
+      if (!viewed || roomOf(camera.position.x, camera.position.y, camera.position.z) >= 0) return 1;
+      return 1 - SUN_STOP * (1 - Math.min(1, look.glow)) * Math.min(1, look.sunPower / 4);
+    },
+    relight() {
+      lastProbe.set(Infinity, Infinity, Infinity);
+    },
     haze(clearDay) {
       clearHaze = clearDay;
       if (scene.fog instanceof THREE.FogExp2) scene.fog.density = clearDay * look.haze;
@@ -1480,7 +1541,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
     refreshSurface(mesh, materialId) {
       const material = mesh.material as THREE.MeshStandardMaterial;
       material.name = materialId;
-      if ((surfaceFamily(materialId) || scanned(materialId)) && !mesh.geometry.getAttribute('uv')) worldUvs(mesh);
+      if ((surfaceFamily(materialId) || scanned(materialId)) && !mesh.geometry.getAttribute('uv')) worldUvs(mesh, true);
       dress(material, materialId);
     },
     dress(tree) {
@@ -1488,6 +1549,7 @@ export function addRealism(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ro
       dressTree(tree);
       if (opts.rooms?.length) for (const [lamp, power] of writtenLamps) lamp.intensity = power * lampShare();
       if (poolSpots.length !== had) placePools();
+      nights.shine(look.glow);
       renderer.shadowMap.needsUpdate = true;
       lastProbe.set(Infinity, Infinity, Infinity);
     },

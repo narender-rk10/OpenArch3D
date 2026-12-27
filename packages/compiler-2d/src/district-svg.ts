@@ -113,6 +113,11 @@ export function renderDistrictSVG(plan: DistrictPlan, opts: DistrictSvgOptions =
     out.push(`<polygon points="${pts(object.footprint)}" fill="${object.elevation > 3 ? '#6d7c8f' : '#3f4a57'}" fill-opacity="0.85" stroke="#1f1f1c" stroke-width="${n(0.2 * unit)}"/>`);
   }
 
+  // F-272: what was placed outdoors by hand.
+  for (const item of plan.items ?? []) {
+    out.push(`<polygon points="${pts(item.footprint)}" fill="#5c7f4b" fill-opacity="0.8" stroke="#1f1f1c" stroke-width="${n(0.25 * unit)}"/>`);
+  }
+
   // Labels.
   for (const parcel of plan.parcels) {
     const [cx, cy] = polygonCentroidOf(parcel.polygon);

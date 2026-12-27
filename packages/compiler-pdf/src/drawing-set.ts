@@ -1,5 +1,8 @@
-import { levelTitle, type Point } from '@openarch3d/spec';
+import { levelTitle, type BuildingSpec, type Point } from '@openarch3d/spec';
 import { PAPER_MM, type Layout2D, type PlanFrame } from '@openarch3d/compiler-2d';
+import type { PDFImage } from 'pdf-lib';
+import { materialFor } from '@openarch3d/assets';
+import { colourRows, planColours, pngOf, srgb } from './colours.js';
 import { Doc, needsDevanagari, drawPlan, drawTable, INK, MUTED, PAPER, planFits, RULE, type Color, type Column, type Sheet } from './draw.js';
 
 export interface TitleBlock {
@@ -55,6 +58,8 @@ export interface DrawingSetOptions {
   isometrics?: IsometricDrawing[];
   /** F-230: elevations and sections, drawn from the 3D model (compiler-3d's `drawView`). */
   views?: DrawingView[];
+  /** F-275: the design, to colour its plans with their floors and painted walls and to list each room's finishes. */
+  design?: BuildingSpec;
 }
 
 /** F-230: a section or elevation in metres: u to the right, z up. The shape of compiler-3d's `DrawnView`. */
@@ -70,7 +75,11 @@ export interface DrawingView {
   ground: number;
   trace?: [Point, Point];
   rooms?: { name: string; u: number; z: number }[];
+  /** F-275: what is seen, in the materials' own colours, under the lines. */
+  picture?: { width: number; height: number; rgba: Uint8Array; u0: number; z0: number; u1: number; z1: number };
 }
+
+const FINISH_SHEET = 'A-601';
 
 /** Scales a contractor reads, largest first: the views use the largest at which they fit. */
 const VIEW_SCALES = [100, 200, 250, 500];
@@ -89,12 +98,13 @@ const viewSize = (v: DrawingView, scale: number) => ({
 });
 
 /** Draws one view with its top-left at (x, y) on the sheet. */
-function drawElevationView(sheet: Sheet, v: DrawingView, x: number, y: number, scale: number): void {
+function drawElevationView(sheet: Sheet, v: DrawingView, x: number, y: number, scale: number, picture?: PDFImage): void {
   const k = 1000 / scale;
   const X = (u: number) => x + VIEW_PAD.left + (u - v.bounds.u0) * k;
   const Y = (z: number) => y + VIEW_PAD.top + (v.bounds.z1 - z) * k;
   sheet.text(v.title, x + VIEW_PAD.left, y + 6, { size: 4, bold: true });
   sheet.text(`1:${scale}`, x + VIEW_PAD.left + sheet.textWidth(v.title, 4, true) + 4, y + 6, { size: 3, color: MUTED });
+  if (picture && v.picture) sheet.image(picture, X(v.picture.u0), Y(v.picture.z1), (v.picture.u1 - v.picture.u0) * k, (v.picture.z1 - v.picture.z0) * k);
   for (const l of v.lines) sheet.line([X(l[0]), Y(l[1])], [X(l[2]), Y(l[3])], INK, 0.13);
   for (const c of v.cut) {
     for (const loop of c.loops) {
@@ -337,6 +347,7 @@ export async function buildDrawingSet(layouts: Layout2D[], opts: DrawingSetOptio
     return sheet;
   };
 
+  const finishes = opts.design ? colourRows(opts.design, layouts) : [];
   const cover = page();
   cover.text(opts.titleBlock.title, MARGIN + 5, 40, { size: 9, bold: true });
   cover.text('Drawing set', MARGIN + 5, 50, { size: 5, color: MUTED });
@@ -344,6 +355,7 @@ export async function buildDrawingSet(layouts: Layout2D[], opts: DrawingSetOptio
     [numbers.cover, 'Cover and sheet index'],
     ...layouts.map((layout, i) => [numbers.levels[i]!, `Plan: ${levelTitle(layout.level)}`]),
     ...viewSheets.map((s) => [s.number, s.placed.map((p) => p.view.title).join(', ')]),
+    ...(finishes.length ? [[FINISH_SHEET, 'Finishes and colours']] : []),
     ...(opts.services ?? []).map((x) => [serviceNumber(x, layouts), x.title]),
     ...(opts.oneLine ? [[opts.oneLine.number, opts.oneLine.title]] : []),
     ...(opts.isometrics ?? []).map((x) => [x.number, x.title]),
@@ -367,6 +379,7 @@ export async function buildDrawingSet(layouts: Layout2D[], opts: DrawingSetOptio
       scale: opts.scale,
       dims: true,
       tagWalls: true,
+      ...(opts.design ? { colours: planColours(opts.design, layout) } : {}),
     });
     for (const v of opts.views ?? []) if (v.kind === 'section') drawSectionMark(sheet, frame, v);
     drawLegend(sheet, opts.scale, opts.titleBlock.orientation ?? 0);
@@ -375,9 +388,47 @@ export async function buildDrawingSet(layouts: Layout2D[], opts: DrawingSetOptio
 
   for (const s of viewSheets) {
     const sheet = page();
-    for (const { view, x, y } of s.placed) drawElevationView(sheet, view, viewArea.x + x, viewArea.y + y, s.scale);
+    for (const { view, x, y } of s.placed) {
+      const p = view.picture;
+      drawElevationView(sheet, view, viewArea.x + x, viewArea.y + y, s.scale, p ? await doc.png(pngOf(p.width, p.height, p.rgba)) : undefined);
+    }
     const what = s.placed.every((p) => p.view.kind === 'section') ? 'Sections' : 'Elevations';
     drawTitleBlock(sheet, opts.titleBlock, what, `1:${s.scale} at ${opts.paperSize}`, s.number);
+  }
+
+  // F-275: each room's floor, walls and ceiling, with a swatch of each.
+  if (finishes.length) {
+    const COLS = [{ title: 'Level', at: 0 }, { title: 'Room', at: 32 }, { title: 'Floor', at: 78 }, { title: 'Walls', at: 138 }, { title: 'Ceiling', at: 218 }];
+    const x = MARGIN + 5;
+    const right = paperW - MARGIN * 2 - BLOCK_W - 8;
+    const k = Math.min(1, (right - x) / 270);
+    const start = () => {
+      const sheet = page();
+      sheet.text('Finishes and colours', x, 25, { size: 6, bold: true });
+      for (const col of COLS) sheet.text(col.title, x + col.at * k, 38, { size: 2.9, bold: true, color: MUTED });
+      sheet.line([x, 40], [x + 270 * k, 40], INK, 0.3);
+      drawTitleBlock(sheet, opts.titleBlock, 'Finishes', 'Not to scale', FINISH_SHEET);
+      return { sheet, y: 47 };
+    };
+    let at = start();
+    const swatch = (id: string, px: number, py: number, width: number) => {
+      const material = materialFor(id);
+      at.sheet.rect(px, py - 4, 7, 5, srgb(material.color));
+      at.sheet.frame(px, py - 4, 7, 5, RULE, 0.15);
+      at.sheet.text(at.sheet.fit(material.name, width - 11, 2.8), px + 9, py - 0.5, { size: 2.8 });
+    };
+    for (const row of finishes) {
+      const lines = Math.max(1, row.walls.length);
+      if (at.y + lines * 6.5 > paperH - MARGIN - 12) at = start();
+      at.sheet.text(at.sheet.fit(row.level, 30 * k, 2.8), x, at.y - 0.5, { size: 2.8, color: MUTED });
+      at.sheet.text(at.sheet.fit(row.room, 44 * k, 2.8), x + 32 * k, at.y - 0.5, { size: 2.8 });
+      swatch(row.floor, x + 78 * k, at.y, 60 * k);
+      row.walls.forEach((id, i) => swatch(id, x + 138 * k, at.y + i * 6.5, 80 * k));
+      swatch(row.ceiling, x + 218 * k, at.y, 52 * k);
+      at.y += lines * 6.5;
+      at.sheet.line([x, at.y - 3.5], [x + 270 * k, at.y - 3.5], RULE, 0.12);
+      at.y += 1.5;
+    }
   }
 
   // F-204: the services over each level's plan, without dimensions so they read clearly.
@@ -485,6 +536,7 @@ export async function buildDrawingSet(layouts: Layout2D[], opts: DrawingSetOptio
     ...(viewSheets.length
       ? ['Elevations and sections are drawn from the 3D model. Slab and roof thicknesses there are indicative until the structure is designed; levels are finished floor levels above the ground floor (+/-0.000).']
       : []),
+    ...(opts.design ? ['Colours are the materials\' average colours: paper and screens differ, so choose from real samples.'] : []),
     'A design review by a licensed professional against local code is required before construction.',
   ];
   general.forEach((note, i) => {

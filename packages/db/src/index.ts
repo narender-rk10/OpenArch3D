@@ -389,7 +389,7 @@ export interface StoredMessage {
 export interface StoredOutput {
   id: string;
   specId: string;
-  kind: 'video' | 'marketing' | 'picture';
+  kind: 'video' | 'marketing' | 'picture' | 'file';
   format: string;
   relative: string;
   createdAt: string;
@@ -504,7 +504,8 @@ export class Projects {
 
   outputs(orgId: string, specId: string): Promise<StoredOutput[]> {
     return this.db.asOrg(orgId, async (query) =>
-      (await query('SELECT * FROM outputs WHERE spec_id = $1 ORDER BY id DESC LIMIT 50', [specId])).map((row) => ({
+      // A limit for each kind, so a run of new drawings never hides an earlier film.
+      (await query('SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY kind ORDER BY id DESC) AS place FROM outputs WHERE spec_id = $1) AS kept WHERE place <= 100 ORDER BY id DESC', [specId])).map((row) => ({
         id: row.id,
         specId: row.spec_id,
         kind: row.kind,
@@ -515,7 +516,7 @@ export class Projects {
     );
   }
 
-  /** Remove one item from a plan's list. Its file stays, because an existing advert may have been made from it. */
+  /** Remove one item from a plan's list. Its file stays, because an earlier file may have been made from it. */
   deleteOutput(orgId: string, specId: string, id: string): Promise<void> {
     return this.db.asOrg(orgId, async (query) => {
       await query('DELETE FROM outputs WHERE spec_id = $1 AND id = $2', [specId, id]);

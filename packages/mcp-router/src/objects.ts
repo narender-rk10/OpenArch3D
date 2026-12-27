@@ -40,10 +40,12 @@ export async function readObject(src: string, orgId: string, artifacts: Artifact
 }
 
 /** Each distinct object's file, ready for a page with no decoder. One that cannot be read is left out and logged. */
-export async function gatherObjects(spec: BuildingSpec, orgId: string, artifacts: ArtifactStore, log: (fields: Record<string, unknown>) => void): Promise<Record<string, Uint8Array>> {
+export const gatherObjects = (spec: BuildingSpec, orgId: string, artifacts: ArtifactStore, log: (fields: Record<string, unknown>) => void) => gatherFiles((spec.decor?.objects ?? []).map((object) => object.src), orgId, artifacts, log);
+
+export async function gatherFiles(sources: readonly string[], orgId: string, artifacts: ArtifactStore, log: (fields: Record<string, unknown>) => void): Promise<Record<string, Uint8Array>> {
   const out: Record<string, Uint8Array> = {};
   let total = 0;
-  for (const src of [...new Set((spec.decor?.objects ?? []).map((object) => object.src))].sort()) {
+  for (const src of [...new Set(sources)].sort()) {
     try {
       const raw = await readObject(src, orgId, artifacts);
       if (!raw) throw new Error('not found');

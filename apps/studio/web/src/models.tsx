@@ -59,7 +59,7 @@ const matches = (m: ModelInfo, provider: string, words: string[]) => {
 const FEW = 8;
 
 /**
- * The AI model that answers this account, and the one that makes realistic pictures. The list is read live
+ * The AI model that answers this account. The list is read live
  * from every provider that has a key, so a model released today is here today. Everything 3D is still made by
  * the app in three.js; the model only decides what to make. The chat can change this too ("use Gemini 4 Neon").
  */
@@ -174,7 +174,6 @@ export function ModelPicker({ compact = false, inPage = false, connecting = fals
   if (!models.canChoose) return null;
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const chat = models.models.filter((m) => m.kind === 'chat');
-  const pictures = models.models.filter((m) => m.kind === 'image');
   const groups = [
     ...models.providers.filter((p) => p.ready).map((p) => ({ id: p.id, name: p.name, list: chat.filter((m) => m.provider === p.id) })),
     // A gateway that is not LiteLLM only names its models.
@@ -260,20 +259,6 @@ export function ModelPicker({ compact = false, inPage = false, connecting = fals
               )}
             </section>
           ))}
-          {pictures.length > 0 && words.length === 0 && (
-            <label className="model-row">
-              <span>Realistic pictures, in Marketing</span>
-              <select value={models.image ?? ''} disabled={saving} onChange={(e) => void choose('image', e.target.value)}>
-                {!pictures.some((m) => m.id === models.image) && models.image && <option value={models.image}>{models.image}</option>}
-                {pictures.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                    {m.id === models.defaults?.image ? ' (default)' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
           {locked.length > 0 && (
             <section className="model-group" aria-label="Needs a key">
               <h3>Needs a key</h3>

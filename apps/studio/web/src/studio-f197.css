@@ -303,6 +303,54 @@ h2,
   margin: 10px 0 0;
   padding-left: 18px;
 }
+.final-check {
+  display: grid;
+  gap: 14px;
+}
+.final-check h3 {
+  font-size: 1rem;
+}
+.check-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: 12px;
+}
+.check-grid figure {
+  margin: 0;
+}
+.check-grid img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 8 / 5;
+  object-fit: cover;
+  border-radius: 14px;
+  background: var(--sunken);
+}
+.check-grid figcaption {
+  margin-top: 6px;
+  color: var(--muted);
+}
+.day-night {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--sunken);
+}
+.day-night button {
+  min-height: 40px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.day-night button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
 .part-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
@@ -661,8 +709,12 @@ h2,
   width: 280px;
   overflow: auto;
 }
+.area-side .me-unit {
+  padding-right: 6px;
+}
 .area-side .area-panel {
   width: auto;
+  flex: none;
   overflow: visible;
 }
 .map-list + .area-panel {

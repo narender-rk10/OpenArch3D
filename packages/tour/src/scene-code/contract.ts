@@ -37,7 +37,9 @@ const FORBIDDEN: [RegExp, string][] = [
 ];
 
 /** Whether a scene's code moves anything: `update(dt)`, `function update(` or `update = (dt) =>`. @deterministic */
-export const movesItself = (code: string): boolean => /\bupdate\s*(?:\(|[:=]\s*(?:function\b|\(|\w+\s*=>))/.test(code);
+export const movesItself = (code: string): boolean => /\bupdate\s*(?:\(|[:=]\s*(?:function\b|\(|\w+\s*=>))/.test(code) || MOVING.test(code);
+/** F-286: the kit's pieces that move by themselves (MOVING_PIECES in outdoors.ts; a test keeps them the same). */
+const MOVING = /\bkit\s*\.\s*(?:pool|sailboat|fountain|giantWheel|carousel|swingRide)\s*\(/;
 
 /** What is wrong with a scene's code before it runs. Empty when it may run. @deterministic */
 export function codeProblems(code: string): string[] {
@@ -75,7 +77,7 @@ export function extractCode(answer: string): string {
   return (fenced ? fenced[1]! : answer).trim();
 }
 
-export { SCENE_SYSTEM, SCENE_GUIDANCE, SCENE_RULES, REVIEW_SYSTEM, REVIEW_GUIDANCE, REVIEW_RULES, ROOM_REVIEW_GUIDANCE, ROOM_REVIEW_RULES, ROOM_SYSTEM, ROOM_GUIDANCE, ROOM_RULES, STREET_GUIDANCE, STREET_RULES, STREET_REVIEW_GUIDANCE, STREET_REVIEW_RULES, TOWNSHIP_GUIDANCE, TOWNSHIP_REVIEW_GUIDANCE } from './prompts.js';
+export { PROJECT_REVIEW_GUIDANCE, PROJECT_REVIEW_RULES, SCENE_SYSTEM, SCENE_GUIDANCE, SCENE_RULES, REVIEW_SYSTEM, REVIEW_GUIDANCE, REVIEW_RULES, ROOM_REVIEW_GUIDANCE, ROOM_REVIEW_RULES, ROOM_SYSTEM, ROOM_GUIDANCE, ROOM_RULES, STREET_GUIDANCE, STREET_RULES, STREET_REVIEW_GUIDANCE, STREET_REVIEW_RULES, TOWNSHIP_GUIDANCE, TOWNSHIP_REVIEW_GUIDANCE } from './prompts.js';
 export { streetPrompt, withStreets, type StreetArea, type StreetBuilding } from './street-contract.js';
 
 /** How a model is asked to mend code that failed, or did not look as asked. */
@@ -115,6 +117,13 @@ export function roomPrompt(room: RoomBrief, style: string, brief = ''): string {
  * wall of the room is hung on it (art, sconces, a TV, shelves), so it is not taken for a part left
  * floating. The model often forgets to mark these with userData.floats.
  */
+/** F-288: a room's code as its writer wrote it, before `withWalls`. */
+export const withoutWalls = (code: string): string => code.split('\n;(function () {\n  const inner = build;\n  const WALLS = ')[0]!;
+
+/** F-288: asks for a change to code that works, keeping the rest of it. */
+export const changePrompt = (request: string, code: string, change: string): string =>
+  `${request}\n\nThis is its code now, and it works:\n\`\`\`js\n${code}\n\`\`\`\nChange this in it: ${change}\nKeep everything else as it is, and write the whole code again, complete.`;
+
 export function withWalls(code: string, room: Pick<RoomBrief, 'outline' | 'floorY'> & Partial<Pick<RoomBrief, 'ceilingY' | 'openings'>>): string {
   const walls = JSON.stringify(room.outline.map((p) => [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000]));
   return `${code}

@@ -13,6 +13,7 @@ recompile every fixture and fail on any byte of drift.
 | `06-tower-20-storeys` | Four flats a floor around a stair and lift core; the typical floor repeats for storeys 1 to 19 | 2 (20 storeys) |
 | `07-township` | A 12 ha district: roads, an elevated metro, a railway, and seven zoned parcels with massing only | district |
 | `08-township-tower` | The township with the 20-storey tower designed in full on one parcel, to walk from the street to a flat | district, 1 building |
+| `09-lagoon-town` | Ratnasagar Lagoon Town, invented: a designed five-bedroom home to walk through, in a town with a lagoon, towers, a hotel and rides | district, 1 building, 2 levels |
 
 Any of these can be opened in the studio with Import spec on the projects page.
 

@@ -44,7 +44,7 @@ const llm: Llm = {
 const bundle = buildBundle();
 const jobs = new JobQueue();
 const specs = new FileSpecStore(dir);
-const media = createMediaEngine({ chromePath: process.env.CHROME_PATH, recorderBundle: async () => '' })!;
+const media = createMediaEngine({ chromePath: process.env.CHROME_PATH })!;
 let pictures = 0;
 const ctx = {
   orgId: 'qa', traceId: 'qa', llm, specs, jobs, signingKey: 'k',
