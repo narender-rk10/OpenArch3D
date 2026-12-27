@@ -113,7 +113,7 @@
 - Photo-real photos: a toolbox in the walkthrough (Photo, Outside, Dimensions, Materials), a Photo button in the Tour tab that keeps the photo with the project's pictures, and `queue_render` in chat, which now takes a `roomId` and, with no Blender, has the walkthrough take the photo in Chrome. Photos are path traced with three-gpu-pathtracer.
 - Chat works against Gemini's own OpenAI-compatible endpoint with no LiteLLM gateway: a tool call's provider data, such as Gemini's thought signature, is now sent back on the next turn, without which Gemini refuses the follow-up.
 - Photo-real walkthrough films through openhouse-3d and Blender: `@openarch3d/openhouse` turns a spec into an openhouse-3d house (walls cut around openings, open doors, furniture, room lights, a camera route through the main rooms) and renders it to MP4. `pnpm setup:openhouse` and `pnpm video:openhouse`.
-- The 3D editor is part of OpenArch3D's own code: `scene-*`, `geometry-script`, `ifc-converter` and `units`, read from source (MIT; see `LICENSES/scene-packages.txt`). It is a **3D editor** tab in the studio. Send to Blender is hidden until there is an OpenArch3D add-on.
+- The 3D editor is part of OpenArch3D's own code: `scene-*`, `geometry-script`, `ifc-converter` and `units`, read from source (MIT). It is a **3D editor** tab in the studio. Send to Blender is hidden until there is an OpenArch3D add-on.
 - The 3D editor loads everything from this site: furniture, materials, sky, icons, sounds, decoders. Library objects are saved as `/items/<name>/model.glb`.
 - The 3D editor runs on WebGL 2 where WebGPU is missing.
 - `pnpm e2e:editor3d` uses software rendering only, and stops if Chrome offers a hardware renderer.

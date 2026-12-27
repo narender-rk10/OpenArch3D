@@ -1,4 +1,3 @@
-// From the Pascal editor's IFC exporter (MIT licence, see packages/compiler-ifc/LICENSE.txt).
 /**
  * Minimal ISO-10303-21 (STEP physical file) writer for IFC4.
  *
