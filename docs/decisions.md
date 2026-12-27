@@ -195,7 +195,7 @@ regenerate a part, change by chat, after drafted.ai) on one engine, three.js:
 What stays from it:
 - The furniture library: 144 models and thumbnails, now in `packages/assets/library/items` and served
   at `/items/<name>/…` as before, so saved projects that name `/items/<name>/model.glb` still work. The
-  MIT notice is in `LICENSES/scene-packages.txt` and `packages/assets/library/LICENSE.txt`.
+  MIT notice is in `packages/assets/library/LICENSE.txt`.
 - `spec.decor` (wall colours and placed objects) is unchanged, and still drawn by the 3D tab and the tour.
 - IFC (BIM) export is planned from the spec itself, using the removed converter's writer as a starting
   point.

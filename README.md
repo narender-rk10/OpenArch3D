@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/github-preview.jpg" width="100%" alt="OpenArch3D: a lagoon town that starts as a line drawing and becomes a finished 3D place" />
+<img src="docs/logo.svg" width="128" height="128" alt="OpenArch3D logo" />
 
 # OpenArch3D - AI-Native Building Design Studio
 
